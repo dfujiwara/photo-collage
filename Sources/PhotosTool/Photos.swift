@@ -55,3 +55,67 @@ struct PhotosSource {
         return imageContext.createCGImage(oriented, from: oriented.extent)
     }
 }
+
+extension PhotosSource {
+    /// Copy the original file of each photo into `folder`, downloading from iCloud when needed.
+    /// Never modifies the library and never replaces a file already in the folder.
+    func exportOriginals(ids: [String], to folder: URL) async -> [ExportResult] {
+        var assets: [String: PHAsset] = [:]
+        PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil).enumerateObjects { asset, _, _ in
+            assets[asset.localIdentifier] = asset
+        }
+        var results: [ExportResult] = []
+        for id in ids {
+            results.append(ExportResult(id: id, outcome: await exportOriginal(of: assets[id], to: folder)))
+        }
+        return results
+    }
+
+    private func exportOriginal(of asset: PHAsset?, to folder: URL) async -> ExportResult.Outcome {
+        guard let asset else {
+            return .failed("No photo with this ID is in the library, or Photo Collage has only limited access to it.")
+        }
+        guard asset.mediaType == .image else { return .failed("This item is not a photo.") }
+        // `.photo` is the original as imported, not an edited or downsampled render.
+        guard let resource = PHAssetResource.assetResources(for: asset).first(where: { $0.type == .photo }) else {
+            return .failed("Photos has no original image file for this photo.")
+        }
+        let staging: URL
+        do {
+            staging = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                                  appropriateFor: folder, create: true)
+        } catch {
+            return .failed("Could not create a temporary file next to the output folder.")
+        }
+        defer { try? FileManager.default.removeItem(at: staging) }
+        let download = staging.appendingPathComponent("original")
+        let options = PHAssetResourceRequestOptions()
+        options.isNetworkAccessAllowed = true
+        let writeError: Error? = await withCheckedContinuation { continuation in
+            PHAssetResourceManager.default().writeData(for: resource, toFile: download, options: options) { error in
+                continuation.resume(returning: error)
+            }
+        }
+        if let writeError {
+            return .failed("Could not read the original (\(writeError.localizedDescription)). "
+                           + "If it is in iCloud, check the network and iCloud Photos, then try again.")
+        }
+        // Moving fails rather than replacing an existing file, so retry with the next free name
+        // if another file appears under the chosen one in the meantime.
+        for _ in 0..<10 {
+            let name = ExportNaming.fileName(for: resource.originalFilename) {
+                FileManager.default.fileExists(atPath: folder.appendingPathComponent($0).path)
+            }
+            let destination = folder.appendingPathComponent(name)
+            do {
+                try FileManager.default.moveItem(at: download, to: destination)
+                return .exported(destination)
+            } catch CocoaError.fileWriteFileExists {
+                continue
+            } catch {
+                return .failed("Could not save the file to \(folder.path).")
+            }
+        }
+        return .failed("Could not find a free file name in \(folder.path).")
+    }
+}
