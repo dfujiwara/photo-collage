@@ -17,10 +17,14 @@ let usage = """
       --canvas landscape|portrait|square  (default landscape)
       --print-size 6x4|12x8|18x12         inches, long edge first (default 12x8)
       --background white|charcoal         (default white)
-      --inputs <photos.json>              JSON array of {"file": "...", "photoID": "..."} to record Photos IDs
+      --inputs <photos.json>              the JSON printed by `photos export`, or an array of
+                                          {"file": "...", "photoID": "..."}; records Photos IDs in the manifest
       --manifest <file>                   re-render the photos and settings recorded in an earlier manifest
 
-    Prints a JSON result on success. On failure prints a message to stderr and exits nonzero.
+    Prints a JSON result on success: {status, output, format, manifest, width, height, used, skipped,
+    notExported}, where skipped lists files that could not be read and notExported lists the IDs that
+    the --inputs list says photos export could not export.
+    On failure prints a message to stderr and exits nonzero.
     """
 
 struct UsageError: LocalizedError {
@@ -33,6 +37,8 @@ struct Request {
     var format: CollageFormat
     var photos: [CollagePhoto]
     var settings: CollageSettings
+    /// Photos IDs that the --inputs list says could not be exported.
+    var notExported: [String] = []
 
     init(_ tokens: [String]) throws {
         var options: [String: String] = [:]
@@ -74,11 +80,12 @@ struct Request {
 
         photos = []
         if let list = options["--inputs"] {
-            do {
-                photos = try JSONDecoder().decode([CollagePhoto].self, from: Data(contentsOf: URL(fileURLWithPath: list)))
-            } catch {
-                throw UsageError(reason: "\(list) is not a JSON array of {\"file\": ..., \"photoID\": ...} objects.")
+            guard let data = FileManager.default.contents(atPath: list) else {
+                throw UsageError(reason: "Could not read the --inputs file \(list).")
             }
+            let inputs = try CollageInputList(json: data)
+            photos = inputs.photos
+            notExported = inputs.notExported
         }
         photos += try CollagePhoto.inputs(from: paths)
         settings = CollageSettings(
@@ -107,6 +114,7 @@ struct Result: Encodable {
     let height: Int
     let used: Int
     let skipped: [String]
+    let notExported: [String]
 }
 
 func fail(_ message: String, code: Int32 = 1) -> Never {
@@ -120,7 +128,7 @@ case ["--help"], ["-h"]:
     print(usage)
     exit(0)
 case ["--version"]:
-    print("compose-collage 0.3.0")
+    print("compose-collage 0.4.0")
     exit(0)
 default:
     break
@@ -148,7 +156,8 @@ do {
     try render.manifest(settings: request.settings).write(to: manifestURL)
     let pixels = request.settings.pixelSize
     let result = Result(output: request.output.path, format: render.format.rawValue, manifest: manifestURL.path, width: pixels.width,
-                        height: pixels.height, used: render.used.count, skipped: render.skipped.map(\.file))
+                        height: pixels.height, used: render.used.count, skipped: render.skipped.map(\.file),
+                        notExported: request.notExported)
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
     FileHandle.standardOutput.write(try encoder.encode(result) + Data([0x0A]))

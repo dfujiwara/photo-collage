@@ -3,41 +3,14 @@ import Foundation
 public enum RequestError: LocalizedError {
     case invalidDate(String)
     case reversedDateRange
-    case invalidCount
     case invalidYear
 
     public var errorDescription: String? {
         switch self {
         case .invalidDate(let field): return "Use a valid YYYY-MM-DD date for \(field)."
         case .reversedDateRange: return "The end date must not precede the start date."
-        case .invalidCount: return "Use a --count from 1 to \(Selection.maxCount)."
         case .invalidYear: return "Use a four-digit year for --year."
         }
-    }
-}
-
-/// A collage request: which days to draw from and how many photos to use.
-public struct Selection {
-    public static let maxCount = 12
-    /// Extra candidates to try when a pick can't be downloaded or decoded.
-    public static let fallbackCount = 12
-
-    public let window: DateWindow
-    public let count: Int
-
-    public init(window: DateWindow, count: Int) throws {
-        guard (1...Selection.maxCount).contains(count) else { throw RequestError.invalidCount }
-        self.window = window
-        self.count = count
-    }
-
-    /// Candidates in the order to try them: the date-spread picks first, then fallbacks.
-    public func ranked(_ candidates: [Candidate]) -> [Candidate] {
-        let picks = CandidatePool.sample(candidates, in: window, limit: count)
-        let chosen = Set(picks.map(\.id))
-        let fallbacks = CandidatePool.sample(candidates, in: window, limit: count + Selection.fallbackCount)
-            .filter { !chosen.contains($0.id) }
-        return Array((picks + fallbacks).prefix(count + Selection.fallbackCount))
     }
 }
 
@@ -110,7 +83,7 @@ public enum CandidatePool {
     public static let maxSpans = 12
 
     /// Sample across the requested window so a cap on metadata doesn't favor the first day.
-    /// Returns the picks in date order; `Selection.ranked` decides which to try first.
+    /// Returns the picks in date order.
     /// Each span contributes its photo nearest the span's midpoint (favorites first) before any span
     /// contributes a second, so pass `maxSpans: limit` for one pick per equal slice of the range.
     public static func sample(_ candidates: [Candidate], in window: DateWindow, limit: Int,

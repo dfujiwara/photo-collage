@@ -1,12 +1,10 @@
 import CollageCore
-import CoreImage
 import Foundation
 import ImageIO
 import Photos
 
 struct PhotosSource {
     let manager = PHImageManager.default()
-    let imageContext = CIContext(options: [.cacheIntermediates: false])
 
     static func authorize() async -> PHAuthorizationStatus {
         let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
@@ -73,28 +71,6 @@ struct PhotosSource {
         return PhotoMetadata(id: asset.localIdentifier, date: date, width: asset.pixelWidth,
                              height: asset.pixelHeight, favorite: asset.isFavorite,
                              latitude: coordinate?.latitude, longitude: coordinate?.longitude)
-    }
-
-    func image(for asset: PHAsset) async -> CGImage? {
-        let options = PHImageRequestOptions()
-        options.isNetworkAccessAllowed = true
-        options.deliveryMode = .highQualityFormat
-        options.version = .current
-        let result: (Data, CGImagePropertyOrientation)? = await withCheckedContinuation { continuation in
-            // Unlike requestImage, this API delivers a single result, not a degraded preview followed by a final one.
-            manager.requestImageDataAndOrientation(for: asset, options: options) { data, _, orientation, _ in
-                continuation.resume(returning: data.map { ($0, orientation) })
-            }
-        }
-        guard let (data, orientation) = result,
-              let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceThumbnailMaxPixelSize: JPEGGrid.maxDimension,
-              ] as CFDictionary) else { return nil }
-        if orientation == .up { return thumbnail }
-        let oriented = CIImage(cgImage: thumbnail).oriented(orientation)
-        return imageContext.createCGImage(oriented, from: oriented.extent)
     }
 
     /// The assets with these local identifiers, keyed by identifier; unknown IDs are absent. Read-only.

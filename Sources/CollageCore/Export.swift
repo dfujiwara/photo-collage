@@ -25,10 +25,7 @@ public struct ExportRequest {
             guard !id.isEmpty else { throw UsageError("Separate photo IDs in --ids with single commas.") }
             if !ids.contains(id) { ids.append(id) }
         }
-        let folder = NSString(string: output).expandingTildeInPath
-        let url = folder.hasPrefix("/") ? URL(fileURLWithPath: folder, isDirectory: true)
-            : workingDirectory.appendingPathComponent(folder, isDirectory: true)
-        self.init(ids: ids, output: url.standardizedFileURL)
+        self.init(ids: ids, output: Options.folder(output, in: workingDirectory))
     }
 }
 

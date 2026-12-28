@@ -39,7 +39,3 @@ if [[ ! -s "$work/stdout" ]]; then
     printf '%s\n' 'photos: Photo Collage exited without a result. Use a local macOS session and check its permission settings.' >&2
     exit 1
 fi
-# The collage command reports its own failures as JSON on stdout.
-if grep -q '"status":"error"' "$work/stdout"; then
-    exit 1
-fi

@@ -6,30 +6,11 @@ import UniformTypeIdentifiers
 public enum CollageLayout: String, CaseIterable, Codable, Sendable { case grid, hero }
 public enum CollageCanvas: String, CaseIterable, Codable, Sendable {
     case landscape, portrait, square
-
-    var size: CGSize {
-        switch self {
-        case .landscape: return CGSize(width: 2400, height: 1600)
-        case .portrait: return CGSize(width: 1600, height: 2400)
-        case .square: return CGSize(width: 2000, height: 2000)
-        }
-    }
 }
 public enum CollageBackground: String, CaseIterable, Codable, Sendable { case charcoal, white }
 
 public enum JPEGGrid {
-    public static let maxPhotos = 20
-    public static let maxDimension = 2400
-
-    public enum RenderError: Error { case invalidImageCount, cannotRender }
-
-    public static func render(_ images: [CGImage], layout: CollageLayout, canvas: CollageCanvas,
-                              background: CollageBackground) throws -> Data {
-        guard (1...maxPhotos).contains(images.count) else { throw RenderError.invalidImageCount }
-        let size = canvas.size
-        let tiles = Collage.tiles(count: images.count, layout: layout, canvas: canvas, size: size)
-        return try Collage.draw(images, in: tiles, size: size, background: background, dpi: nil)
-    }
+    public enum RenderError: Error { case cannotRender }
 
     public static func encode(_ raster: CGImage, dpi: Int? = nil) throws -> Data {
         let bytes = NSMutableData()
