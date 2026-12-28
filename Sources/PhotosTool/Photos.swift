@@ -6,10 +6,16 @@ import Photos
 struct PhotosSource {
     let manager = PHImageManager.default()
 
-    static func authorize() async -> PHAuthorizationStatus {
-        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-        if status != .notDetermined { return status }
-        return await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+    static func authorize() async -> PhotosAccess {
+        var status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        if status == .notDetermined { status = await PHPhotoLibrary.requestAuthorization(for: .readWrite) }
+        switch status {
+        case .authorized: return .authorized
+        case .limited: return .limited
+        case .restricted: return .restricted
+        case .notDetermined: return .notDetermined
+        default: return .denied
+        }
     }
 
     /// Images captured in the window, excluding hidden photos and screenshots. Read-only.
@@ -83,17 +89,46 @@ struct PhotosSource {
     }
 
     /// The asset's current image data and display orientation, downloaded from iCloud if needed.
-    func imageData(for asset: PHAsset) async -> (data: Data, orientation: CGImagePropertyOrientation)? {
-        let options = PHImageRequestOptions()
-        options.isNetworkAccessAllowed = true
-        options.deliveryMode = .highQualityFormat
-        options.version = .current
-        return await withCheckedContinuation { continuation in
-            manager.requestImageDataAndOrientation(for: asset, options: options) { data, _, orientation, _ in
-                continuation.resume(returning: data.map { ($0, orientation) })
+    /// Nil when it can't be loaded; `.timedOut` when the download stalls.
+    func imageData(for asset: PHAsset) async -> Watchdog.Outcome<ImageData?> {
+        let manager = manager
+        return await Watchdog.run(idleTimeout: ThumbnailsRequest.downloadIdleTimeout) { request in
+            let options = PHImageRequestOptions()
+            options.isNetworkAccessAllowed = true
+            options.deliveryMode = .highQualityFormat
+            options.version = .current
+            options.progressHandler = { _, _, _, _ in request.progress() }
+            let id = manager.requestImageDataAndOrientation(for: asset, options: options) { data, _, orientation, _ in
+                request.finish(data.map { ImageData(data: $0, orientation: orientation) })
             }
+            return { manager.cancelImageRequest(id) }
         }
     }
+
+    /// A library-wide summary for checking that nothing changed. Read-only.
+    func fingerprint() -> LibraryFingerprint {
+        let options = PHFetchOptions()
+        options.includeHiddenAssets = true
+        options.includeAllBurstAssets = true
+        var assets: [LibraryFingerprint.Asset] = []
+        PHAsset.fetchAssets(with: options).enumerateObjects { asset, _, _ in
+            assets.append(LibraryFingerprint.Asset(id: asset.localIdentifier, modified: asset.modificationDate,
+                                                   favorite: asset.isFavorite, hidden: asset.isHidden))
+        }
+        var albums: [LibraryFingerprint.Album] = []
+        PHAssetCollection.fetchAssetCollections(with: .album, subtype: .any, options: nil)
+            .enumerateObjects { collection, _, _ in
+                albums.append(LibraryFingerprint.Album(
+                    id: collection.localIdentifier, title: collection.localizedTitle ?? "",
+                    assetCount: PHAsset.fetchAssets(in: collection, options: options).count))
+            }
+        return LibraryFingerprint(assets: assets, albums: albums)
+    }
+}
+
+struct ImageData: @unchecked Sendable {
+    let data: Data
+    let orientation: CGImagePropertyOrientation
 }
 
 extension PhotosSource {
@@ -129,16 +164,14 @@ extension PhotosSource {
         }
         defer { try? FileManager.default.removeItem(at: staging) }
         let download = staging.appendingPathComponent("original")
-        let options = PHAssetResourceRequestOptions()
-        options.isNetworkAccessAllowed = true
-        let writeError: Error? = await withCheckedContinuation { continuation in
-            PHAssetResourceManager.default().writeData(for: resource, toFile: download, options: options) { error in
-                continuation.resume(returning: error)
-            }
-        }
-        if let writeError {
-            return .failed("Could not read the original (\(writeError.localizedDescription)). "
+        switch await Self.download(resource, to: download) {
+        case .timedOut:
+            return .failed(ExportRequest.timedOutMessage)
+        case .finished(let error?):
+            return .failed("Could not read the original (\(error)). "
                            + "If it is in iCloud, check the network and iCloud Photos, then try again.")
+        case .finished(nil):
+            break
         }
         // Moving fails rather than replacing an existing file, so retry with the next free name
         // if another file appears under the chosen one in the meantime.
@@ -158,4 +191,56 @@ extension PhotosSource {
         }
         return .failed("Could not find a free file name in \(folder.path).")
     }
+
+    /// Streams the resource's data into `file`, downloading from iCloud if needed. Finishes with
+    /// nil on success or a description of what went wrong; times out when the download stalls.
+    private static func download(_ resource: PHAssetResource, to file: URL) async -> Watchdog.Outcome<String?> {
+        guard FileManager.default.createFile(atPath: file.path, contents: nil),
+              let handle = try? FileHandle(forWritingTo: file) else {
+            return .finished("could not create a temporary file")
+        }
+        let writer = ChunkWriter(handle)
+        defer { writer.close() }
+        return await Watchdog.run(idleTimeout: ExportRequest.downloadIdleTimeout) { request in
+            let options = PHAssetResourceRequestOptions()
+            options.isNetworkAccessAllowed = true
+            options.progressHandler = { _ in request.progress() }
+            let manager = PHAssetResourceManager.default()
+            let id = manager.requestData(for: resource, options: options) { chunk in
+                writer.write(chunk)
+                request.progress()
+            } completionHandler: { error in
+                request.finish(error?.localizedDescription ?? writer.failure)
+            }
+            return { manager.cancelDataRequest(id) }
+        }
+    }
+}
+
+/// Writes downloaded chunks in order, remembering the first write error. Chunks that arrive
+/// after `close()` (from a download stopped by a timeout) are dropped.
+private final class ChunkWriter: @unchecked Sendable {
+    private let handle: FileHandle
+    private let lock = NSLock()
+    private var error: String?
+    private var closed = false
+
+    init(_ handle: FileHandle) { self.handle = handle }
+
+    func close() {
+        lock.withLock {
+            guard !closed else { return }
+            closed = true
+            try? handle.close()
+        }
+    }
+
+    func write(_ chunk: Data) {
+        lock.withLock {
+            guard !closed, error == nil else { return }
+            do { try handle.write(contentsOf: chunk) } catch { self.error = "could not write the file: \(error.localizedDescription)" }
+        }
+    }
+
+    var failure: String? { lock.withLock { error } }
 }

@@ -3,7 +3,8 @@
 # actionable message on stderr and exits nonzero. See `scripts/photos --help` for commands.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd -P)
-app="$root/.build/Photo Collage.app"
+# PHOTO_COLLAGE_APP points at another build of the app (the tests use a stand-in).
+app="${PHOTO_COLLAGE_APP:-$root/.build/Photo Collage.app}"
 binary="$app/Contents/MacOS/photos"
 
 if [[ ! -x "$binary" ]]; then
@@ -17,25 +18,25 @@ if [[ $# -eq 0 || ( $# -eq 1 && ( "$1" == --help || "$1" == help || "$1" == --ve
 fi
 
 # Launch as a Mac application so the OS can associate Photos consent with the app.
-# `open` doesn't pass on the exit status, so the tool's stderr is the failure signal:
-# it writes there only when a command fails.
+# `open` doesn't pass on the exit status, so the tool writes it to PHOTO_COLLAGE_STATUS
+# (see photos --help for what each status means).
 work=$(mktemp -d "${TMPDIR:-/tmp}/photo-collage.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 : > "$work/stdout"
 : > "$work/stderr"
 # `open` can warn that it couldn't wait on a quick exit; show its own output only if it fails.
-if ! /usr/bin/open -n -W -a "$app" --env "PHOTO_COLLAGE_CWD=$PWD" --stdout "$work/stdout" --stderr "$work/stderr" --args "$@" 2> "$work/open"; then
+if ! /usr/bin/open -n -W -a "$app" --env "PHOTO_COLLAGE_CWD=$PWD" --env "PHOTO_COLLAGE_STATUS=$work/status" \
+        --stdout "$work/stdout" --stderr "$work/stderr" --args "$@" 2> "$work/open"; then
     cat "$work/open" >&2
     printf '%s\n' 'photos: Could not start Photo Collage. Use a local macOS session and check its permission settings.' >&2
     exit 1
 fi
 
 cat "$work/stdout"
-if [[ -s "$work/stderr" ]]; then
-    cat "$work/stderr" >&2
+cat "$work/stderr" >&2
+status=$(cat "$work/status" 2> /dev/null || true)
+if [[ ! "$status" =~ ^[0-9]+$ ]]; then
+    printf '%s\n' 'photos: Photo Collage stopped without finishing. Run the command again; if it keeps happening, rebuild with ./scripts/build.' >&2
     exit 1
 fi
-if [[ ! -s "$work/stdout" ]]; then
-    printf '%s\n' 'photos: Photo Collage exited without a result. Use a local macOS session and check its permission settings.' >&2
-    exit 1
-fi
+exit "$status"
