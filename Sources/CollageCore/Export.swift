@@ -6,6 +6,14 @@ public struct ExportRequest {
     public let ids: [String]
     public let output: URL
 
+    /// How long a photo's download from iCloud may go without progress before it is stopped.
+    public static let downloadIdleTimeout: Duration = .seconds(60)
+
+    /// The per-photo error for a download stopped after `downloadIdleTimeout`.
+    public static let timedOutMessage =
+        "The download from iCloud made no progress for \(downloadIdleTimeout.components.seconds) seconds, so it was "
+        + "stopped. Check the network and iCloud Photos, then try again or choose another photo."
+
     public init(ids: [String], output: URL) {
         self.ids = ids
         self.output = output
@@ -89,5 +97,10 @@ public struct ExportResult: Equatable {
         let failed = results.filter { if case .failed = $0.outcome { true } else { false } }.count
         guard failed > 0 else { return nil }
         return "\(failed) of \(results.count) photos could not be exported; see the error for each in the JSON output."
+    }
+
+    /// The failure to exit with when any photo failed, or nil when all were exported.
+    public static func failure(_ results: [ExportResult]) -> PhotosFailure? {
+        failureSummary(results).map(PhotosFailure.partial)
     }
 }

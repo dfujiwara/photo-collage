@@ -16,6 +16,7 @@ public enum PhotosInvocation {
     case albums
     case export(ExportRequest)
     case metadata(id: String)
+    case fingerprint
 
     public static let usage = """
         Usage:
@@ -38,9 +39,16 @@ public enum PhotosInvocation {
               Print one photo as JSON {id, date, width, height, favorite, latitude, longitude}.
               date is the capture time in ISO 8601 with the Mac's UTC offset; latitude and
               longitude are null when the photo has no location.
+          photos fingerprint
+              Print a summary of the whole library as JSON {albums, assets, digest, lastModified}.
+              Run it before and after other commands: the output is the same unless something
+              in the library was added, removed or edited.
           photos --help | --version
+
+        Exit status: 0 success; 1 the command failed; 2 invalid command line; 3 Photos access is
+        not allowed; 4 some photos failed (thumbnails, export), the JSON gives each one's reason.
         """
-    public static let versionText = "photos 0.3.0"
+    public static let versionText = "photos 0.4.0"
 
     /// Relative paths are resolved against `workingDirectory`.
     public init(_ tokens: [String], timeZone: TimeZone = .current,
@@ -60,6 +68,9 @@ public enum PhotosInvocation {
         case "albums":
             _ = try Options(options, command: command, flags: [], values: [])
             self = .albums
+        case "fingerprint":
+            _ = try Options(options, command: command, flags: [], values: [])
+            self = .fingerprint
         case "export":
             self = .export(try ExportRequest(options, workingDirectory: workingDirectory))
         case "metadata":

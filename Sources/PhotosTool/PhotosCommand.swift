@@ -13,6 +13,8 @@ struct PhotosCommand {
             let cwd = ProcessInfo.processInfo.environment["PHOTO_COLLAGE_CWD"] ?? FileManager.default.currentDirectoryPath
             invocation = try PhotosInvocation(Array(CommandLine.arguments.dropFirst()),
                                               workingDirectory: URL(fileURLWithPath: cwd, isDirectory: true))
+        } catch let usage as UsageError {
+            fail(PhotosFailure(usage))
         } catch {
             fail(error.localizedDescription)
         }
@@ -31,21 +33,38 @@ struct PhotosCommand {
             await export(request)
         case .metadata(let id):
             await metadata(id)
+        case .fingerprint:
+            await fingerprint()
         }
+        finish(0)
+    }
+
+    /// Exit, first recording the status where scripts/photos asked for it: `open` doesn't pass
+    /// an app's exit status on, so the script reads it from this file instead.
+    private static func finish(_ status: Int32) -> Never {
+        if let path = ProcessInfo.processInfo.environment["PHOTO_COLLAGE_STATUS"] {
+            try? Data("\(status)\n".utf8).write(to: URL(fileURLWithPath: path))
+        }
+        exit(status)
     }
 
     /// Print an actionable message on stderr and exit nonzero.
-    private static func fail(_ message: String) -> Never {
-        FileHandle.standardError.write(Data("photos: \(message)\n".utf8))
-        exit(1)
+    private static func fail(_ failure: PhotosFailure) -> Never {
+        FileHandle.standardError.write(Data("photos: \(failure.message)\n".utf8))
+        finish(failure.exitCode)
     }
 
-    private static let permissionMessage =
-        "Photos access is not allowed. Allow Photo Collage in System Settings → Privacy & Security → Photos, then try again."
+    private static func fail(_ message: String) -> Never {
+        fail(PhotosFailure(message))
+    }
+
+    /// Exit with the access failure unless the library can be read.
+    private static func requireAccess() async {
+        if let failure = PhotosFailure(access: await PhotosSource.authorize()) { fail(failure) }
+    }
 
     private static func search(_ request: SearchRequest) async {
-        let authorization = await PhotosSource.authorize()
-        guard authorization == .authorized || authorization == .limited else { fail(permissionMessage) }
+        await requireAccess()
         let photos = PhotosSource()
         var albumMembers: Set<String>?
         if let album = request.album {
@@ -61,8 +80,7 @@ struct PhotosCommand {
     }
 
     private static func thumbnails(_ request: ThumbnailsRequest) async {
-        let authorization = await PhotosSource.authorize()
-        guard authorization == .authorized || authorization == .limited else { fail(permissionMessage) }
+        await requireAccess()
         // Previews and any newly created folders are private to this macOS user.
         umask(0o077)
         var entries: [(id: String, outcome: ThumbnailOutcome)] = []
@@ -82,14 +100,14 @@ struct PhotosCommand {
         } catch {
             fail("Could not format the thumbnail results as JSON.")
         }
-        if let message = report.failureMessage { fail(message) }
+        if let failure = report.failure { fail(failure) }
     }
 
     private static func thumbnail(of asset: PHAsset?, to file: URL, _ request: ThumbnailsRequest,
                                   _ photos: PhotosSource) async -> ThumbnailOutcome {
         guard let asset else { return .failed(.notFound) }
-        guard let image = await photos.imageData(for: asset),
-              let preview = try? request.preview(of: image.data, orientation: image.orientation)
+        guard case .finished(let loaded) = await photos.imageData(for: asset) else { return .failed(.timedOut) }
+        guard let image = loaded, let preview = try? request.preview(of: image.data, orientation: image.orientation)
         else { return .failed(.unavailable) }
         do {
             try preview.write(to: file, options: .atomic)
@@ -100,8 +118,7 @@ struct PhotosCommand {
     }
 
     private static func albums() async {
-        let authorization = await PhotosSource.authorize()
-        guard authorization == .authorized || authorization == .limited else { fail(permissionMessage) }
+        await requireAccess()
         do {
             print(try Album.json(PhotosSource().albums()))
         } catch {
@@ -110,8 +127,7 @@ struct PhotosCommand {
     }
 
     private static func export(_ request: ExportRequest) async {
-        let authorization = await PhotosSource.authorize()
-        guard authorization == .authorized || authorization == .limited else { fail(permissionMessage) }
+        await requireAccess()
         // Exported originals and any newly created folders are private to this macOS user.
         umask(0o077)
         do {
@@ -125,12 +141,20 @@ struct PhotosCommand {
         } catch {
             fail("Could not format the export results as JSON.")
         }
-        if let summary = ExportResult.failureSummary(results) { fail(summary) }
+        if let failure = ExportResult.failure(results) { fail(failure) }
+    }
+
+    private static func fingerprint() async {
+        await requireAccess()
+        do {
+            print(try PhotosSource().fingerprint().json())
+        } catch {
+            fail("Could not format the library fingerprint as JSON.")
+        }
     }
 
     private static func metadata(_ id: String) async {
-        let authorization = await PhotosSource.authorize()
-        guard authorization == .authorized || authorization == .limited else { fail(permissionMessage) }
+        await requireAccess()
         guard let photo = PhotosSource().metadata(id: id) else {
             fail("No photo has ID \(id). Use an ID printed by photos search.")
         }

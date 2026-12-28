@@ -13,7 +13,16 @@ Tell the user this before the first preview:
 - **Originals never go to the model.** Treat exported originals, the collage and its manifest as file paths only. Don't open, view, attach, upload or publish them. The user can open the result on their Mac.
 - Keep every file in one working folder for this run: `WORK=~/Pictures/Collages/<YYYY-MM-DD>-<short-slug>` (for example `~/Pictures/Collages/2026-12-28-year-2026`). Make it with `mkdir -p`, and if the name is already taken, add `-2`, `-3` and so on. Previews go in `$WORK/previews` and originals in `$WORK/selected`. Pass absolute paths.
 
-Every command prints JSON on stdout. When a command fails, it exits nonzero and puts an actionable message on stderr. Relay that message to the user as the next step: invalid dates, Photos permission, not built, iCloud offline.
+Every command prints JSON on stdout. When a command fails, it exits nonzero and puts an actionable message on stderr. The exit status tells you what to do:
+
+| Status | Meaning | What to do |
+|---|---|---|
+| 1 | The command failed (not built, folder not writable, app stopped) | Relay the message; retry once only if it says to try again. |
+| 2 | Invalid command line | Fix your arguments; don't ask the user. |
+| 3 | Photos access is not allowed | Stop and relay the message: only the user can grant access. |
+| 4 | Some photos in a batch failed | The JSON is still complete; read each `error` and carry on (steps 4 and 6). |
+
+iCloud downloads stop on their own after a period with no progress, so a command never hangs on an offline photo; that photo gets an error saying the download stalled. If most photos in a batch fail that way, iCloud or the network is down: tell the user instead of retrying.
 
 ## Workflow
 
@@ -57,7 +66,7 @@ This prints `[{"id","date","width","height","favorite"}]` in date order. Screens
 ./scripts/photos thumbnails --ids ID1,ID2,... --size 512 --output "$WORK/previews"
 ```
 
-Send about 24 IDs per batch. Each batch prints `[{"id","path"} | {"id","error","message"}]`. The command exits nonzero only if no preview in the batch was written. Skip any ID that has an `error`. View only the files listed under `path`.
+Send about 24 IDs per batch. Each batch prints `[{"id","path"} | {"id","error","message"}]`. The command exits 4 only if no preview in the batch was written. Skip any ID that has an `error` (`not_found`, `unavailable`, `timed_out` or `output_failed`). View only the files listed under `path`.
 
 ### 5. Choose the photos
 
@@ -78,7 +87,19 @@ The order of your IDs becomes the tile order. Optionally, run `./scripts/photos 
 
 This downloads from iCloud if needed and copies the original files. It never overwrites a file and never changes the library. The output is `[{"id","path"} | {"id","error"}]` in your order.
 
-If some photos fail, the command exits nonzero but still writes `exported.json`, so continue with it. You can export a replacement from your remaining candidates, but only if it doesn't need another look at the originals.
+If some photos fail, the command exits 4 but still writes the full `exported.json`. Make up the shortfall once:
+
+1. For each failed ID, pick a replacement from the candidates whose previews you already reviewed, using the same rules as step 5. Don't look at the originals.
+2. Export only the replacements, then combine the two lists in tile order, failures included (they are recorded as `notExported`):
+
+   ```
+   ./scripts/photos export --ids R1,R2 --output "$WORK/selected" > "$WORK/replacements.json"
+   jq -s add "$WORK/exported.json" "$WORK/replacements.json" > "$WORK/inputs.json"
+   ```
+
+3. Use `$WORK/inputs.json` as `--inputs` in step 7.
+
+If there are no suitable candidates left, or replacements fail too, don't retry again: compose with the photos that did export and report the shortfall in step 8. Duplicate file names are handled for you: a second `IMG_0001.HEIC` is saved as `IMG_0001-2.HEIC`.
 
 ### 7. Compose the collage
 
@@ -109,7 +130,7 @@ Tell the user:
 - the output path or paths
 - the manifest path
 - how many photos were used, out of how many requested
-- which photos couldn't be loaded, from export errors, `notExported` and `skipped`
+- which photos couldn't be loaded, from export errors, `notExported` and `skipped`, and which you replaced
 - any limitation from step 1, such as an unsupported filter or fewer candidates than requested
 
 Don't preview or attach the collage.
