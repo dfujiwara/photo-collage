@@ -83,18 +83,19 @@ struct PhotosCommand {
         await requireAccess()
         // Previews and any newly created folders are private to this macOS user.
         umask(0o077)
-        var entries: [(id: String, outcome: ThumbnailOutcome)] = []
+        var results: [PhotoResult] = []
         do {
             try FileManager.default.createDirectory(at: request.output, withIntermediateDirectories: true)
             let photos = PhotosSource()
             let assets = photos.assets(withIds: request.ids)
             for id in request.ids {
-                entries.append((id, await thumbnail(of: assets[id], to: request.file(for: id), request, photos)))
+                results.append(PhotoResult(id: id, outcome: await thumbnail(of: assets[id], to: request.file(for: id),
+                                                                            request, photos)))
             }
         } catch {
-            entries = request.ids.map { ($0, .failed(.outputFailed)) }
+            results = request.ids.map { PhotoResult(id: $0, outcome: .failed(.outputFailed)) }
         }
-        let report = ThumbnailReport(entries)
+        let report = ThumbnailReport(results)
         do {
             print(try report.json())
         } catch {
@@ -104,11 +105,11 @@ struct PhotosCommand {
     }
 
     private static func thumbnail(of asset: PHAsset?, to file: URL, _ request: ThumbnailsRequest,
-                                  _ photos: PhotosSource) async -> ThumbnailOutcome {
+                                  _ photos: PhotosSource) async -> PhotoOutcome {
         guard let asset else { return .failed(.notFound) }
-        guard case .finished(let loaded) = await photos.imageData(for: asset) else { return .failed(.timedOut) }
+        guard case .finished(let loaded) = await photos.imageData(for: asset) else { return .failed(.timedOut(.preview)) }
         guard let image = loaded, let preview = try? request.preview(of: image.data, orientation: image.orientation)
-        else { return .failed(.unavailable) }
+        else { return .failed(.unavailable()) }
         do {
             try preview.write(to: file, options: .atomic)
             return .saved(file)
@@ -135,13 +136,13 @@ struct PhotosCommand {
         } catch {
             fail("Could not create the output folder \(request.output.path). Choose a folder you can write to.")
         }
-        let results = await PhotosSource().exportOriginals(ids: request.ids, to: request.output)
+        let report = ExportReport(await PhotosSource().exportOriginals(ids: request.ids, to: request.output))
         do {
-            print(try ExportResult.json(results))
+            print(try report.json())
         } catch {
             fail("Could not format the export results as JSON.")
         }
-        if let failure = ExportResult.failure(results) { fail(failure) }
+        if let failure = report.failure { fail(failure) }
     }
 
     private static func fingerprint() async {

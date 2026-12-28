@@ -36,17 +36,18 @@ import Testing
     }
 
     @Test func partialExportsExitWithFourAndPointToTheJSON() {
-        let ok = ExportResult(id: "A", outcome: .exported(URL(fileURLWithPath: "/tmp/a.jpg")))
-        let bad = ExportResult(id: "B", outcome: .failed("Could not download."))
-        #expect(ExportResult.failure([ok, ok]) == nil)
-        #expect(ExportResult.failure([ok, bad, bad]) == PhotosFailure(
+        let ok = PhotoResult(id: "A", outcome: .saved(URL(fileURLWithPath: "/tmp/a.jpg")))
+        let bad = PhotoResult(id: "B", outcome: .failed(.unavailable()))
+        #expect(ExportReport([ok, ok]).failure == nil)
+        #expect(ExportReport([ok, bad, bad]).failure == PhotosFailure(
             "2 of 3 photos could not be exported; see the error for each in the JSON output.", exitCode: 4))
     }
 
     @Test func thumbnailBatchesWithNoPreviewExitWithFour() {
-        let report = ThumbnailReport([("A", .failed(.timedOut)), ("B", .failed(.timedOut))])
-        #expect(report.failure?.exitCode == 4)
-        #expect(ThumbnailReport([("A", .saved(URL(fileURLWithPath: "/tmp/A.jpg"))), ("B", .failed(.timedOut))])
+        let slow = PhotoResult(id: "B", outcome: .failed(.timedOut(.preview)))
+        #expect(ThumbnailReport([PhotoResult(id: "A", outcome: .failed(.timedOut(.preview))), slow])
+            .failure?.exitCode == 4)
+        #expect(ThumbnailReport([PhotoResult(id: "A", outcome: .saved(URL(fileURLWithPath: "/tmp/A.jpg"))), slow])
             .failure == nil)
     }
 
@@ -56,22 +57,8 @@ import Testing
 }
 
 @Suite struct DownloadTimeoutTests {
-    @Test func downloadsGiveUpAfterAMinuteWithoutProgress() {
-        #expect(ExportRequest.downloadIdleTimeout == .seconds(60))
-        #expect(ThumbnailsRequest.downloadIdleTimeout == .seconds(30))
-    }
-
-    @Test func aStalledExportSaysWhatToDo() {
-        #expect(ExportRequest.timedOutMessage ==
-            "The download from iCloud made no progress for 60 seconds, so it was stopped. "
-            + "Check the network and iCloud Photos, then try again or choose another photo.")
-    }
-
-    @Test func aStalledPreviewIsReportedAsTimedOut() throws {
-        let json = try ThumbnailReport([("A", .failed(.timedOut))]).json()
-        #expect(json == """
-            [{"error":"timed_out","id":"A","message":"The photo did not load from iCloud within 30 seconds. \
-            Check the network and iCloud Photos, then try again or skip this photo."}]
-            """)
+    @Test func previewsGiveUpSoonerThanOriginals() {
+        #expect(PhotoDownload.preview.idleTimeout == .seconds(30))
+        #expect(PhotoDownload.original.idleTimeout == .seconds(60))
     }
 }

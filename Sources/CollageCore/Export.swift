@@ -6,14 +6,6 @@ public struct ExportRequest {
     public let ids: [String]
     public let output: URL
 
-    /// How long a photo's download from iCloud may go without progress before it is stopped.
-    public static let downloadIdleTimeout: Duration = .seconds(60)
-
-    /// The per-photo error for a download stopped after `downloadIdleTimeout`.
-    public static let timedOutMessage =
-        "The download from iCloud made no progress for \(downloadIdleTimeout.components.seconds) seconds, so it was "
-        + "stopped. Check the network and iCloud Photos, then try again or choose another photo."
-
     public init(ids: [String], output: URL) {
         self.ids = ids
         self.output = output
@@ -50,46 +42,24 @@ public enum ExportNaming {
     }
 }
 
-/// What happened to one requested photo in `photos export`.
-public struct ExportResult: Equatable {
-    public enum Outcome: Equatable {
-        case exported(URL)
-        /// Not exported; the reason says why, for the user.
-        case failed(String)
-    }
+/// What `photos export` did for each requested ID, in request order.
+public struct ExportReport {
+    public let results: [PhotoResult]
 
-    public let id: String
-    public let outcome: Outcome
+    public init(_ results: [PhotoResult]) { self.results = results }
 
-    public init(id: String, outcome: Outcome) {
-        self.id = id
-        self.outcome = outcome
-    }
-
-    /// The results as printed by `photos export`: `[{id, path} | {id, error}]`, in request order.
-    public static func json(_ results: [ExportResult]) throws -> String {
-        struct Entry: Encodable {
-            let id: String
-            let path: String?
-            let error: String?
-        }
-        return try JSONOutput.string(results.map { result in
-            switch result.outcome {
-            case .exported(let url): Entry(id: result.id, path: url.path, error: nil)
-            case .failed(let reason): Entry(id: result.id, path: nil, error: reason)
-            }
-        })
-    }
+    /// `[{id, path} | {id, error, message}]`, one per requested ID.
+    public func json() throws -> String { try PhotoResult.json(results) }
 
     /// A message for stderr when any photo failed, or nil when all were exported.
-    public static func failureSummary(_ results: [ExportResult]) -> String? {
-        let failed = results.filter { if case .failed = $0.outcome { true } else { false } }.count
+    public var failureSummary: String? {
+        let failed = results.filter { $0.failure != nil }.count
         guard failed > 0 else { return nil }
         return "\(failed) of \(results.count) photos could not be exported; see the error for each in the JSON output."
     }
 
     /// The failure to exit with when any photo failed, or nil when all were exported.
-    public static func failure(_ results: [ExportResult]) -> PhotosFailure? {
-        failureSummary(results).map(PhotosFailure.partial)
+    public var failure: PhotosFailure? {
+        failureSummary.map(PhotosFailure.partial)
     }
 }

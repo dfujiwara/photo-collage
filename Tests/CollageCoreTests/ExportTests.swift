@@ -69,23 +69,28 @@ private func export(_ line: String, in directory: String = "/Users/me/work") thr
     }
 
     @Test func jsonMapsEveryIDToAFileOrAReasonInRequestOrder() throws {
-        let results: [ExportResult] = [
-            ExportResult(id: "B/L0/001", outcome: .exported(URL(fileURLWithPath: "/tmp/out/IMG_0001.HEIC"))),
-            ExportResult(id: "A/L0/001", outcome: .failed("No photo with this ID is in the library.")),
-        ]
-        #expect(try ExportResult.json(results) == """
+        let report = ExportReport([
+            PhotoResult(id: "B/L0/001", outcome: .saved(URL(fileURLWithPath: "/tmp/out/IMG_0001.HEIC"))),
+            PhotoResult(id: "A/L0/001", outcome: .failed(.timedOut(.original))),
+            PhotoResult(id: "C/L0/001", outcome: .failed(.unavailable(detail: "The network is offline."))),
+        ])
+        #expect(try report.json() == """
             [{"id":"B/L0/001","path":"/tmp/out/IMG_0001.HEIC"},\
-            {"error":"No photo with this ID is in the library.","id":"A/L0/001"}]
+            {"error":"timed_out","id":"A/L0/001","message":"The download from iCloud made no progress for 60 seconds, \
+            so it was stopped. Check the network and iCloud Photos, then try again or choose another photo."},\
+            {"error":"unavailable","id":"C/L0/001","message":"The photo could not be loaded (The network is offline.). \
+            Check iCloud Photos and the network connection, then try again."}]
             """)
     }
 
     @Test func failureSummaryCountsFailedPhotos() {
-        let ok = ExportResult(id: "A", outcome: .exported(URL(fileURLWithPath: "/tmp/a.jpg")))
-        let bad = ExportResult(id: "B", outcome: .failed("Could not download."))
-        #expect(ExportResult.failureSummary([ok, ok]) == nil)
-        #expect(ExportResult.failureSummary([ok, bad, bad])
+        let ok = PhotoResult(id: "A", outcome: .saved(URL(fileURLWithPath: "/tmp/a.jpg")))
+        let bad = PhotoResult(id: "B", outcome: .failed(.noOriginal))
+        #expect(ExportReport([ok, ok]).failureSummary == nil)
+        #expect(ExportReport([ok, bad, bad]).failureSummary
             == "2 of 3 photos could not be exported; see the error for each in the JSON output.")
-        #expect(ExportResult.failureSummary([bad])
+        #expect(ExportReport([bad]).failureSummary
             == "1 of 1 photos could not be exported; see the error for each in the JSON output.")
+        #expect(ExportReport([ok, bad]).failure?.exitCode == 4)
     }
 }

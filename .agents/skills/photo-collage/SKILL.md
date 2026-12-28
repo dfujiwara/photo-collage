@@ -66,7 +66,9 @@ This prints `[{"id","date","width","height","favorite"}]` in date order. Screens
 ./scripts/photos thumbnails --ids ID1,ID2,... --size 512 --output "$WORK/previews"
 ```
 
-Send about 24 IDs per batch. Each batch prints `[{"id","path"} | {"id","error","message"}]`. The command exits 4 only if no preview in the batch was written. Skip any ID that has an `error` (`not_found`, `unavailable`, `timed_out` or `output_failed`). View only the files listed under `path`.
+Send about 24 IDs per batch. Each batch prints `[{"id","path"} | {"id","error","message"}]`. The command exits 4 only if no preview in the batch was written. Skip any ID that has an `error` (`not_found`, `not_a_photo`, `unavailable`, `timed_out` or `output_failed`); `message` says why. View only the files listed under `path`.
+
+Previews show each photo's original, as `photos export` copies it. Edits made in Photos, such as crops, rotations and filters, are not applied to the previews or to the collage. If the user mentions an edited version, tell them the collage uses the unedited original.
 
 ### 5. Choose the photos
 
@@ -85,7 +87,7 @@ The order of your IDs becomes the tile order. Optionally, run `./scripts/photos 
 ./scripts/photos export --ids ID1,ID2,... --output "$WORK/selected" > "$WORK/exported.json"
 ```
 
-This downloads from iCloud if needed and copies the original files. It never overwrites a file and never changes the library. The output is `[{"id","path"} | {"id","error"}]` in your order.
+This downloads from iCloud if needed and copies the original files. It never overwrites a file and never changes the library. The output is `[{"id","path"} | {"id","error","message"}]` in your order, with the same `error` codes as step 4 plus `no_original`.
 
 If some photos fail, the command exits 4 but still writes the full `exported.json`. Make up the shortfall once:
 

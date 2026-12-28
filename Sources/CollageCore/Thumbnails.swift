@@ -9,9 +9,6 @@ public struct ThumbnailsRequest: Equatable {
     public let size: Int
     public let output: URL
 
-    /// How long a preview's download from iCloud may go without progress before it is stopped.
-    public static let downloadIdleTimeout: Duration = .seconds(30)
-
     public init(ids: [String], size: Int, output: URL) {
         self.ids = ids
         self.size = size
@@ -58,62 +55,23 @@ public struct ThumbnailsRequest: Equatable {
     }
 }
 
-/// Why a photo got no preview.
-public enum ThumbnailFailure: String, Sendable {
-    case notFound = "not_found"
-    case unavailable
-    case timedOut = "timed_out"
-    case outputFailed = "output_failed"
-
-    public var message: String {
-        switch self {
-        case .notFound: return "No photo has this ID. Use an ID printed by photos search."
-        case .unavailable:
-            return "The photo could not be loaded. Check iCloud Photos and the network connection, then try again."
-        case .timedOut:
-            return "The photo did not load from iCloud within \(ThumbnailsRequest.downloadIdleTimeout.components.seconds) "
-                + "seconds. Check the network and iCloud Photos, then try again or skip this photo."
-        case .outputFailed: return "Could not write to the --output folder. Check that it is writable."
-        }
-    }
-}
-
-public enum ThumbnailOutcome: Equatable, Sendable {
-    case saved(URL)
-    case failed(ThumbnailFailure)
-}
-
 /// What `photos thumbnails` did for each requested ID, in request order.
 public struct ThumbnailReport {
-    public let entries: [(id: String, outcome: ThumbnailOutcome)]
+    public let results: [PhotoResult]
 
-    public init(_ entries: [(id: String, outcome: ThumbnailOutcome)]) { self.entries = entries }
+    public init(_ results: [PhotoResult]) { self.results = results }
 
-    /// `[{id, path}` or `{id, error, message}]`, one per requested ID.
-    public func json() throws -> String {
-        struct Entry: Encodable {
-            let id: String
-            let path: String?
-            let error: String?
-            let message: String?
-        }
-        return try JSONOutput.string(entries.map { entry -> Entry in
-            switch entry.outcome {
-            case .saved(let url): return Entry(id: entry.id, path: url.path, error: nil, message: nil)
-            case .failed(let failure):
-                return Entry(id: entry.id, path: nil, error: failure.rawValue, message: failure.message)
-            }
-        })
-    }
+    /// `[{id, path} | {id, error, message}]`, one per requested ID.
+    public func json() throws -> String { try PhotoResult.json(results) }
 
     /// When no preview was written, what to tell the user; nil if at least one was.
     public var failureMessage: String? {
-        var failures: Set<ThumbnailFailure> = []
-        for entry in entries {
-            guard case .failed(let failure) = entry.outcome else { return nil }
-            failures.insert(failure)
+        var failures: [PhotoFailure] = []
+        for result in results {
+            guard let failure = result.failure else { return nil }
+            if !failures.contains(failure) { failures.append(failure) }
         }
-        let reason = failures.count == 1 ? failures.first!.message : "See the JSON output for each ID's reason."
+        let reason = failures.count == 1 ? failures[0].message : "See the JSON output for each ID's reason."
         return "No preview was written. \(reason)"
     }
 
