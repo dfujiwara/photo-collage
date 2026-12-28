@@ -35,11 +35,11 @@ public struct ThumbnailsRequest: Equatable {
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
                 kCGImageSourceThumbnailMaxPixelSize: size,
               ] as CFDictionary) else { throw PreviewError.undecodable }
-        guard orientation != .up else { return try JPEGGrid.encode(scaled) }
+        guard orientation != .up else { return try JPEG.encode(scaled) }
         let upright = CIImage(cgImage: scaled).oriented(orientation)
         guard let raster = CIContext(options: [.cacheIntermediates: false])
             .createCGImage(upright, from: upright.extent) else { throw PreviewError.undecodable }
-        return try JPEGGrid.encode(raster)
+        return try JPEG.encode(raster)
     }
 
     public static let sizes = 16...2048

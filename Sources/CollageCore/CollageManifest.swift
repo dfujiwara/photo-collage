@@ -19,17 +19,22 @@ public enum CollageError: LocalizedError, Equatable {
     case notAnImageOrFolder(String)
     case cannotWrite(String)
     case notAnInputList
+    case cannotReadFolder(String)
 
     public var errorDescription: String? {
         switch self {
         case .notAManifest(let path): return "\(path) is not a collage manifest."
         case .noPhotos: return "Give at least one HEIC or JPEG file, or a folder containing them."
         case .tooManyPhotos(let count): return "A collage holds at most \(Collage.maxPhotos) photos; \(count) were given."
-        case .noPhotosLoaded: return "None of the input photos could be read as an image."
+        case .noPhotosLoaded:
+            return "None of the input photos could be read as an image. Check that the files still exist and are "
+                + "HEIC or JPEG, or export the photos again."
         case .notAnImageOrFolder(let path): return "\(path) is not a HEIC or JPEG file or a folder."
-        case .cannotWrite(let path): return "Could not write \(path)."
+        case .cannotWrite(let path): return "Could not write \(path). Check that its folder exists and is writable."
         case .notAnInputList:
             return "--inputs needs the JSON array printed by photos export, or an array of {\"file\": ..., \"photoID\": ...} objects."
+        case .cannotReadFolder(let path):
+            return "Could not list the photos in \(path). Check that the folder exists and that you can read it."
         }
     }
 }
@@ -92,8 +97,11 @@ extension CollagePhoto {
             }
             let url = URL(fileURLWithPath: path, isDirectory: isFolder.boolValue)
             if isFolder.boolValue {
-                let files = try manager.contentsOfDirectory(at: url, includingPropertiesForKeys: nil,
-                                                            options: [.skipsHiddenFiles])
+                guard let contents = try? manager.contentsOfDirectory(at: url, includingPropertiesForKeys: nil,
+                                                                      options: [.skipsHiddenFiles]) else {
+                    throw CollageError.cannotReadFolder(path)
+                }
+                let files = contents
                     .filter { imageExtensions.contains($0.pathExtension.lowercased()) }
                     .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
                 photos += files.map { CollagePhoto(file: $0.standardizedFileURL.path) }

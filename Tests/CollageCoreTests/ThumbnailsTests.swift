@@ -22,7 +22,7 @@ private func sidewaysPhoto() throws -> Data {
     context.fill(CGRect(x: 0, y: 0, width: 200, height: 200))
     context.setFillColor(red: 0, green: 0, blue: 1, alpha: 1)
     context.fill(CGRect(x: 200, y: 0, width: 200, height: 200))
-    return try JPEGGrid.encode(context.makeImage()!)
+    return try JPEG.encode(context.makeImage()!)
 }
 
 /// The (red, blue) channels of the pixel at (x, y), counted from the top left.

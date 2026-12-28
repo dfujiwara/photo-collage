@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import UniformTypeIdentifiers
 
 /// The file format a collage is written in.
 public enum CollageFormat: String, CaseIterable, Codable, Sendable {
@@ -8,6 +9,40 @@ public enum CollageFormat: String, CaseIterable, Codable, Sendable {
     case jpeg
     /// A single-page PDF whose page is the physical print size, holding the 300 dpi collage.
     case pdf
+}
+
+/// Core Graphics could not produce an image, most likely for lack of memory.
+public enum RenderError: LocalizedError {
+    case cannotDraw
+    case cannotEncode
+
+    public var errorDescription: String? {
+        let remedy = "Close other apps or choose a smaller --print-size, then try again."
+        switch self {
+        case .cannotDraw: return "Could not draw the collage in memory. \(remedy)"
+        case .cannotEncode: return "Could not encode the image as a JPEG. \(remedy)"
+        }
+    }
+}
+
+/// JPEG output for collages and previews.
+public enum JPEG {
+    /// Encodes only the raster's pixels: no EXIF, GPS, timestamps or identifiers from any source.
+    /// `dpi`, when given, is recorded as the print resolution.
+    public static func encode(_ raster: CGImage, dpi: Int? = nil) throws -> Data {
+        let bytes = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(bytes, UTType.jpeg.identifier as CFString, 1, nil) else {
+            throw RenderError.cannotEncode
+        }
+        var options: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: 0.9]
+        if let dpi {
+            options[kCGImagePropertyDPIWidth] = dpi
+            options[kCGImagePropertyDPIHeight] = dpi
+        }
+        CGImageDestinationAddImage(destination, raster, options as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else { throw RenderError.cannotEncode }
+        return bytes as Data
+    }
 }
 
 /// A rendered collage: the encoded file, the photos placed (in tile order), and those that
@@ -67,7 +102,7 @@ extension Collage {
                                   intent: .defaultIntent),
               let consumer = CGDataConsumer(data: output as CFMutableData),
               let context = CGContext(consumer: consumer, mediaBox: &mediaBox, nil) else {
-            throw JPEGGrid.RenderError.cannotRender
+            throw RenderError.cannotDraw
         }
         context.beginPDFPage(nil)
         context.draw(image, in: points)
@@ -92,7 +127,7 @@ extension Collage {
               let context = CGContext(data: nil, width: Int(size.width), height: Int(size.height),
                                       bitsPerComponent: 8, bytesPerRow: 0, space: space,
                                       bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
-            throw JPEGGrid.RenderError.cannotRender
+            throw RenderError.cannotDraw
         }
         let shade: CGFloat = background == .white ? 1 : 0.09
         context.setFillColor(red: shade, green: shade, blue: shade, alpha: 1)
@@ -101,7 +136,7 @@ extension Collage {
         for (image, tile) in zip(images, tiles) {
             context.draw(image, in: fit(CGSize(width: image.width, height: image.height), in: tile))
         }
-        guard let raster = context.makeImage() else { throw JPEGGrid.RenderError.cannotRender }
-        return try JPEGGrid.encode(raster, dpi: dpi)
+        guard let raster = context.makeImage() else { throw RenderError.cannotDraw }
+        return try JPEG.encode(raster, dpi: dpi)
     }
 }
