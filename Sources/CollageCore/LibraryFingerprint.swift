@@ -72,10 +72,7 @@ public struct LibraryFingerprint {
             enum CodingKeys: String, CodingKey { case albums, assets, digest, lastModified }
         }
         let latest = assets.compactMap(\.modified).max()
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        let data = try encoder.encode(Summary(albums: albums.count, assets: assets.count, digest: digest,
-                                              lastModified: latest.map(iso.string(from:))))
-        return String(decoding: data, as: UTF8.self)
+        return try JSONOutput.string(Summary(albums: albums.count, assets: assets.count, digest: digest,
+                                             lastModified: latest.map(iso.string(from:))))
     }
 }

@@ -39,13 +39,16 @@ struct PhotosSource {
 
     /// The user's albums (not smart albums), including those inside folders. Read-only.
     func albums() -> [Album] {
-        var albums: [Album] = []
-        PHAssetCollection.fetchAssetCollections(with: .album, subtype: .any, options: nil)
-            .enumerateObjects { collection, _, _ in
-                albums.append(Album(id: collection.localIdentifier, title: collection.localizedTitle ?? "",
-                                    photoCount: PHAsset.fetchAssets(in: collection, options: Self.searchable()).count))
-            }
-        return albums
+        Self.userAlbums { collection in
+            Album(id: collection.localIdentifier, title: collection.localizedTitle ?? "",
+                  photoCount: PHAsset.fetchAssets(in: collection, options: Self.searchable()).count)
+        }
+    }
+
+    /// Each of the user's albums (not smart albums, including those inside folders), transformed.
+    private static func userAlbums<T>(_ transform: (PHAssetCollection) -> T) -> [T] {
+        let albums = PHAssetCollection.fetchAssetCollections(with: .album, subtype: .any, options: nil)
+        return (0..<albums.count).map { transform(albums.object(at: $0)) }
     }
 
     /// The IDs of the searchable photos in the album with this local identifier, or nil if there is no such album.
@@ -88,15 +91,16 @@ struct PhotosSource {
         return assets
     }
 
-    /// The asset's current image data and display orientation, downloaded from iCloud if needed.
+    /// The asset's original (unedited) image data and display orientation, downloaded from iCloud
+    /// if needed: the same image `photos export` copies, so previews show what the collage will.
     /// Nil when it can't be loaded; `.timedOut` when the download stalls.
     func imageData(for asset: PHAsset) async -> Watchdog.Outcome<ImageData?> {
         let manager = manager
-        return await Watchdog.run(idleTimeout: ThumbnailsRequest.downloadIdleTimeout) { request in
+        return await Watchdog.run(idleTimeout: PhotoDownload.preview.idleTimeout) { request in
             let options = PHImageRequestOptions()
             options.isNetworkAccessAllowed = true
             options.deliveryMode = .highQualityFormat
-            options.version = .current
+            options.version = .original
             options.progressHandler = { _, _, _, _ in request.progress() }
             let id = manager.requestImageDataAndOrientation(for: asset, options: options) { data, _, orientation, _ in
                 request.finish(data.map { ImageData(data: $0, orientation: orientation) })
@@ -115,13 +119,10 @@ struct PhotosSource {
             assets.append(LibraryFingerprint.Asset(id: asset.localIdentifier, modified: asset.modificationDate,
                                                    favorite: asset.isFavorite, hidden: asset.isHidden))
         }
-        var albums: [LibraryFingerprint.Album] = []
-        PHAssetCollection.fetchAssetCollections(with: .album, subtype: .any, options: nil)
-            .enumerateObjects { collection, _, _ in
-                albums.append(LibraryFingerprint.Album(
-                    id: collection.localIdentifier, title: collection.localizedTitle ?? "",
-                    assetCount: PHAsset.fetchAssets(in: collection, options: options).count))
-            }
+        let albums = Self.userAlbums { collection in
+            LibraryFingerprint.Album(id: collection.localIdentifier, title: collection.localizedTitle ?? "",
+                                     assetCount: PHAsset.fetchAssets(in: collection, options: options).count)
+        }
         return LibraryFingerprint(assets: assets, albums: albums)
     }
 }
@@ -134,42 +135,36 @@ struct ImageData: @unchecked Sendable {
 extension PhotosSource {
     /// Copy the original file of each photo into `folder`, downloading from iCloud when needed.
     /// Never modifies the library and never replaces a file already in the folder.
-    func exportOriginals(ids: [String], to folder: URL) async -> [ExportResult] {
-        var assets: [String: PHAsset] = [:]
-        PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil).enumerateObjects { asset, _, _ in
-            assets[asset.localIdentifier] = asset
-        }
-        var results: [ExportResult] = []
+    func exportOriginals(ids: [String], to folder: URL) async -> [PhotoResult] {
+        let assets = assets(withIds: ids)
+        var results: [PhotoResult] = []
         for id in ids {
-            results.append(ExportResult(id: id, outcome: await exportOriginal(of: assets[id], to: folder)))
+            results.append(PhotoResult(id: id, outcome: await exportOriginal(of: assets[id], to: folder)))
         }
         return results
     }
 
-    private func exportOriginal(of asset: PHAsset?, to folder: URL) async -> ExportResult.Outcome {
-        guard let asset else {
-            return .failed("No photo with this ID is in the library, or Photo Collage has only limited access to it.")
-        }
-        guard asset.mediaType == .image else { return .failed("This item is not a photo.") }
+    private func exportOriginal(of asset: PHAsset?, to folder: URL) async -> PhotoOutcome {
+        guard let asset else { return .failed(.notFound) }
+        guard asset.mediaType == .image else { return .failed(.notAPhoto) }
         // `.photo` is the original as imported, not an edited or downsampled render.
         guard let resource = PHAssetResource.assetResources(for: asset).first(where: { $0.type == .photo }) else {
-            return .failed("Photos has no original image file for this photo.")
+            return .failed(.noOriginal)
         }
         let staging: URL
         do {
             staging = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
                                                   appropriateFor: folder, create: true)
         } catch {
-            return .failed("Could not create a temporary file next to the output folder.")
+            return .failed(.outputFailed)
         }
         defer { try? FileManager.default.removeItem(at: staging) }
         let download = staging.appendingPathComponent("original")
         switch await Self.download(resource, to: download) {
         case .timedOut:
-            return .failed(ExportRequest.timedOutMessage)
+            return .failed(.timedOut(.original))
         case .finished(let error?):
-            return .failed("Could not read the original (\(error)). "
-                           + "If it is in iCloud, check the network and iCloud Photos, then try again.")
+            return .failed(.unavailable(detail: error))
         case .finished(nil):
             break
         }
@@ -182,14 +177,14 @@ extension PhotosSource {
             let destination = folder.appendingPathComponent(name)
             do {
                 try FileManager.default.moveItem(at: download, to: destination)
-                return .exported(destination)
+                return .saved(destination)
             } catch CocoaError.fileWriteFileExists {
                 continue
             } catch {
-                return .failed("Could not save the file to \(folder.path).")
+                return .failed(.outputFailed)
             }
         }
-        return .failed("Could not find a free file name in \(folder.path).")
+        return .failed(.outputFailed)
     }
 
     /// Streams the resource's data into `file`, downloading from iCloud if needed. Finishes with
@@ -201,7 +196,7 @@ extension PhotosSource {
         }
         let writer = ChunkWriter(handle)
         defer { writer.close() }
-        return await Watchdog.run(idleTimeout: ExportRequest.downloadIdleTimeout) { request in
+        return await Watchdog.run(idleTimeout: PhotoDownload.original.idleTimeout) { request in
             let options = PHAssetResourceRequestOptions()
             options.isNetworkAccessAllowed = true
             options.progressHandler = { _ in request.progress() }

@@ -25,6 +25,13 @@ import Testing
             == Collage.tiles(count: photos.count, settings: settings))
     }
 
+    @Test func anUnwritableManifestSaysHowToFixIt() {
+        let settings = CollageSettings(layout: .grid, canvas: .square, printSize: .size6x4, background: .white)
+        let file = URL(fileURLWithPath: "/nonexistent-\(UUID().uuidString)/collage.jpg.manifest.json")
+        #expect(message { try CollageManifest(photos: [], settings: settings).write(to: file) }
+            == "Could not write \(file.path). Check that its folder exists and is writable.")
+    }
+
     @Test func unreadableManifestHasAnActionableMessage() throws {
         let file = FileManager.default.temporaryDirectory
             .appendingPathComponent("manifest-\(UUID().uuidString).json")

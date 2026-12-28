@@ -22,7 +22,7 @@ private func sidewaysPhoto() throws -> Data {
     context.fill(CGRect(x: 0, y: 0, width: 200, height: 200))
     context.setFillColor(red: 0, green: 0, blue: 1, alpha: 1)
     context.fill(CGRect(x: 200, y: 0, width: 200, height: 200))
-    return try JPEGGrid.encode(context.makeImage()!)
+    return try JPEG.encode(context.makeImage()!)
 }
 
 /// The (red, blue) channels of the pixel at (x, y), counted from the top left.
@@ -59,7 +59,7 @@ private func pixelSize(of jpeg: Data) -> (width: Int, height: Int) {
     }
 
     @Test func sizeDefaultsTo512AndDuplicateIdsCollapse() throws {
-        let request = try thumbnails("thumbnails --output previews --ids B,A,B,,A")
+        let request = try thumbnails("thumbnails --output previews --ids B,A,B,A")
         #expect(request.size == 512)
         #expect(request.ids == ["B", "A"])
         #expect(request.output.path.hasSuffix("/previews"))
@@ -67,7 +67,9 @@ private func pixelSize(of jpeg: Data) -> (width: Int, height: Int) {
 
     @Test(arguments: [
         ("thumbnails --output previews", "Give photo IDs with --ids ID1,ID2."),
-        ("thumbnails --ids , --output previews", "Give photo IDs with --ids ID1,ID2."),
+        ("thumbnails --ids , --output previews", "Separate photo IDs in --ids with single commas."),
+        ("thumbnails --ids A,,B --output previews", "Separate photo IDs in --ids with single commas."),
+        ("thumbnails --ids A, --output previews", "Separate photo IDs in --ids with single commas."),
         ("thumbnails --ids A", "Give a folder with --output DIR."),
         ("thumbnails --ids A --output previews --size 0", "Use a whole number from 16 to 2048 for --size."),
         ("thumbnails --ids A --output previews --size 4096", "Use a whole number from 16 to 2048 for --size."),
@@ -96,26 +98,33 @@ private func pixelSize(of jpeg: Data) -> (width: Int, height: Int) {
 
     @Test func reportListsEveryIdInRequestOrderWithItsFileOrReason() throws {
         let report = ThumbnailReport([
-            ("B/L0/001", .saved(URL(fileURLWithPath: "/tmp/previews/B%2FL0%2F001.jpg"))),
-            ("gone", .failed(.notFound)),
-            ("cloud", .failed(.unavailable)),
+            PhotoResult(id: "B/L0/001", outcome: .saved(URL(fileURLWithPath: "/tmp/previews/B%2FL0%2F001.jpg"))),
+            PhotoResult(id: "gone", outcome: .failed(.notFound)),
+            PhotoResult(id: "cloud", outcome: .failed(.unavailable())),
+            PhotoResult(id: "slow", outcome: .failed(.timedOut(.preview))),
         ])
         #expect(try report.json() == """
             [{"id":"B/L0/001","path":"/tmp/previews/B%2FL0%2F001.jpg"},\
-            {"error":"not_found","id":"gone","message":"No photo has this ID. Use an ID printed by photos search."},\
+            {"error":"not_found","id":"gone","message":"No photo has this ID, or Photo Collage has only limited \
+            access to it. Use an ID printed by photos search."},\
             {"error":"unavailable","id":"cloud","message":"The photo could not be loaded. Check iCloud Photos and \
-            the network connection, then try again."}]
+            the network connection, then try again."},\
+            {"error":"timed_out","id":"slow","message":"The download from iCloud made no progress for 30 seconds, \
+            so it was stopped. Check the network and iCloud Photos, then try again or choose another photo."}]
             """)
         #expect(report.failureMessage == nil)
     }
 
     @Test func nothingWrittenIsAFailureWithAnActionableMessage() {
-        let unknown = ThumbnailReport([("x", .failed(.notFound)), ("y", .failed(.notFound))])
-        #expect(unknown.failureMessage == "No preview was written. No photo has this ID. Use an ID printed by photos search.")
-        let unwritable = ThumbnailReport([("x", .failed(.outputFailed))])
+        let unknown = ThumbnailReport([PhotoResult(id: "x", outcome: .failed(.notFound)),
+                                       PhotoResult(id: "y", outcome: .failed(.notFound))])
+        #expect(unknown.failureMessage == "No preview was written. No photo has this ID, or Photo Collage has "
+            + "only limited access to it. Use an ID printed by photos search.")
+        let unwritable = ThumbnailReport([PhotoResult(id: "x", outcome: .failed(.outputFailed))])
         #expect(unwritable.failureMessage
                 == "No preview was written. Could not write to the --output folder. Check that it is writable.")
-        let mixed = ThumbnailReport([("x", .failed(.notFound)), ("y", .failed(.unavailable))])
+        let mixed = ThumbnailReport([PhotoResult(id: "x", outcome: .failed(.notFound)),
+                                     PhotoResult(id: "y", outcome: .failed(.unavailable()))])
         #expect(mixed.failureMessage == "No preview was written. See the JSON output for each ID's reason.")
     }
 

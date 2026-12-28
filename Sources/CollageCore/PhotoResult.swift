@@ -1,0 +1,92 @@
+import Foundation
+
+/// A download of a photo's data from iCloud, which `Watchdog` stops after `idleTimeout` without progress.
+public enum PhotoDownload: Sendable {
+    /// The image a `photos thumbnails` preview is made from.
+    case preview
+    /// The original file `photos export` copies.
+    case original
+
+    public var idleTimeout: Duration {
+        switch self {
+        case .preview: return .seconds(30)
+        case .original: return .seconds(60)
+        }
+    }
+}
+
+/// Why one photo in a `photos thumbnails` or `photos export` batch got no file.
+public enum PhotoFailure: Equatable, Sendable {
+    case notFound
+    case notAPhoto
+    case noOriginal
+    /// Photos could not deliver the data; `detail` is its reason, when it gave one.
+    case unavailable(detail: String? = nil)
+    case timedOut(PhotoDownload)
+    case outputFailed
+
+    /// The stable code printed as `error`.
+    public var code: String {
+        switch self {
+        case .notFound: return "not_found"
+        case .notAPhoto: return "not_a_photo"
+        case .noOriginal: return "no_original"
+        case .unavailable: return "unavailable"
+        case .timedOut: return "timed_out"
+        case .outputFailed: return "output_failed"
+        }
+    }
+
+    /// What happened and what to do, printed as `message`.
+    public var message: String {
+        switch self {
+        case .notFound:
+            return "No photo has this ID, or Photo Collage has only limited access to it. Use an ID printed by photos search."
+        case .notAPhoto: return "This item is not a photo. Use an ID printed by photos search."
+        case .noOriginal: return "Photos has no original image file for this photo. Choose another photo."
+        case .unavailable(let detail):
+            return "The photo could not be loaded\(detail.map { " (\($0))" } ?? ""). "
+                + "Check iCloud Photos and the network connection, then try again."
+        case .timedOut(let download):
+            return "The download from iCloud made no progress for \(download.idleTimeout.components.seconds) seconds, "
+                + "so it was stopped. Check the network and iCloud Photos, then try again or choose another photo."
+        case .outputFailed: return "Could not write to the --output folder. Check that it is writable."
+        }
+    }
+}
+
+public enum PhotoOutcome: Equatable, Sendable {
+    case saved(URL)
+    case failed(PhotoFailure)
+}
+
+/// What a batch command did for one requested photo ID.
+public struct PhotoResult: Equatable, Sendable {
+    public let id: String
+    public let outcome: PhotoOutcome
+
+    public init(id: String, outcome: PhotoOutcome) {
+        self.id = id
+        self.outcome = outcome
+    }
+
+    public var failure: PhotoFailure? {
+        if case .failed(let failure) = outcome { failure } else { nil }
+    }
+
+    /// `[{id, path} | {id, error, message}]`, in the order given.
+    static func json(_ results: [PhotoResult]) throws -> String {
+        struct Entry: Encodable {
+            let id: String
+            let path: String?
+            let error: String?
+            let message: String?
+        }
+        return try JSONOutput.string(results.map { result in
+            switch result.outcome {
+            case .saved(let url): Entry(id: result.id, path: url.path, error: nil, message: nil)
+            case .failed(let failure): Entry(id: result.id, path: nil, error: failure.code, message: failure.message)
+            }
+        })
+    }
+}

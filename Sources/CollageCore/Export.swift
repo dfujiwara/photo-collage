@@ -6,14 +6,6 @@ public struct ExportRequest {
     public let ids: [String]
     public let output: URL
 
-    /// How long a photo's download from iCloud may go without progress before it is stopped.
-    public static let downloadIdleTimeout: Duration = .seconds(60)
-
-    /// The per-photo error for a download stopped after `downloadIdleTimeout`.
-    public static let timedOutMessage =
-        "The download from iCloud made no progress for \(downloadIdleTimeout.components.seconds) seconds, so it was "
-        + "stopped. Check the network and iCloud Photos, then try again or choose another photo."
-
     public init(ids: [String], output: URL) {
         self.ids = ids
         self.output = output
@@ -21,17 +13,9 @@ public struct ExportRequest {
 
     init(_ tokens: [String], workingDirectory: URL) throws {
         let options = try Options(tokens, command: "export", flags: [], values: ["--ids", "--output"])
-        guard let idList = options.values["--ids"] else {
-            throw UsageError("Give the photos to export with --ids ID1,ID2.")
-        }
+        let ids = try options.ids(missing: "Give the photos to export with --ids ID1,ID2.")
         guard let output = options.values["--output"] else {
             throw UsageError("Give a folder to export into with --output DIR.")
-        }
-        var ids: [String] = []
-        for id in idList.split(separator: ",", omittingEmptySubsequences: false)
-            .map({ $0.trimmingCharacters(in: .whitespaces) }) {
-            guard !id.isEmpty else { throw UsageError("Separate photo IDs in --ids with single commas.") }
-            if !ids.contains(id) { ids.append(id) }
         }
         self.init(ids: ids, output: Options.folder(output, in: workingDirectory))
     }
@@ -58,49 +42,24 @@ public enum ExportNaming {
     }
 }
 
-/// What happened to one requested photo in `photos export`.
-public struct ExportResult: Equatable {
-    public enum Outcome: Equatable {
-        case exported(URL)
-        /// Not exported; the reason says why, for the user.
-        case failed(String)
-    }
+/// What `photos export` did for each requested ID, in request order.
+public struct ExportReport {
+    public let results: [PhotoResult]
 
-    public let id: String
-    public let outcome: Outcome
+    public init(_ results: [PhotoResult]) { self.results = results }
 
-    public init(id: String, outcome: Outcome) {
-        self.id = id
-        self.outcome = outcome
-    }
-
-    /// The results as printed by `photos export`: `[{id, path} | {id, error}]`, in request order.
-    public static func json(_ results: [ExportResult]) throws -> String {
-        struct Entry: Encodable {
-            let id: String
-            let path: String?
-            let error: String?
-        }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        let data = try encoder.encode(results.map { result in
-            switch result.outcome {
-            case .exported(let url): Entry(id: result.id, path: url.path, error: nil)
-            case .failed(let reason): Entry(id: result.id, path: nil, error: reason)
-            }
-        })
-        return String(decoding: data, as: UTF8.self)
-    }
+    /// `[{id, path} | {id, error, message}]`, one per requested ID.
+    public func json() throws -> String { try PhotoResult.json(results) }
 
     /// A message for stderr when any photo failed, or nil when all were exported.
-    public static func failureSummary(_ results: [ExportResult]) -> String? {
-        let failed = results.filter { if case .failed = $0.outcome { true } else { false } }.count
+    public var failureSummary: String? {
+        let failed = results.filter { $0.failure != nil }.count
         guard failed > 0 else { return nil }
         return "\(failed) of \(results.count) photos could not be exported; see the error for each in the JSON output."
     }
 
     /// The failure to exit with when any photo failed, or nil when all were exported.
-    public static func failure(_ results: [ExportResult]) -> PhotosFailure? {
-        failureSummary(results).map(PhotosFailure.partial)
+    public var failure: PhotosFailure? {
+        failureSummary.map(PhotosFailure.partial)
     }
 }

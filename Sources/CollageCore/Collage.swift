@@ -1,6 +1,12 @@
 import CoreGraphics
 import Foundation
 
+public enum CollageLayout: String, CaseIterable, Codable, Sendable { case grid, hero }
+public enum CollageCanvas: String, CaseIterable, Codable, Sendable {
+    case landscape, portrait, square
+}
+public enum CollageBackground: String, CaseIterable, Codable, Sendable { case charcoal, white }
+
 /// Physical print size, named long edge × short edge in inches.
 public enum PrintSize: String, CaseIterable, Codable, Sendable {
     case size6x4 = "6x4"

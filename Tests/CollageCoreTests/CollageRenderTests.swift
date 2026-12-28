@@ -136,7 +136,24 @@ private let portrait6x4 = CollageSettings(layout: .grid, canvas: .portrait, prin
         let fixtures = try Fixtures()
         let missing = CollagePhoto(file: fixtures.folder.appendingPathComponent("missing.jpg").path)
         #expect(message { _ = try Collage.render([missing], settings: portrait6x4) }
-            == "None of the input photos could be read as an image.")
+            == "None of the input photos could be read as an image. Check that the files still exist and are "
+            + "HEIC or JPEG, or export the photos again.")
+    }
+
+    @Test func aFolderThatCannotBeListedSaysHowToFixIt() throws {
+        let fixtures = try Fixtures()
+        let folder = fixtures.folder.appendingPathComponent("locked", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: folder.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
+        #expect(message { _ = try CollagePhoto.inputs(from: [folder.path]) }
+            == "Could not list the photos in \(folder.path). Check that the folder exists and that you can read it.")
+    }
+
+    @Test(arguments: [RenderError.cannotDraw, .cannotEncode])
+    func renderFailuresSayWhatToTry(error: RenderError) {
+        #expect(error.localizedDescription.hasSuffix(
+            "Close other apps or choose a smaller --print-size, then try again."))
     }
 
     @Test func foldersExpandToTheirHEICAndJPEGFilesInNameOrder() throws {

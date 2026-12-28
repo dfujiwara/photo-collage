@@ -7,6 +7,11 @@ public struct UsageError: LocalizedError, Equatable {
     public var errorDescription: String? { message }
 }
 
+/// The Photo Collage tools' version, printed by `photos --version` and `compose-collage --version`.
+public enum PhotoCollage {
+    public static let version = "0.4.0"
+}
+
 /// A parsed `photos` command line.
 public enum PhotosInvocation {
     case help
@@ -26,15 +31,16 @@ public enum PhotosInvocation {
               are excluded. --album keeps only photos in that album. --limit samples across
               the whole range.
           photos thumbnails --ids ID1,ID2 [--size 512] --output DIR
-              Write a small, upright JPEG preview of each photo to DIR (longest edge at most
-              --size pixels, 16-2048) and print a JSON array of {id, path} or {id, error, message}.
+              Write a small, upright JPEG preview of each photo's original, unedited image to DIR
+              (longest edge at most --size pixels, 16-2048) and print a JSON array of {id, path}
+              or {id, error, message}.
               Exits nonzero when no preview could be written.
           photos albums
               Print the user's albums as a JSON array of {id, title, photoCount}.
           photos export --ids ID1,ID2 --output DIR
               Copy the original full-resolution files of the given photos into DIR, downloading
               from iCloud if needed. Existing files are never overwritten. Prints a JSON array of
-              {id, path} or {id, error}; exits nonzero if any photo could not be exported.
+              {id, path} or {id, error, message}; exits nonzero if any photo could not be exported.
           photos metadata --id ID
               Print one photo as JSON {id, date, width, height, favorite, latitude, longitude}.
               date is the capture time in ISO 8601 with the Mac's UTC offset; latitude and
@@ -48,7 +54,7 @@ public enum PhotosInvocation {
         Exit status: 0 success; 1 the command failed; 2 invalid command line; 3 Photos access is
         not allowed; 4 some photos failed (thumbnails, export), the JSON gives each one's reason.
         """
-    public static let versionText = "photos 0.4.0"
+    public static let versionText = "photos \(PhotoCollage.version)"
 
     /// Relative paths are resolved against `workingDirectory`.
     public init(_ tokens: [String], timeZone: TimeZone = .current,
@@ -85,24 +91,57 @@ public enum PhotosInvocation {
     }
 }
 
-/// `--name value` options and bare `--flag`s, each given at most once.
+/// `--name value` options and bare `--flag`s, each given at most once, and, where the command
+/// takes them, plain arguments. A value may not start with `--`, so a forgotten value isn't
+/// mistaken for the next option.
 struct Options {
     /// A folder named on the command line: `~` expanded, relative paths taken from `workingDirectory`.
     static func folder(_ path: String, in workingDirectory: URL) -> URL {
-        let folder = NSString(string: path).expandingTildeInPath
-        let url = folder.hasPrefix("/") ? URL(fileURLWithPath: folder, isDirectory: true)
-            : workingDirectory.appendingPathComponent(folder, isDirectory: true)
+        resolve(path, in: workingDirectory, isDirectory: true)
+    }
+
+    /// A file named on the command line: `~` expanded, relative paths taken from `workingDirectory`.
+    static func file(_ path: String, in workingDirectory: URL) -> URL {
+        resolve(path, in: workingDirectory, isDirectory: false)
+    }
+
+    private static func resolve(_ path: String, in workingDirectory: URL, isDirectory: Bool) -> URL {
+        let expanded = NSString(string: path).expandingTildeInPath
+        let url = expanded.hasPrefix("/") ? URL(fileURLWithPath: expanded, isDirectory: isDirectory)
+            : workingDirectory.appendingPathComponent(expanded, isDirectory: isDirectory)
         return url.standardizedFileURL
+    }
+
+    /// The photo IDs of an `--ids ID1,ID2` value in the order given, without repeats. Throws
+    /// `missing` when there is no value, and rejects empty entries such as `A,,B` or `A,`.
+    func ids(missing: String) throws -> [String] {
+        guard let list = values["--ids"] else { throw UsageError(missing) }
+        var ids: [String] = []
+        for id in list.split(separator: ",", omittingEmptySubsequences: false)
+            .map({ $0.trimmingCharacters(in: .whitespaces) }) {
+            guard !id.isEmpty else { throw UsageError("Separate photo IDs in --ids with single commas.") }
+            if !ids.contains(id) { ids.append(id) }
+        }
+        return ids
     }
 
     var values: [String: String] = [:]
     var flags: Set<String> = []
+    /// Plain arguments in the order given, when `acceptsArguments`.
+    var arguments: [String] = []
 
-    init(_ tokens: [String], command: String, flags allowedFlags: Set<String>, values allowedValues: Set<String>) throws {
+    /// `command` is the subcommand of `tool`, if it has subcommands; both name it in error messages.
+    init(_ tokens: [String], command: String?, tool: String = "photos", flags allowedFlags: Set<String>,
+         values allowedValues: Set<String>, acceptsArguments: Bool = false) throws {
         var remaining = tokens[...]
         while let token = remaining.popFirst() {
+            if acceptsArguments && !token.hasPrefix("--") {
+                arguments.append(token)
+                continue
+            }
             guard allowedFlags.contains(token) || allowedValues.contains(token) else {
-                throw UsageError("Unknown option \(token) for photos \(command). Run photos --help for usage.")
+                let name = command.map { "\(tool) \($0)" } ?? tool
+                throw UsageError("Unknown option \(token) for \(name). Run \(tool) --help for usage.")
             }
             guard values[token] == nil, !flags.contains(token) else { throw UsageError("Give \(token) only once.") }
             if allowedFlags.contains(token) {
@@ -139,7 +178,7 @@ public struct SearchRequest {
             window.contains($0.date) && (!favoritesOnly || $0.favorite) && albumMembers?.contains($0.id) != false
         }
         guard let limit else { return matches.sorted(by: Candidate.byDate) }
-        return CandidatePool.sample(matches, in: window, limit: limit, maxSpans: limit)
+        return CandidatePool.sample(matches, in: window, limit: limit)
     }
 
     /// The results as printed by `photos search`: `[{id, date, width, height, favorite}]`,
@@ -157,13 +196,10 @@ public struct SearchRequest {
         formatter.calendar = Calendar(identifier: .gregorian)
         formatter.timeZone = timeZone
         formatter.dateFormat = "yyyy-MM-dd"
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        let data = try encoder.encode(results.map {
+        return try JSONOutput.string(results.map {
             Result(id: $0.id, date: formatter.string(from: $0.date), width: $0.width, height: $0.height,
                    favorite: $0.favorite)
         })
-        return String(decoding: data, as: UTF8.self)
     }
 
     init(_ tokens: [String], timeZone: TimeZone) throws {
@@ -175,7 +211,7 @@ public struct SearchRequest {
         case (let year?, nil, nil):
             window = try DateWindow(year: year, timeZone: timeZone)
         case (nil, let from?, let to?):
-            window = try DateWindow(from: from, through: to, timeZone: timeZone, fields: ("--from", "--to"))
+            window = try DateWindow(from: from, through: to, timeZone: timeZone)
         case (.some, _, _):
             throw UsageError("Use either --year or --from and --to, not both.")
         default:

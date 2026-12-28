@@ -19,7 +19,7 @@ import Testing
     @Test func photosThatFailedToExportAreListedNotDropped() throws {
         let export = #"""
             [{"id":"A1/L0/001","path":"/work/selected/IMG_0001.HEIC"},
-             {"id":"B2/L0/001","error":"The photo could not be downloaded from iCloud."}]
+             {"id":"B2/L0/001","error":"unavailable","message":"The photo could not be loaded."}]
             """#
         let list = try CollageInputList(json: Data(export.utf8))
         #expect(list.photos.map(\.photoID) == ["A1/L0/001"])

@@ -20,7 +20,7 @@ public struct DateWindow {
 
     /// `fields` names the two options in error messages.
     public init(from: String, through: String, timeZone: TimeZone = .current,
-                fields: (from: String, through: String) = ("--from", "--through")) throws {
+                fields: (from: String, through: String) = ("--from", "--to")) throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
         let formatter = DateFormatter()
@@ -79,24 +79,19 @@ public struct Candidate: Encodable {
 }
 
 public enum CandidatePool {
-    /// By default the range is split into at most this many equal time spans.
-    public static let maxSpans = 12
-
     /// Sample across the requested window so a cap on metadata doesn't favor the first day.
     /// Returns the picks in date order.
-    /// Each span contributes its photo nearest the span's midpoint (favorites first) before any span
-    /// contributes a second, so pass `maxSpans: limit` for one pick per equal slice of the range.
-    public static func sample(_ candidates: [Candidate], in window: DateWindow, limit: Int,
-                              maxSpans: Int = CandidatePool.maxSpans) -> [Candidate] {
-        guard limit > 0, maxSpans > 0 else { return [] }
-        let count = min(limit, maxSpans)
-        let width = window.endExclusive.timeIntervalSince(window.start) / Double(count)
-        var buckets = Array(repeating: [Candidate](), count: count)
+    /// The range is split into `limit` equal time spans. Each span contributes its photo nearest
+    /// the span's midpoint (favorites first) before any span contributes a second.
+    public static func sample(_ candidates: [Candidate], in window: DateWindow, limit: Int) -> [Candidate] {
+        guard limit > 0 else { return [] }
+        let width = window.endExclusive.timeIntervalSince(window.start) / Double(limit)
+        var buckets = Array(repeating: [Candidate](), count: limit)
         var seen = Set<String>()
         for candidate in candidates where window.contains(candidate.date) {
             guard seen.insert(candidate.id).inserted else { continue }
             let offset = candidate.date.timeIntervalSince(window.start)
-            buckets[min(count - 1, Int(offset / width))].append(candidate)
+            buckets[min(limit - 1, Int(offset / width))].append(candidate)
         }
         for index in buckets.indices {
             let midpoint = window.start.addingTimeInterval((Double(index) + 0.5) * width)
