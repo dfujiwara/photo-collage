@@ -3,11 +3,13 @@ import Darwin
 import Foundation
 
 let usage = """
-    Usage: compose-collage --output <collage.jpg> [options] <photo-or-folder>...
-           compose-collage --output <collage.jpg> --inputs <photos.json> [options]
-           compose-collage --output <collage.jpg> --manifest <collage.manifest.json>
+    Usage: compose-collage --output <collage.jpg|collage.pdf> [options] <photo-or-folder>...
+           compose-collage --output <collage.jpg|collage.pdf> --inputs <photos.json> [options]
+           compose-collage --output <collage.jpg|collage.pdf> --manifest <collage.manifest.json>
 
-    Renders HEIC/JPEG photos into one JPEG at 300 dpi and writes <collage>.manifest.json beside it.
+    Renders HEIC/JPEG photos into one collage at 300 dpi and writes <collage>.manifest.json beside it.
+    An --output ending in .pdf writes a printable one-page PDF whose page is the print size;
+    otherwise .jpg or .jpeg writes a JPEG. Both use the same layout.
     Folders contribute their HEIC/JPEG files in name order. Photos fill tiles in the order given.
 
     Options:
@@ -28,6 +30,7 @@ struct UsageError: LocalizedError {
 
 struct Request {
     var output: URL
+    var format: CollageFormat
     var photos: [CollagePhoto]
     var settings: CollageSettings
 
@@ -49,9 +52,13 @@ struct Request {
                 index += 1
             }
         }
-        guard let output = options["--output"] else { throw UsageError(reason: "Give an --output path ending in .jpg.") }
-        guard ["jpg", "jpeg"].contains(URL(fileURLWithPath: output).pathExtension.lowercased()) else {
-            throw UsageError(reason: "The --output path must end in .jpg or .jpeg.")
+        guard let output = options["--output"] else {
+            throw UsageError(reason: "Give an --output path ending in .jpg or .pdf.")
+        }
+        switch URL(fileURLWithPath: output).pathExtension.lowercased() {
+        case "jpg", "jpeg": format = .jpeg
+        case "pdf": format = .pdf
+        default: throw UsageError(reason: "The --output path must end in .jpg, .jpeg, or .pdf.")
         }
         self.output = URL(fileURLWithPath: output).standardizedFileURL
 
@@ -94,6 +101,7 @@ struct Request {
 struct Result: Encodable {
     let status = "ok"
     let output: String
+    let format: String
     let manifest: String
     let width: Int
     let height: Int
@@ -112,7 +120,7 @@ case ["--help"], ["-h"]:
     print(usage)
     exit(0)
 case ["--version"]:
-    print("compose-collage 0.2.0")
+    print("compose-collage 0.3.0")
     exit(0)
 default:
     break
@@ -130,16 +138,16 @@ do {
 // The collage and its manifest are private to this macOS user.
 umask(0o077)
 do {
-    let render = try Collage.render(request.photos, settings: request.settings)
+    let render = try Collage.render(request.photos, settings: request.settings, format: request.format)
     let manifestURL = request.output.deletingPathExtension().appendingPathExtension("manifest.json")
     do {
-        try render.jpeg.write(to: request.output, options: .atomic)
+        try render.data.write(to: request.output, options: .atomic)
     } catch {
         fail("Could not write \(request.output.path). Check that its folder exists and is writable.")
     }
     try render.manifest(settings: request.settings).write(to: manifestURL)
     let pixels = request.settings.pixelSize
-    let result = Result(output: request.output.path, manifest: manifestURL.path, width: pixels.width,
+    let result = Result(output: request.output.path, format: render.format.rawValue, manifest: manifestURL.path, width: pixels.width,
                         height: pixels.height, used: render.used.count, skipped: render.skipped.map(\.file))
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]

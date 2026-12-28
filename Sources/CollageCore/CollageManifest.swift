@@ -31,16 +31,30 @@ public enum CollageError: LocalizedError, Equatable {
     }
 }
 
-/// The record written next to a collage: the photos it used, in tile order, and its settings.
-/// Rendering the same photos with the same settings reproduces the collage's layout.
+/// The record written next to a collage: the photos it used, in tile order, its settings, and
+/// the format it was written in. Rendering the same photos with the same settings reproduces the
+/// collage's layout.
 public struct CollageManifest: Codable, Equatable, Sendable {
     public var version = 1
     public var photos: [CollagePhoto]
     public var settings: CollageSettings
+    public var format: CollageFormat
 
-    public init(photos: [CollagePhoto], settings: CollageSettings) {
+    public init(photos: [CollagePhoto], settings: CollageSettings, format: CollageFormat = .jpeg) {
         self.photos = photos
         self.settings = settings
+        self.format = format
+    }
+
+    private enum CodingKeys: String, CodingKey { case version, photos, settings, format }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        version = try container.decode(Int.self, forKey: .version)
+        photos = try container.decode([CollagePhoto].self, forKey: .photos)
+        settings = try container.decode(CollageSettings.self, forKey: .settings)
+        // Manifests written before PDF output existed always describe a JPEG.
+        format = try container.decodeIfPresent(CollageFormat.self, forKey: .format) ?? .jpeg
     }
 
     public func write(to file: URL) throws {

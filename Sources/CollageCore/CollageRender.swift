@@ -2,24 +2,35 @@ import CoreGraphics
 import Foundation
 import ImageIO
 
-/// A rendered collage: the JPEG bytes, the photos placed (in tile order), and those that
+/// The file format a collage is written in.
+public enum CollageFormat: String, CaseIterable, Codable, Sendable {
+    /// A 300 dpi JPEG.
+    case jpeg
+    /// A single-page PDF whose page is the physical print size, holding the 300 dpi collage.
+    case pdf
+}
+
+/// A rendered collage: the encoded file, the photos placed (in tile order), and those that
 /// could not be read and were left out.
 public struct CollageRender {
-    public let jpeg: Data
+    public let data: Data
+    public let format: CollageFormat
     public let used: [CollagePhoto]
     public let skipped: [CollagePhoto]
 
     /// The manifest that reproduces this collage.
     public func manifest(settings: CollageSettings) -> CollageManifest {
-        CollageManifest(photos: used, settings: settings)
+        CollageManifest(photos: used, settings: settings, format: format)
     }
 }
 
 extension Collage {
-    /// Renders HEIC or JPEG files into one JPEG at the settings' print resolution. Each photo is
+    /// Renders HEIC or JPEG files into one collage at the settings' print resolution. Each photo is
     /// drawn upright (EXIF orientation applied) and fitted into its tile. Only pixels are encoded:
-    /// no source metadata (EXIF, GPS, identifiers) reaches the output.
-    public static func render(_ photos: [CollagePhoto], settings: CollageSettings) throws -> CollageRender {
+    /// no source metadata (EXIF, GPS, identifiers) reaches the output. A PDF holds the same
+    /// 300 dpi raster as the JPEG, filling one page of the print size.
+    public static func render(_ photos: [CollagePhoto], settings: CollageSettings,
+                              format: CollageFormat = .jpeg) throws -> CollageRender {
         guard !photos.isEmpty else { throw CollageError.noPhotos }
         guard photos.count <= maxPhotos else { throw CollageError.tooManyPhotos(photos.count) }
         // Tile size depends on how many photos load, so measure with the full count; decoding
@@ -41,7 +52,28 @@ extension Collage {
         let size = CGSize(width: pixels.width, height: pixels.height)
         let jpeg = try draw(images, in: tiles(count: images.count, settings: settings), size: size,
                             background: settings.background, dpi: PrintSize.dpi)
-        return CollageRender(jpeg: jpeg, used: used, skipped: skipped)
+        let data = format == .pdf ? try pdf(placing: jpeg, size: size, dpi: PrintSize.dpi) : jpeg
+        return CollageRender(data: data, format: format, used: used, skipped: skipped)
+    }
+
+    /// Wraps a JPEG in a one-page PDF sized to its print dimensions. The JPEG's compressed data is
+    /// embedded as is, so the PDF carries the same pixels at the same resolution.
+    static func pdf(placing jpeg: Data, size: CGSize, dpi: Int) throws -> Data {
+        let points = CGRect(x: 0, y: 0, width: size.width * 72 / CGFloat(dpi), height: size.height * 72 / CGFloat(dpi))
+        let output = NSMutableData()
+        var mediaBox = points
+        guard let provider = CGDataProvider(data: jpeg as CFData),
+              let image = CGImage(jpegDataProviderSource: provider, decode: nil, shouldInterpolate: true,
+                                  intent: .defaultIntent),
+              let consumer = CGDataConsumer(data: output as CFMutableData),
+              let context = CGContext(consumer: consumer, mediaBox: &mediaBox, nil) else {
+            throw JPEGGrid.RenderError.cannotRender
+        }
+        context.beginPDFPage(nil)
+        context.draw(image, in: points)
+        context.endPDFPage()
+        context.closePDF()
+        return output as Data
     }
 
     static func uprightImage(at url: URL, maxPixelSize: Int) -> CGImage? {
