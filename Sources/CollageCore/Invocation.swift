@@ -14,6 +14,7 @@ public enum PhotosInvocation {
     case search(SearchRequest)
     case collage(Selection)
     case export(ExportRequest)
+    case metadata(id: String)
 
     public static let usage = """
         Usage:
@@ -27,6 +28,10 @@ public enum PhotosInvocation {
               Copy the original full-resolution files of the given photos into DIR, downloading
               from iCloud if needed. Existing files are never overwritten. Prints a JSON array of
               {id, path} or {id, error}; exits nonzero if any photo could not be exported.
+          photos metadata --id ID
+              Print one photo as JSON {id, date, width, height, favorite, latitude, longitude}.
+              date is the capture time in ISO 8601 with the Mac's UTC offset; latitude and
+              longitude are null when the photo has no location.
           photos --help | --version
         """
     public static let versionText = "photos 0.2.0"
@@ -54,6 +59,12 @@ public enum PhotosInvocation {
                                           count: count))
         case "export":
             self = .export(try ExportRequest(options, workingDirectory: workingDirectory))
+        case "metadata":
+            let parsed = try Options(options, command: command, flags: [], values: ["--id"])
+            guard let id = parsed.values["--id"] else {
+                throw UsageError("Give a photo ID with --id, as printed by photos search.")
+            }
+            self = .metadata(id: id)
         default:
             throw UsageError("Unknown command \(command). Run photos --help for usage.")
         }

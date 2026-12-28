@@ -51,6 +51,8 @@ struct PhotosCommand {
             await search(request)
         case .export(let request):
             await export(request)
+        case .metadata(let id):
+            await metadata(id)
         case .collage(let selection):
             // The collage and any newly created directories are private to this macOS user.
             umask(0o077)
@@ -103,6 +105,19 @@ struct PhotosCommand {
             fail("Could not format the export results as JSON.")
         }
         if let summary = ExportResult.failureSummary(results) { fail(summary) }
+    }
+
+    private static func metadata(_ id: String) async {
+        let authorization = await PhotosSource.authorize()
+        guard authorization == .authorized || authorization == .limited else { fail(permissionMessage) }
+        guard let photo = PhotosSource().metadata(id: id) else {
+            fail("No photo has ID \(id). Use an ID printed by photos search.")
+        }
+        do {
+            print(try photo.json())
+        } catch {
+            fail("Could not format the photo metadata as JSON.")
+        }
     }
 
     private static func collage(_ selection: Selection) async -> Reply {

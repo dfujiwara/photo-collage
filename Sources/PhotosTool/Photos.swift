@@ -33,6 +33,16 @@ struct PhotosSource {
         return (candidates, assets)
     }
 
+    /// The photo with this local identifier, or nil when there is none (or it isn't an image). Read-only.
+    func metadata(id: String) -> PhotoMetadata? {
+        guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject,
+              asset.mediaType == .image, let date = asset.creationDate else { return nil }
+        let coordinate = asset.location?.coordinate
+        return PhotoMetadata(id: asset.localIdentifier, date: date, width: asset.pixelWidth,
+                             height: asset.pixelHeight, favorite: asset.isFavorite,
+                             latitude: coordinate?.latitude, longitude: coordinate?.longitude)
+    }
+
     func image(for asset: PHAsset) async -> CGImage? {
         let options = PHImageRequestOptions()
         options.isNetworkAccessAllowed = true
