@@ -48,6 +48,10 @@ struct PhotosCommand {
             await search(request)
         case .thumbnails(let request):
             await thumbnails(request)
+        case .albums:
+            await albums()
+        case .metadata(let id):
+            await metadata(id)
         case .collage(let selection):
             // The collage and any newly created directories are private to this macOS user.
             umask(0o077)
@@ -75,7 +79,13 @@ struct PhotosCommand {
     private static func search(_ request: SearchRequest) async {
         let authorization = await PhotosSource.authorize()
         guard authorization == .authorized || authorization == .limited else { fail(permissionMessage) }
-        let results = request.results(PhotosSource().fetch(in: request.window).candidates)
+        let photos = PhotosSource()
+        var albumMembers: Set<String>?
+        if let album = request.album {
+            guard let members = photos.members(ofAlbum: album) else { fail(Album.unknown(album).message) }
+            albumMembers = members
+        }
+        let results = request.results(photos.fetch(in: request.window).candidates, albumMembers: albumMembers)
         do {
             print(try SearchRequest.json(results))
         } catch {
@@ -119,6 +129,29 @@ struct PhotosCommand {
             return .saved(file)
         } catch {
             return .failed(.outputFailed)
+        }
+    }
+
+    private static func albums() async {
+        let authorization = await PhotosSource.authorize()
+        guard authorization == .authorized || authorization == .limited else { fail(permissionMessage) }
+        do {
+            print(try Album.json(PhotosSource().albums()))
+        } catch {
+            fail("Could not format the album list as JSON.")
+        }
+    }
+
+    private static func metadata(_ id: String) async {
+        let authorization = await PhotosSource.authorize()
+        guard authorization == .authorized || authorization == .limited else { fail(permissionMessage) }
+        guard let photo = PhotosSource().metadata(id: id) else {
+            fail("No photo has ID \(id). Use an ID printed by photos search.")
+        }
+        do {
+            print(try photo.json())
+        } catch {
+            fail("Could not format the photo metadata as JSON.")
         }
     }
 
