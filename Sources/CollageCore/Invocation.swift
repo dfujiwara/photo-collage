@@ -13,6 +13,7 @@ public enum PhotosInvocation {
     case version
     case search(SearchRequest)
     case collage(Selection)
+    case thumbnails(ThumbnailsRequest)
     case albums
     case export(ExportRequest)
     case metadata(id: String)
@@ -24,6 +25,10 @@ public enum PhotosInvocation {
               Dates are inclusive, in the Mac's local calendar. Screenshots and hidden photos
               are excluded. --album keeps only photos in that album. --limit samples across
               the whole range.
+          photos thumbnails --ids ID1,ID2 [--size 512] --output DIR
+              Write a small, upright JPEG preview of each photo to DIR (longest edge at most
+              --size pixels, 16-2048) and print a JSON array of {id, path} or {id, error, message}.
+              Exits nonzero when no preview could be written.
           photos albums
               Print the user's albums as a JSON array of {id, title, photoCount}.
           photos collage --from YYYY-MM-DD --through YYYY-MM-DD [--count 1-12]
@@ -53,6 +58,8 @@ public enum PhotosInvocation {
             self = .version
         case "search":
             self = .search(try SearchRequest(options, timeZone: timeZone))
+        case "thumbnails":
+            self = .thumbnails(try ThumbnailsRequest(options))
         case "albums":
             _ = try Options(options, command: command, flags: [], values: [])
             self = .albums

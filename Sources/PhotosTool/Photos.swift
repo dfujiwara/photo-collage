@@ -96,6 +96,28 @@ struct PhotosSource {
         let oriented = CIImage(cgImage: thumbnail).oriented(orientation)
         return imageContext.createCGImage(oriented, from: oriented.extent)
     }
+
+    /// The assets with these local identifiers, keyed by identifier; unknown IDs are absent. Read-only.
+    func assets(withIds ids: [String]) -> [String: PHAsset] {
+        var assets: [String: PHAsset] = [:]
+        PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil).enumerateObjects { asset, _, _ in
+            assets[asset.localIdentifier] = asset
+        }
+        return assets
+    }
+
+    /// The asset's current image data and display orientation, downloaded from iCloud if needed.
+    func imageData(for asset: PHAsset) async -> (data: Data, orientation: CGImagePropertyOrientation)? {
+        let options = PHImageRequestOptions()
+        options.isNetworkAccessAllowed = true
+        options.deliveryMode = .highQualityFormat
+        options.version = .current
+        return await withCheckedContinuation { continuation in
+            manager.requestImageDataAndOrientation(for: asset, options: options) { data, _, orientation, _ in
+                continuation.resume(returning: data.map { ($0, orientation) })
+            }
+        }
+    }
 }
 
 extension PhotosSource {
