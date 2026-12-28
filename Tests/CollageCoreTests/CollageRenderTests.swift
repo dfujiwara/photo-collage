@@ -81,7 +81,7 @@ private let portrait6x4 = CollageSettings(layout: .grid, canvas: .portrait, prin
         let photo = CollagePhoto(file: try fixtures.photo("rotated.jpg", orientation: 6).path)
 
         let result = try Collage.render([photo], settings: portrait6x4)
-        let pixels = try Pixels(jpeg: result.jpeg)
+        let pixels = try Pixels(jpeg: result.data)
 
         #expect(pixels.width == 1200 && pixels.height == 1800)
         #expect(pixels.color(x: 600, y: 400) == .red)
@@ -97,7 +97,7 @@ private let portrait6x4 = CollageSettings(layout: .grid, canvas: .portrait, prin
         let tagged = CGImageSourceCopyPropertiesAtIndex(input, 0, nil) as? [CFString: Any]
         #expect(tagged?[kCGImagePropertyGPSDictionary] != nil, "the fixture itself must carry GPS")
 
-        let jpeg = try Collage.render([photo], settings: portrait6x4).jpeg
+        let jpeg = try Collage.render([photo], settings: portrait6x4).data
 
         let source = try #require(CGImageSourceCreateWithData(jpeg as CFData, nil))
         let properties = try #require(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
@@ -127,7 +127,7 @@ private let portrait6x4 = CollageSettings(layout: .grid, canvas: .portrait, prin
         #expect(result.used == [heic])
         #expect(result.skipped == [unreadable, missing])
         #expect(result.manifest(settings: portrait6x4).photos == [heic])
-        let pixels = try Pixels(jpeg: result.jpeg)
+        let pixels = try Pixels(jpeg: result.data)
         #expect(pixels.color(x: 600, y: 400) == .red)
         #expect(pixels.color(x: 600, y: 1400) == .blue)
     }
