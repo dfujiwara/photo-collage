@@ -14,6 +14,7 @@ struct PhotosSource {
         return await PHPhotoLibrary.requestAuthorization(for: .readWrite)
     }
 
+    /// Images captured in the window, excluding hidden photos and screenshots. Read-only.
     func fetch(in window: DateWindow) -> (candidates: [Candidate], assets: [String: PHAsset]) {
         let options = PHFetchOptions()
         options.includeHiddenAssets = false
@@ -25,7 +26,8 @@ struct PhotosSource {
         result.enumerateObjects { asset, _, _ in
             guard !asset.mediaSubtypes.contains(.photoScreenshot), let date = asset.creationDate else { return }
             let id = asset.localIdentifier
-            candidates.append(Candidate(id: id, date: date, favorite: asset.isFavorite))
+            candidates.append(Candidate(id: id, date: date, favorite: asset.isFavorite,
+                                        width: asset.pixelWidth, height: asset.pixelHeight))
             assets[id] = asset
         }
         return (candidates, assets)

@@ -4,12 +4,14 @@ public enum RequestError: LocalizedError {
     case invalidDate(String)
     case reversedDateRange
     case invalidCount
+    case invalidYear
 
     public var errorDescription: String? {
         switch self {
         case .invalidDate(let field): return "Use a valid YYYY-MM-DD date for \(field)."
         case .reversedDateRange: return "The end date must not precede the start date."
         case .invalidCount: return "Use a --count from 1 to \(Selection.maxCount)."
+        case .invalidYear: return "Use a four-digit year for --year."
         }
     }
 }
@@ -43,7 +45,9 @@ public struct DateWindow {
     public let start: Date
     public let endExclusive: Date
 
-    public init(from: String, through: String, timeZone: TimeZone = .current) throws {
+    /// `fields` names the two options in error messages.
+    public init(from: String, through: String, timeZone: TimeZone = .current,
+                fields: (from: String, through: String) = ("--from", "--through")) throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
         let formatter = DateFormatter()
@@ -61,13 +65,21 @@ public struct DateWindow {
             return date
         }
 
-        start = try parse(from, field: "--from")
-        let end = try parse(through, field: "--through")
+        start = try parse(from, field: fields.from)
+        let end = try parse(through, field: fields.through)
         guard start <= end else { throw RequestError.reversedDateRange }
         guard let lastDay = calendar.dateInterval(of: .day, for: end) else {
-            throw RequestError.invalidDate("--through")
+            throw RequestError.invalidDate(fields.through)
         }
         endExclusive = lastDay.end
+    }
+
+    /// The whole calendar year, January 1 through December 31.
+    public init(year: String, timeZone: TimeZone = .current) throws {
+        guard year.count == 4, year.allSatisfy(\.isASCII), year.allSatisfy(\.isNumber) else {
+            throw RequestError.invalidYear
+        }
+        try self.init(from: "\(year)-01-01", through: "\(year)-12-31", timeZone: timeZone)
     }
 
     public func contains(_ date: Date) -> Bool { date >= start && date < endExclusive }
@@ -94,13 +106,16 @@ public struct Candidate: Encodable {
 }
 
 public enum CandidatePool {
-    /// The range is split into at most this many equal time spans.
+    /// By default the range is split into at most this many equal time spans.
     public static let maxSpans = 12
 
     /// Sample across the requested window so a cap on metadata doesn't favor the first day.
     /// Returns the picks in date order; `Selection.ranked` decides which to try first.
-    public static func sample(_ candidates: [Candidate], in window: DateWindow, limit: Int) -> [Candidate] {
-        guard limit > 0 else { return [] }
+    /// Each span contributes its photo nearest the span's midpoint (favorites first) before any span
+    /// contributes a second, so pass `maxSpans: limit` for one pick per equal slice of the range.
+    public static func sample(_ candidates: [Candidate], in window: DateWindow, limit: Int,
+                              maxSpans: Int = CandidatePool.maxSpans) -> [Candidate] {
+        guard limit > 0, maxSpans > 0 else { return [] }
         let count = min(limit, maxSpans)
         let width = window.endExclusive.timeIntervalSince(window.start) / Double(count)
         var buckets = Array(repeating: [Candidate](), count: count)

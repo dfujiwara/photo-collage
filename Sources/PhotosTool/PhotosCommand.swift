@@ -29,43 +29,26 @@ private struct Reply: Encodable {
     }
 }
 
-private struct Arguments {
-    static let usage = "Usage: scripts/photos --from YYYY-MM-DD --through YYYY-MM-DD [--count 1-12]"
-    let selection: Selection
-
-    struct InvalidArguments: LocalizedError {
-        var errorDescription: String? { Arguments.usage }
-    }
-
-    init(_ tokens: [String]) throws {
-        var fields: [String: String] = [:]
-        guard tokens.count.isMultiple(of: 2) else { throw InvalidArguments() }
-        for index in stride(from: 0, to: tokens.count, by: 2) {
-            let key = tokens[index]
-            guard ["--from", "--through", "--count"].contains(key), fields[key] == nil else {
-                throw InvalidArguments()
-            }
-            fields[key] = tokens[index + 1]
-        }
-        guard let from = fields["--from"], let through = fields["--through"] else { throw InvalidArguments() }
-        guard let count = Int(fields["--count"] ?? "6") else { throw RequestError.invalidCount }
-        selection = try Selection(window: DateWindow(from: from, through: through), count: count)
-    }
-}
-
 @main
 struct PhotosCommand {
     static func main() async {
-        let tokens = Array(CommandLine.arguments.dropFirst())
-        switch tokens {
-        case ["--help"]:
-            print(Arguments.usage)
-        case ["--version"]:
-            print("photos 0.1.0")
-        default:
+        let invocation: PhotosInvocation
+        do {
+            invocation = try PhotosInvocation(Array(CommandLine.arguments.dropFirst()))
+        } catch {
+            fail(error.localizedDescription)
+        }
+        switch invocation {
+        case .help:
+            print(PhotosInvocation.usage)
+        case .version:
+            print(PhotosInvocation.versionText)
+        case .search(let request):
+            await search(request)
+        case .collage(let selection):
             // The collage and any newly created directories are private to this macOS user.
             umask(0o077)
-            let reply = await run(tokens)
+            let reply = await collage(selection)
             do {
                 let encoder = JSONEncoder()
                 encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
@@ -77,17 +60,30 @@ struct PhotosCommand {
         }
     }
 
-    private static func run(_ tokens: [String]) async -> Reply {
-        let selection: Selection
-        do {
-            selection = try Arguments(tokens).selection
-        } catch {
-            return .error("invalid_arguments", error.localizedDescription)
-        }
+    /// Print an actionable message on stderr and exit nonzero.
+    private static func fail(_ message: String) -> Never {
+        FileHandle.standardError.write(Data("photos: \(message)\n".utf8))
+        exit(1)
+    }
 
+    private static let permissionMessage =
+        "Photos access is not allowed. Allow Photo Collage in System Settings → Privacy & Security → Photos, then try again."
+
+    private static func search(_ request: SearchRequest) async {
+        let authorization = await PhotosSource.authorize()
+        guard authorization == .authorized || authorization == .limited else { fail(permissionMessage) }
+        let results = request.results(PhotosSource().fetch(in: request.window).candidates)
+        do {
+            print(try SearchRequest.json(results))
+        } catch {
+            fail("Could not format the search results as JSON.")
+        }
+    }
+
+    private static func collage(_ selection: Selection) async -> Reply {
         let authorization = await PhotosSource.authorize()
         guard authorization == .authorized || authorization == .limited else {
-            return .error("photos_permission", "Allow Photo Collage in System Settings → Privacy & Security → Photos, then try again.")
+            return .error("photos_permission", permissionMessage)
         }
 
         let photos = PhotosSource()
