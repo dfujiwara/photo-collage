@@ -13,6 +13,7 @@ public enum PhotosInvocation {
     case version
     case search(SearchRequest)
     case collage(Selection)
+    case thumbnails(ThumbnailsRequest)
 
     public static let usage = """
         Usage:
@@ -20,6 +21,10 @@ public enum PhotosInvocation {
               Print matching photos as a JSON array of {id, date, width, height, favorite}.
               Dates are inclusive, in the Mac's local calendar. Screenshots and hidden photos
               are excluded. --limit samples across the whole range.
+          photos thumbnails --ids ID1,ID2 [--size 512] --output DIR
+              Write a small, upright JPEG preview of each photo to DIR (longest edge at most
+              --size pixels, 16-2048) and print a JSON array of {id, path} or {id, error, message}.
+              Exits nonzero when no preview could be written.
           photos collage --from YYYY-MM-DD --through YYYY-MM-DD [--count 1-12]
               Render a JPEG collage to ~/Pictures/Collages/ and print a JSON result.
           photos --help | --version
@@ -37,6 +42,8 @@ public enum PhotosInvocation {
             self = .version
         case "search":
             self = .search(try SearchRequest(options, timeZone: timeZone))
+        case "thumbnails":
+            self = .thumbnails(try ThumbnailsRequest(options))
         case "collage":
             let parsed = try Options(options, command: command, flags: [], values: ["--from", "--through", "--count"])
             guard let from = parsed.values["--from"], let through = parsed.values["--through"] else {
@@ -52,7 +59,7 @@ public enum PhotosInvocation {
 }
 
 /// `--name value` options and bare `--flag`s, each given at most once.
-private struct Options {
+struct Options {
     var values: [String: String] = [:]
     var flags: Set<String> = []
 

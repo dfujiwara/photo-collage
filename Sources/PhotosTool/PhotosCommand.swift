@@ -2,6 +2,7 @@ import CollageCore
 import CoreGraphics
 import Darwin
 import Foundation
+import Photos
 
 private struct Reply: Encodable {
     let status: String
@@ -45,6 +46,8 @@ struct PhotosCommand {
             print(PhotosInvocation.versionText)
         case .search(let request):
             await search(request)
+        case .thumbnails(let request):
+            await thumbnails(request)
         case .collage(let selection):
             // The collage and any newly created directories are private to this macOS user.
             umask(0o077)
@@ -77,6 +80,45 @@ struct PhotosCommand {
             print(try SearchRequest.json(results))
         } catch {
             fail("Could not format the search results as JSON.")
+        }
+    }
+
+    private static func thumbnails(_ request: ThumbnailsRequest) async {
+        let authorization = await PhotosSource.authorize()
+        guard authorization == .authorized || authorization == .limited else { fail(permissionMessage) }
+        // Previews and any newly created folders are private to this macOS user.
+        umask(0o077)
+        var entries: [(id: String, outcome: ThumbnailOutcome)] = []
+        do {
+            try FileManager.default.createDirectory(at: request.output, withIntermediateDirectories: true)
+            let photos = PhotosSource()
+            let assets = photos.assets(withIds: request.ids)
+            for id in request.ids {
+                entries.append((id, await thumbnail(of: assets[id], to: request.file(for: id), request, photos)))
+            }
+        } catch {
+            entries = request.ids.map { ($0, .failed(.outputFailed)) }
+        }
+        let report = ThumbnailReport(entries)
+        do {
+            print(try report.json())
+        } catch {
+            fail("Could not format the thumbnail results as JSON.")
+        }
+        if let message = report.failureMessage { fail(message) }
+    }
+
+    private static func thumbnail(of asset: PHAsset?, to file: URL, _ request: ThumbnailsRequest,
+                                  _ photos: PhotosSource) async -> ThumbnailOutcome {
+        guard let asset else { return .failed(.notFound) }
+        guard let image = await photos.imageData(for: asset),
+              let preview = try? request.preview(of: image.data, orientation: image.orientation)
+        else { return .failed(.unavailable) }
+        do {
+            try preview.write(to: file, options: .atomic)
+            return .saved(file)
+        } catch {
+            return .failed(.outputFailed)
         }
     }
 
