@@ -61,10 +61,8 @@ public struct CollageManifest: Codable, Equatable, Sendable {
     }
 
     public func write(to file: URL) throws {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         do {
-            try encoder.encode(self).write(to: file, options: .atomic)
+            try JSONOutput.data(self, pretty: true).write(to: file, options: .atomic)
         } catch {
             throw CollageError.cannotWrite(file.path)
         }

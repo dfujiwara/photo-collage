@@ -81,15 +81,12 @@ public struct ExportResult: Equatable {
             let path: String?
             let error: String?
         }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        let data = try encoder.encode(results.map { result in
+        return try JSONOutput.string(results.map { result in
             switch result.outcome {
             case .exported(let url): Entry(id: result.id, path: url.path, error: nil)
             case .failed(let reason): Entry(id: result.id, path: nil, error: reason)
             }
         })
-        return String(decoding: data, as: UTF8.self)
     }
 
     /// A message for stderr when any photo failed, or nil when all were exported.

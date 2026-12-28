@@ -139,7 +139,7 @@ public struct SearchRequest {
             window.contains($0.date) && (!favoritesOnly || $0.favorite) && albumMembers?.contains($0.id) != false
         }
         guard let limit else { return matches.sorted(by: Candidate.byDate) }
-        return CandidatePool.sample(matches, in: window, limit: limit, maxSpans: limit)
+        return CandidatePool.sample(matches, in: window, limit: limit)
     }
 
     /// The results as printed by `photos search`: `[{id, date, width, height, favorite}]`,
@@ -157,13 +157,10 @@ public struct SearchRequest {
         formatter.calendar = Calendar(identifier: .gregorian)
         formatter.timeZone = timeZone
         formatter.dateFormat = "yyyy-MM-dd"
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        let data = try encoder.encode(results.map {
+        return try JSONOutput.string(results.map {
             Result(id: $0.id, date: formatter.string(from: $0.date), width: $0.width, height: $0.height,
                    favorite: $0.favorite)
         })
-        return String(decoding: data, as: UTF8.self)
     }
 
     init(_ tokens: [String], timeZone: TimeZone) throws {
@@ -175,7 +172,7 @@ public struct SearchRequest {
         case (let year?, nil, nil):
             window = try DateWindow(year: year, timeZone: timeZone)
         case (nil, let from?, let to?):
-            window = try DateWindow(from: from, through: to, timeZone: timeZone, fields: ("--from", "--to"))
+            window = try DateWindow(from: from, through: to, timeZone: timeZone)
         case (.some, _, _):
             throw UsageError("Use either --year or --from and --to, not both.")
         default:

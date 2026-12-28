@@ -26,12 +26,9 @@ public struct PhotoMetadata {
     public func json(timeZone: TimeZone = .current) throws -> String {
         let formatter = ISO8601DateFormatter()
         formatter.timeZone = timeZone
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        let data = try encoder.encode(Result(id: id, date: formatter.string(from: date), width: width,
-                                             height: height, favorite: favorite,
-                                             latitude: latitude, longitude: longitude))
-        return String(decoding: data, as: UTF8.self)
+        return try JSONOutput.string(Result(id: id, date: formatter.string(from: date), width: width,
+                                            height: height, favorite: favorite,
+                                            latitude: latitude, longitude: longitude))
     }
 
     private struct Result: Encodable {

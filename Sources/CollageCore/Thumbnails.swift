@@ -102,16 +102,13 @@ public struct ThumbnailReport {
             let error: String?
             let message: String?
         }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        let data = try encoder.encode(entries.map { entry -> Entry in
+        return try JSONOutput.string(entries.map { entry -> Entry in
             switch entry.outcome {
             case .saved(let url): return Entry(id: entry.id, path: url.path, error: nil, message: nil)
             case .failed(let failure):
                 return Entry(id: entry.id, path: nil, error: failure.rawValue, message: failure.message)
             }
         })
-        return String(decoding: data, as: UTF8.self)
     }
 
     /// When no preview was written, what to tell the user; nil if at least one was.

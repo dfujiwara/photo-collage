@@ -21,10 +21,7 @@ public struct Album: Equatable {
             let title: String
             let photoCount: Int
         }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        let data = try encoder.encode(albums.map { Result(id: $0.id, title: $0.title, photoCount: $0.photoCount) })
-        return String(decoding: data, as: UTF8.self)
+        return try JSONOutput.string(albums.map { Result(id: $0.id, title: $0.title, photoCount: $0.photoCount) })
     }
 
     /// The error for an `--album` ID that matches none of the user's albums.
