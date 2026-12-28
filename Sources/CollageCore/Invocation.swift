@@ -95,6 +95,19 @@ struct Options {
         return url.standardizedFileURL
     }
 
+    /// The photo IDs of an `--ids ID1,ID2` value in the order given, without repeats. Throws
+    /// `missing` when there is no value, and rejects empty entries such as `A,,B` or `A,`.
+    func ids(missing: String) throws -> [String] {
+        guard let list = values["--ids"] else { throw UsageError(missing) }
+        var ids: [String] = []
+        for id in list.split(separator: ",", omittingEmptySubsequences: false)
+            .map({ $0.trimmingCharacters(in: .whitespaces) }) {
+            guard !id.isEmpty else { throw UsageError("Separate photo IDs in --ids with single commas.") }
+            if !ids.contains(id) { ids.append(id) }
+        }
+        return ids
+    }
+
     var values: [String: String] = [:]
     var flags: Set<String> = []
 

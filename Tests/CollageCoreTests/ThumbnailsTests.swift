@@ -59,7 +59,7 @@ private func pixelSize(of jpeg: Data) -> (width: Int, height: Int) {
     }
 
     @Test func sizeDefaultsTo512AndDuplicateIdsCollapse() throws {
-        let request = try thumbnails("thumbnails --output previews --ids B,A,B,,A")
+        let request = try thumbnails("thumbnails --output previews --ids B,A,B,A")
         #expect(request.size == 512)
         #expect(request.ids == ["B", "A"])
         #expect(request.output.path.hasSuffix("/previews"))
@@ -67,7 +67,9 @@ private func pixelSize(of jpeg: Data) -> (width: Int, height: Int) {
 
     @Test(arguments: [
         ("thumbnails --output previews", "Give photo IDs with --ids ID1,ID2."),
-        ("thumbnails --ids , --output previews", "Give photo IDs with --ids ID1,ID2."),
+        ("thumbnails --ids , --output previews", "Separate photo IDs in --ids with single commas."),
+        ("thumbnails --ids A,,B --output previews", "Separate photo IDs in --ids with single commas."),
+        ("thumbnails --ids A, --output previews", "Separate photo IDs in --ids with single commas."),
         ("thumbnails --ids A", "Give a folder with --output DIR."),
         ("thumbnails --ids A --output previews --size 0", "Use a whole number from 16 to 2048 for --size."),
         ("thumbnails --ids A --output previews --size 4096", "Use a whole number from 16 to 2048 for --size."),

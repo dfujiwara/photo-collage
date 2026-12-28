@@ -49,12 +49,7 @@ public struct ThumbnailsRequest: Equatable {
 
     init(_ tokens: [String], workingDirectory: URL) throws {
         let options = try Options(tokens, command: "thumbnails", flags: [], values: ["--ids", "--size", "--output"])
-        var ids: [String] = []
-        for id in (options.values["--ids"] ?? "").split(separator: ",") {
-            let id = id.trimmingCharacters(in: .whitespaces)
-            if !id.isEmpty, !ids.contains(id) { ids.append(id) }
-        }
-        guard !ids.isEmpty else { throw UsageError("Give photo IDs with --ids ID1,ID2.") }
+        let ids = try options.ids(missing: "Give photo IDs with --ids ID1,ID2.")
         guard let output = options.values["--output"] else { throw UsageError("Give a folder with --output DIR.") }
         guard let size = Int(options.values["--size"] ?? "512"), Self.sizes.contains(size) else {
             throw UsageError("Use a whole number from \(Self.sizes.lowerBound) to \(Self.sizes.upperBound) for --size.")

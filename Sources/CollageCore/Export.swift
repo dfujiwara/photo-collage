@@ -21,17 +21,9 @@ public struct ExportRequest {
 
     init(_ tokens: [String], workingDirectory: URL) throws {
         let options = try Options(tokens, command: "export", flags: [], values: ["--ids", "--output"])
-        guard let idList = options.values["--ids"] else {
-            throw UsageError("Give the photos to export with --ids ID1,ID2.")
-        }
+        let ids = try options.ids(missing: "Give the photos to export with --ids ID1,ID2.")
         guard let output = options.values["--output"] else {
             throw UsageError("Give a folder to export into with --output DIR.")
-        }
-        var ids: [String] = []
-        for id in idList.split(separator: ",", omittingEmptySubsequences: false)
-            .map({ $0.trimmingCharacters(in: .whitespaces) }) {
-            guard !id.isEmpty else { throw UsageError("Separate photo IDs in --ids with single commas.") }
-            if !ids.contains(id) { ids.append(id) }
         }
         self.init(ids: ids, output: Options.folder(output, in: workingDirectory))
     }
