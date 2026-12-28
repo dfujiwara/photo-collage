@@ -1,0 +1,146 @@
+import Foundation
+
+/// A command line the user needs to fix; the message says how.
+public struct UsageError: LocalizedError, Equatable {
+    public let message: String
+    public init(_ message: String) { self.message = message }
+    public var errorDescription: String? { message }
+}
+
+/// A parsed `photos` command line.
+public enum PhotosInvocation {
+    case help
+    case version
+    case search(SearchRequest)
+    case collage(Selection)
+
+    public static let usage = """
+        Usage:
+          photos search (--from YYYY-MM-DD --to YYYY-MM-DD | --year YYYY) [--favorites] [--limit N]
+              Print matching photos as a JSON array of {id, date, width, height, favorite}.
+              Dates are inclusive, in the Mac's local calendar. Screenshots and hidden photos
+              are excluded. --limit samples across the whole range.
+          photos collage --from YYYY-MM-DD --through YYYY-MM-DD [--count 1-12]
+              Render a JPEG collage to ~/Pictures/Collages/ and print a JSON result.
+          photos --help | --version
+        """
+    public static let versionText = "photos 0.2.0"
+
+    public init(_ tokens: [String], timeZone: TimeZone = .current) throws {
+        guard let command = tokens.first else { throw UsageError("Run photos --help for usage.") }
+        let options = Array(tokens.dropFirst())
+        if options == ["--help"] { self = .help; return }
+        switch command {
+        case "--help" where options.isEmpty, "help" where options.isEmpty:
+            self = .help
+        case "--version" where options.isEmpty:
+            self = .version
+        case "search":
+            self = .search(try SearchRequest(options, timeZone: timeZone))
+        case "collage":
+            let parsed = try Options(options, command: command, flags: [], values: ["--from", "--through", "--count"])
+            guard let from = parsed.values["--from"], let through = parsed.values["--through"] else {
+                throw UsageError("Give a date range with --from and --through.")
+            }
+            guard let count = Int(parsed.values["--count"] ?? "6") else { throw RequestError.invalidCount }
+            self = .collage(try Selection(window: DateWindow(from: from, through: through, timeZone: timeZone),
+                                          count: count))
+        default:
+            throw UsageError("Unknown command \(command). Run photos --help for usage.")
+        }
+    }
+}
+
+/// `--name value` options and bare `--flag`s, each given at most once.
+private struct Options {
+    var values: [String: String] = [:]
+    var flags: Set<String> = []
+
+    init(_ tokens: [String], command: String, flags allowedFlags: Set<String>, values allowedValues: Set<String>) throws {
+        var remaining = tokens[...]
+        while let token = remaining.popFirst() {
+            guard allowedFlags.contains(token) || allowedValues.contains(token) else {
+                throw UsageError("Unknown option \(token) for photos \(command). Run photos --help for usage.")
+            }
+            guard values[token] == nil, !flags.contains(token) else { throw UsageError("Give \(token) only once.") }
+            if allowedFlags.contains(token) {
+                flags.insert(token)
+            } else {
+                guard let value = remaining.popFirst(), !value.hasPrefix("--") else {
+                    throw UsageError("Give a value after \(token).")
+                }
+                values[token] = value
+            }
+        }
+    }
+}
+
+/// `photos search`: which photos to list from the library.
+public struct SearchRequest {
+    public let window: DateWindow
+    public let favoritesOnly: Bool
+    /// When set, at most this many results, sampled across the whole window.
+    public let limit: Int?
+
+    public init(window: DateWindow, favoritesOnly: Bool = false, limit: Int? = nil) {
+        self.window = window
+        self.favoritesOnly = favoritesOnly
+        self.limit = limit
+    }
+
+    /// The matching photos in date order.
+    public func results(_ candidates: [Candidate]) -> [Candidate] {
+        let matches = candidates.filter { window.contains($0.date) && (!favoritesOnly || $0.favorite) }
+        guard let limit else { return matches.sorted(by: Candidate.byDate) }
+        return CandidatePool.sample(matches, in: window, limit: limit, maxSpans: limit)
+    }
+
+    /// The results as printed by `photos search`: `[{id, date, width, height, favorite}]`,
+    /// with `date` as YYYY-MM-DD in the given (local) calendar.
+    public static func json(_ results: [Candidate], timeZone: TimeZone = .current) throws -> String {
+        struct Result: Encodable {
+            let id: String
+            let date: String
+            let width: Int
+            let height: Int
+            let favorite: Bool
+        }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "yyyy-MM-dd"
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let data = try encoder.encode(results.map {
+            Result(id: $0.id, date: formatter.string(from: $0.date), width: $0.width, height: $0.height,
+                   favorite: $0.favorite)
+        })
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    init(_ tokens: [String], timeZone: TimeZone) throws {
+        let options = try Options(tokens, command: "search", flags: ["--favorites"],
+                                  values: ["--from", "--to", "--year", "--limit"])
+        let from = options.values["--from"], to = options.values["--to"], year = options.values["--year"]
+        let window: DateWindow
+        switch (year, from, to) {
+        case (let year?, nil, nil):
+            window = try DateWindow(year: year, timeZone: timeZone)
+        case (nil, let from?, let to?):
+            window = try DateWindow(from: from, through: to, timeZone: timeZone, fields: ("--from", "--to"))
+        case (.some, _, _):
+            throw UsageError("Use either --year or --from and --to, not both.")
+        default:
+            throw UsageError("Give a date range with --from and --to, or with --year.")
+        }
+        var limit: Int?
+        if let text = options.values["--limit"] {
+            guard let value = Int(text), value >= 1 else {
+                throw UsageError("Use a whole number of 1 or more for --limit.")
+            }
+            limit = value
+        }
+        self.init(window: window, favoritesOnly: options.flags.contains("--favorites"), limit: limit)
+    }
+}
