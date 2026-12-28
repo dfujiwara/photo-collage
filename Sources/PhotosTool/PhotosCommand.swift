@@ -45,6 +45,8 @@ struct PhotosCommand {
             print(PhotosInvocation.versionText)
         case .search(let request):
             await search(request)
+        case .albums:
+            await albums()
         case .metadata(let id):
             await metadata(id)
         case .collage(let selection):
@@ -74,11 +76,27 @@ struct PhotosCommand {
     private static func search(_ request: SearchRequest) async {
         let authorization = await PhotosSource.authorize()
         guard authorization == .authorized || authorization == .limited else { fail(permissionMessage) }
-        let results = request.results(PhotosSource().fetch(in: request.window).candidates)
+        let photos = PhotosSource()
+        var albumMembers: Set<String>?
+        if let album = request.album {
+            guard let members = photos.members(ofAlbum: album) else { fail(Album.unknown(album).message) }
+            albumMembers = members
+        }
+        let results = request.results(photos.fetch(in: request.window).candidates, albumMembers: albumMembers)
         do {
             print(try SearchRequest.json(results))
         } catch {
             fail("Could not format the search results as JSON.")
+        }
+    }
+
+    private static func albums() async {
+        let authorization = await PhotosSource.authorize()
+        guard authorization == .authorized || authorization == .limited else { fail(permissionMessage) }
+        do {
+            print(try Album.json(PhotosSource().albums()))
+        } catch {
+            fail("Could not format the album list as JSON.")
         }
     }
 

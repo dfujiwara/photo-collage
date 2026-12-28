@@ -33,6 +33,38 @@ struct PhotosSource {
         return (candidates, assets)
     }
 
+    /// The user's albums (not smart albums), including those inside folders. Read-only.
+    func albums() -> [Album] {
+        var albums: [Album] = []
+        PHAssetCollection.fetchAssetCollections(with: .album, subtype: .any, options: nil)
+            .enumerateObjects { collection, _, _ in
+                albums.append(Album(id: collection.localIdentifier, title: collection.localizedTitle ?? "",
+                                    photoCount: PHAsset.fetchAssets(in: collection, options: Self.searchable()).count))
+            }
+        return albums
+    }
+
+    /// The IDs of the searchable photos in the album with this local identifier, or nil if there is no such album.
+    func members(ofAlbum id: String) -> Set<String>? {
+        guard let collection = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [id], options: nil)
+            .firstObject else { return nil }
+        var ids: Set<String> = []
+        PHAsset.fetchAssets(in: collection, options: Self.searchable()).enumerateObjects { asset, _, _ in
+            ids.insert(asset.localIdentifier)
+        }
+        return ids
+    }
+
+    /// Images `photos search` can return: not hidden, not screenshots.
+    private static func searchable() -> PHFetchOptions {
+        let options = PHFetchOptions()
+        options.includeHiddenAssets = false
+        options.predicate = NSPredicate(format: "mediaType == %d AND (mediaSubtypes & %d) == 0",
+                                        PHAssetMediaType.image.rawValue,
+                                        PHAssetMediaSubtype.photoScreenshot.rawValue)
+        return options
+    }
+
     /// The photo with this local identifier, or nil when there is none (or it isn't an image). Read-only.
     func metadata(id: String) -> PhotoMetadata? {
         guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject,

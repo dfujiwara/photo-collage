@@ -13,14 +13,18 @@ public enum PhotosInvocation {
     case version
     case search(SearchRequest)
     case collage(Selection)
+    case albums
     case metadata(id: String)
 
     public static let usage = """
         Usage:
-          photos search (--from YYYY-MM-DD --to YYYY-MM-DD | --year YYYY) [--favorites] [--limit N]
+          photos search (--from YYYY-MM-DD --to YYYY-MM-DD | --year YYYY) [--favorites] [--album ID] [--limit N]
               Print matching photos as a JSON array of {id, date, width, height, favorite}.
               Dates are inclusive, in the Mac's local calendar. Screenshots and hidden photos
-              are excluded. --limit samples across the whole range.
+              are excluded. --album keeps only photos in that album. --limit samples across
+              the whole range.
+          photos albums
+              Print the user's albums as a JSON array of {id, title, photoCount}.
           photos collage --from YYYY-MM-DD --through YYYY-MM-DD [--count 1-12]
               Render a JPEG collage to ~/Pictures/Collages/ and print a JSON result.
           photos metadata --id ID
@@ -42,6 +46,9 @@ public enum PhotosInvocation {
             self = .version
         case "search":
             self = .search(try SearchRequest(options, timeZone: timeZone))
+        case "albums":
+            _ = try Options(options, command: command, flags: [], values: [])
+            self = .albums
         case "collage":
             let parsed = try Options(options, command: command, flags: [], values: ["--from", "--through", "--count"])
             guard let from = parsed.values["--from"], let through = parsed.values["--through"] else {
@@ -92,16 +99,21 @@ public struct SearchRequest {
     public let favoritesOnly: Bool
     /// When set, at most this many results, sampled across the whole window.
     public let limit: Int?
+    /// When set, only photos in the album with this local identifier.
+    public let album: String?
 
-    public init(window: DateWindow, favoritesOnly: Bool = false, limit: Int? = nil) {
+    public init(window: DateWindow, favoritesOnly: Bool = false, limit: Int? = nil, album: String? = nil) {
         self.window = window
         self.favoritesOnly = favoritesOnly
         self.limit = limit
+        self.album = album
     }
 
-    /// The matching photos in date order.
-    public func results(_ candidates: [Candidate]) -> [Candidate] {
-        let matches = candidates.filter { window.contains($0.date) && (!favoritesOnly || $0.favorite) }
+    /// The matching photos in date order. `albumMembers` holds the IDs of the photos in `album`, when set.
+    public func results(_ candidates: [Candidate], albumMembers: Set<String>? = nil) -> [Candidate] {
+        let matches = candidates.filter {
+            window.contains($0.date) && (!favoritesOnly || $0.favorite) && albumMembers?.contains($0.id) != false
+        }
         guard let limit else { return matches.sorted(by: Candidate.byDate) }
         return CandidatePool.sample(matches, in: window, limit: limit, maxSpans: limit)
     }
@@ -132,7 +144,7 @@ public struct SearchRequest {
 
     init(_ tokens: [String], timeZone: TimeZone) throws {
         let options = try Options(tokens, command: "search", flags: ["--favorites"],
-                                  values: ["--from", "--to", "--year", "--limit"])
+                                  values: ["--from", "--to", "--year", "--limit", "--album"])
         let from = options.values["--from"], to = options.values["--to"], year = options.values["--year"]
         let window: DateWindow
         switch (year, from, to) {
@@ -152,6 +164,7 @@ public struct SearchRequest {
             }
             limit = value
         }
-        self.init(window: window, favoritesOnly: options.flags.contains("--favorites"), limit: limit)
+        self.init(window: window, favoritesOnly: options.flags.contains("--favorites"), limit: limit,
+                  album: options.values["--album"])
     }
 }
