@@ -70,13 +70,8 @@ private func search(_ line: String) throws -> SearchRequest {
         #expect(message { _ = try PhotosInvocation([], timeZone: utc) } == "Run photos --help for usage.")
     }
 
-    @Test func collageKeepsItsOptions() throws {
-        guard case .collage(let selection) = try parse("collage --from 2026-04-01 --through 2026-04-30 --count 4")
-        else { Issue.record("expected a collage command"); return }
-        #expect(selection.count == 4)
-        #expect(selection.window.start == date("2026-04-01T00:00:00Z"))
-        guard case .collage(let defaults) = try parse("collage --from 2026-04-01 --through 2026-04-30")
-        else { Issue.record("expected a collage command"); return }
-        #expect(defaults.count == 6)
+    @Test func collageIsNotACommandTheAgentPicksAndComposeCollageRenders() {
+        #expect(message { _ = try parse("collage --from 2026-04-01 --through 2026-04-30") }
+            == "Unknown command collage. Run photos --help for usage.")
     }
 }

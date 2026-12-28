@@ -18,6 +18,7 @@ public enum CollageError: LocalizedError, Equatable {
     case noPhotosLoaded
     case notAnImageOrFolder(String)
     case cannotWrite(String)
+    case notAnInputList
 
     public var errorDescription: String? {
         switch self {
@@ -27,6 +28,8 @@ public enum CollageError: LocalizedError, Equatable {
         case .noPhotosLoaded: return "None of the input photos could be read as an image."
         case .notAnImageOrFolder(let path): return "\(path) is not a HEIC or JPEG file or a folder."
         case .cannotWrite(let path): return "Could not write \(path)."
+        case .notAnInputList:
+            return "--inputs needs the JSON array printed by photos export, or an array of {\"file\": ..., \"photoID\": ...} objects."
         }
     }
 }
@@ -104,5 +107,36 @@ extension CollagePhoto {
             }
         }
         return photos
+    }
+}
+
+/// The photos named by a `compose-collage --inputs` file: either the JSON printed by
+/// `photos export` (`[{id, path} | {id, error}]`) or `[{file, photoID}]`, in tile order.
+public struct CollageInputList: Equatable, Sendable {
+    public var photos: [CollagePhoto]
+    /// IDs of photos that `photos export` could not export, in the order listed.
+    public var notExported: [String]
+
+    public init(json data: Data) throws {
+        struct Entry: Decodable {
+            let file: String?
+            let photoID: String?
+            let id: String?
+            let path: String?
+        }
+        guard let entries = try? JSONDecoder().decode([Entry].self, from: data) else {
+            throw CollageError.notAnInputList
+        }
+        photos = []
+        notExported = []
+        for entry in entries {
+            if let file = entry.file ?? entry.path {
+                photos.append(CollagePhoto(file: file, photoID: entry.photoID ?? entry.id))
+            } else if let id = entry.id {
+                notExported.append(id)
+            } else {
+                throw CollageError.notAnInputList
+            }
+        }
     }
 }

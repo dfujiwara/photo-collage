@@ -12,7 +12,6 @@ public enum PhotosInvocation {
     case help
     case version
     case search(SearchRequest)
-    case collage(Selection)
     case thumbnails(ThumbnailsRequest)
     case albums
     case export(ExportRequest)
@@ -31,8 +30,6 @@ public enum PhotosInvocation {
               Exits nonzero when no preview could be written.
           photos albums
               Print the user's albums as a JSON array of {id, title, photoCount}.
-          photos collage --from YYYY-MM-DD --through YYYY-MM-DD [--count 1-12]
-              Render a JPEG collage to ~/Pictures/Collages/ and print a JSON result.
           photos export --ids ID1,ID2 --output DIR
               Copy the original full-resolution files of the given photos into DIR, downloading
               from iCloud if needed. Existing files are never overwritten. Prints a JSON array of
@@ -43,7 +40,7 @@ public enum PhotosInvocation {
               longitude are null when the photo has no location.
           photos --help | --version
         """
-    public static let versionText = "photos 0.2.0"
+    public static let versionText = "photos 0.3.0"
 
     /// Relative paths are resolved against `workingDirectory`.
     public init(_ tokens: [String], timeZone: TimeZone = .current,
@@ -59,18 +56,10 @@ public enum PhotosInvocation {
         case "search":
             self = .search(try SearchRequest(options, timeZone: timeZone))
         case "thumbnails":
-            self = .thumbnails(try ThumbnailsRequest(options))
+            self = .thumbnails(try ThumbnailsRequest(options, workingDirectory: workingDirectory))
         case "albums":
             _ = try Options(options, command: command, flags: [], values: [])
             self = .albums
-        case "collage":
-            let parsed = try Options(options, command: command, flags: [], values: ["--from", "--through", "--count"])
-            guard let from = parsed.values["--from"], let through = parsed.values["--through"] else {
-                throw UsageError("Give a date range with --from and --through.")
-            }
-            guard let count = Int(parsed.values["--count"] ?? "6") else { throw RequestError.invalidCount }
-            self = .collage(try Selection(window: DateWindow(from: from, through: through, timeZone: timeZone),
-                                          count: count))
         case "export":
             self = .export(try ExportRequest(options, workingDirectory: workingDirectory))
         case "metadata":
@@ -87,6 +76,14 @@ public enum PhotosInvocation {
 
 /// `--name value` options and bare `--flag`s, each given at most once.
 struct Options {
+    /// A folder named on the command line: `~` expanded, relative paths taken from `workingDirectory`.
+    static func folder(_ path: String, in workingDirectory: URL) -> URL {
+        let folder = NSString(string: path).expandingTildeInPath
+        let url = folder.hasPrefix("/") ? URL(fileURLWithPath: folder, isDirectory: true)
+            : workingDirectory.appendingPathComponent(folder, isDirectory: true)
+        return url.standardizedFileURL
+    }
+
     var values: [String: String] = [:]
     var flags: Set<String> = []
 

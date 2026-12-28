@@ -1,0 +1,12 @@
+#!/bin/bash
+# Run the collage renderer built by scripts/build. It reads only the image files it is given and
+# never touches the Photos library. See `scripts/compose-collage --help` for options.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd -P)
+binary="$root/.build/compose-collage"
+
+if [[ ! -x "$binary" ]]; then
+    printf '%s\n' 'compose-collage: not built. Run ./scripts/build from the project on your Mac, then retry.' >&2
+    exit 1
+fi
+exec "$binary" "$@"

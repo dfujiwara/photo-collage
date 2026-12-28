@@ -44,7 +44,7 @@ public struct ThumbnailsRequest: Equatable {
 
     public static let sizes = 16...2048
 
-    init(_ tokens: [String]) throws {
+    init(_ tokens: [String], workingDirectory: URL) throws {
         let options = try Options(tokens, command: "thumbnails", flags: [], values: ["--ids", "--size", "--output"])
         var ids: [String] = []
         for id in (options.values["--ids"] ?? "").split(separator: ",") {
@@ -56,7 +56,7 @@ public struct ThumbnailsRequest: Equatable {
         guard let size = Int(options.values["--size"] ?? "512"), Self.sizes.contains(size) else {
             throw UsageError("Use a whole number from \(Self.sizes.lowerBound) to \(Self.sizes.upperBound) for --size.")
         }
-        self.init(ids: ids, size: size, output: URL(fileURLWithPath: output, isDirectory: true))
+        self.init(ids: ids, size: size, output: Options.folder(output, in: workingDirectory))
     }
 }
 

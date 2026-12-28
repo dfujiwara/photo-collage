@@ -50,6 +50,14 @@ private func pixelSize(of jpeg: Data) -> (width: Int, height: Int) {
         #expect(request.output == URL(fileURLWithPath: "/tmp/previews", isDirectory: true))
     }
 
+    @Test func relativeOutputIsResolvedAgainstTheCallersFolder() throws {
+        let tokens = "thumbnails --ids A --output ./previews".split(separator: " ").map(String.init)
+        guard case .thumbnails(let request) = try PhotosInvocation(
+            tokens, workingDirectory: URL(fileURLWithPath: "/Users/me/work", isDirectory: true))
+        else { Issue.record("expected a thumbnails command"); return }
+        #expect(request.output.path == "/Users/me/work/previews")
+    }
+
     @Test func sizeDefaultsTo512AndDuplicateIdsCollapse() throws {
         let request = try thumbnails("thumbnails --output previews --ids B,A,B,,A")
         #expect(request.size == 512)
