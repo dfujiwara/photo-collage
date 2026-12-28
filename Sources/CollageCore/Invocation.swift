@@ -14,6 +14,7 @@ public enum PhotosInvocation {
     case search(SearchRequest)
     case collage(Selection)
     case albums
+    case export(ExportRequest)
     case metadata(id: String)
 
     public static let usage = """
@@ -27,6 +28,10 @@ public enum PhotosInvocation {
               Print the user's albums as a JSON array of {id, title, photoCount}.
           photos collage --from YYYY-MM-DD --through YYYY-MM-DD [--count 1-12]
               Render a JPEG collage to ~/Pictures/Collages/ and print a JSON result.
+          photos export --ids ID1,ID2 --output DIR
+              Copy the original full-resolution files of the given photos into DIR, downloading
+              from iCloud if needed. Existing files are never overwritten. Prints a JSON array of
+              {id, path} or {id, error}; exits nonzero if any photo could not be exported.
           photos metadata --id ID
               Print one photo as JSON {id, date, width, height, favorite, latitude, longitude}.
               date is the capture time in ISO 8601 with the Mac's UTC offset; latitude and
@@ -35,7 +40,9 @@ public enum PhotosInvocation {
         """
     public static let versionText = "photos 0.2.0"
 
-    public init(_ tokens: [String], timeZone: TimeZone = .current) throws {
+    /// Relative paths are resolved against `workingDirectory`.
+    public init(_ tokens: [String], timeZone: TimeZone = .current,
+                workingDirectory: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)) throws {
         guard let command = tokens.first else { throw UsageError("Run photos --help for usage.") }
         let options = Array(tokens.dropFirst())
         if options == ["--help"] { self = .help; return }
@@ -57,6 +64,8 @@ public enum PhotosInvocation {
             guard let count = Int(parsed.values["--count"] ?? "6") else { throw RequestError.invalidCount }
             self = .collage(try Selection(window: DateWindow(from: from, through: through, timeZone: timeZone),
                                           count: count))
+        case "export":
+            self = .export(try ExportRequest(options, workingDirectory: workingDirectory))
         case "metadata":
             let parsed = try Options(options, command: command, flags: [], values: ["--id"])
             guard let id = parsed.values["--id"] else {
@@ -70,7 +79,7 @@ public enum PhotosInvocation {
 }
 
 /// `--name value` options and bare `--flag`s, each given at most once.
-private struct Options {
+struct Options {
     var values: [String: String] = [:]
     var flags: Set<String> = []
 

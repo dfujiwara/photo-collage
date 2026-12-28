@@ -24,7 +24,7 @@ trap 'rm -rf "$work"' EXIT
 : > "$work/stdout"
 : > "$work/stderr"
 # `open` can warn that it couldn't wait on a quick exit; show its own output only if it fails.
-if ! /usr/bin/open -n -W -a "$app" --stdout "$work/stdout" --stderr "$work/stderr" --args "$@" 2> "$work/open"; then
+if ! /usr/bin/open -n -W -a "$app" --env "PHOTO_COLLAGE_CWD=$PWD" --stdout "$work/stdout" --stderr "$work/stderr" --args "$@" 2> "$work/open"; then
     cat "$work/open" >&2
     printf '%s\n' 'photos: Could not start Photo Collage. Use a local macOS session and check its permission settings.' >&2
     exit 1

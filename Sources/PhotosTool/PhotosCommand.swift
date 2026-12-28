@@ -34,7 +34,11 @@ struct PhotosCommand {
     static func main() async {
         let invocation: PhotosInvocation
         do {
-            invocation = try PhotosInvocation(Array(CommandLine.arguments.dropFirst()))
+            // scripts/photos launches the app with `open`, which starts it in /, so it passes the
+            // caller's working directory for resolving relative paths.
+            let cwd = ProcessInfo.processInfo.environment["PHOTO_COLLAGE_CWD"] ?? FileManager.default.currentDirectoryPath
+            invocation = try PhotosInvocation(Array(CommandLine.arguments.dropFirst()),
+                                              workingDirectory: URL(fileURLWithPath: cwd, isDirectory: true))
         } catch {
             fail(error.localizedDescription)
         }
@@ -47,6 +51,8 @@ struct PhotosCommand {
             await search(request)
         case .albums:
             await albums()
+        case .export(let request):
+            await export(request)
         case .metadata(let id):
             await metadata(id)
         case .collage(let selection):
@@ -98,6 +104,25 @@ struct PhotosCommand {
         } catch {
             fail("Could not format the album list as JSON.")
         }
+    }
+
+    private static func export(_ request: ExportRequest) async {
+        let authorization = await PhotosSource.authorize()
+        guard authorization == .authorized || authorization == .limited else { fail(permissionMessage) }
+        // Exported originals and any newly created folders are private to this macOS user.
+        umask(0o077)
+        do {
+            try FileManager.default.createDirectory(at: request.output, withIntermediateDirectories: true)
+        } catch {
+            fail("Could not create the output folder \(request.output.path). Choose a folder you can write to.")
+        }
+        let results = await PhotosSource().exportOriginals(ids: request.ids, to: request.output)
+        do {
+            print(try ExportResult.json(results))
+        } catch {
+            fail("Could not format the export results as JSON.")
+        }
+        if let summary = ExportResult.failureSummary(results) { fail(summary) }
     }
 
     private static func metadata(_ id: String) async {
