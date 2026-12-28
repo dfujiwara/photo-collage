@@ -14,6 +14,7 @@ public enum PhotosInvocation {
     case search(SearchRequest)
     case collage(Selection)
     case albums
+    case metadata(id: String)
 
     public static let usage = """
         Usage:
@@ -26,6 +27,10 @@ public enum PhotosInvocation {
               Print the user's albums as a JSON array of {id, title, photoCount}.
           photos collage --from YYYY-MM-DD --through YYYY-MM-DD [--count 1-12]
               Render a JPEG collage to ~/Pictures/Collages/ and print a JSON result.
+          photos metadata --id ID
+              Print one photo as JSON {id, date, width, height, favorite, latitude, longitude}.
+              date is the capture time in ISO 8601 with the Mac's UTC offset; latitude and
+              longitude are null when the photo has no location.
           photos --help | --version
         """
     public static let versionText = "photos 0.2.0"
@@ -52,6 +57,12 @@ public enum PhotosInvocation {
             guard let count = Int(parsed.values["--count"] ?? "6") else { throw RequestError.invalidCount }
             self = .collage(try Selection(window: DateWindow(from: from, through: through, timeZone: timeZone),
                                           count: count))
+        case "metadata":
+            let parsed = try Options(options, command: command, flags: [], values: ["--id"])
+            guard let id = parsed.values["--id"] else {
+                throw UsageError("Give a photo ID with --id, as printed by photos search.")
+            }
+            self = .metadata(id: id)
         default:
             throw UsageError("Unknown command \(command). Run photos --help for usage.")
         }
