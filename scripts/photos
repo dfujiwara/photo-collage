@@ -1,0 +1,30 @@
+#!/bin/bash
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd -P)
+app="$root/.build/Photo Collage.app"
+
+if [[ $# -eq 0 || ( $# -eq 1 && "$1" == --help ) ]]; then
+    printf '%s\n' 'Usage: scripts/photos --from YYYY-MM-DD --through YYYY-MM-DD [--count 1-12]'
+    exit 0
+fi
+
+if [[ ! -x "$app/Contents/MacOS/photos" ]]; then
+    printf '%s\n' '{"status":"error","code":"not_built","message":"Run ./scripts/build from the project on your Mac, then retry."}'
+    exit 1
+fi
+
+# Launch as a Mac application so the OS can associate Photos consent with the app.
+# The app writes only a small text result to stdout; all pixels remain inside the app.
+result=$(mktemp "${TMPDIR:-/tmp}/photo-collage.XXXXXXXX")
+trap 'rm -f "$result"' EXIT
+if ! /usr/bin/open -n -W -a "$app" --stdout "$result" --args "$@" || [[ ! -s "$result" ]]; then
+    printf '%s\n' '{"status":"error","code":"launch_failed","message":"Could not start Photo Collage. Use a local macOS session and check its permission settings."}'
+    exit 1
+fi
+
+# Preserve the JSON reply for the agent even when the operation failed.
+reply=$(<"$result")
+printf '%s\n' "$reply"
+if [[ "$reply" == *'"status":"error"'* ]]; then
+    exit 1
+fi
