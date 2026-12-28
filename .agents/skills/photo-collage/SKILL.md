@@ -20,7 +20,7 @@ Every command prints JSON on stdout. When a command fails, it exits nonzero and 
 | 1 | The command failed (not built, folder not writable, app stopped) | Relay the message; retry once only if it says to try again. |
 | 2 | Invalid command line | Fix your arguments; don't ask the user. |
 | 3 | Photos access is not allowed | Stop and relay the message: only the user can grant access. |
-| 4 | Some photos in a batch failed | The JSON is still complete; read each `error` and carry on (steps 4 and 6). |
+| 4 | Some photos failed, but the command finished | The JSON is still complete; read each `error` and carry on (steps 4 and 6). From `compose-collage`, the collage was written without some photos: report them (step 8). |
 
 iCloud downloads stop on their own after a period with no progress, so a command never hangs on an offline photo; that photo gets an error saying the download stalled. If most photos in a batch fail that way, iCloud or the network is down: tell the user instead of retrying.
 
@@ -85,11 +85,12 @@ The order of your IDs becomes the tile order. Optionally, run `./scripts/photos 
 
 ```
 ./scripts/photos export --ids ID1,ID2,... --output "$WORK/selected" > "$WORK/exported.json"
+cp "$WORK/exported.json" "$WORK/inputs.json"
 ```
 
 This downloads from iCloud if needed and copies the original files. It never overwrites a file and never changes the library. The output is `[{"id","path"} | {"id","error","message"}]` in your order, with the same `error` codes as step 4 plus `no_original`.
 
-If some photos fail, the command exits 4 but still writes the full `exported.json`. Make up the shortfall once:
+`$WORK/inputs.json` is what step 7 composes from. If some photos fail, the command exits 4 but still writes the full `exported.json`. Make up the shortfall once:
 
 1. For each failed ID, pick a replacement from the candidates whose previews you already reviewed, using the same rules as step 5. Don't look at the originals.
 2. Export only the replacements, then combine the two lists in tile order, failures included (they are recorded as `notExported`):
@@ -99,38 +100,42 @@ If some photos fail, the command exits 4 but still writes the full `exported.jso
    jq -s add "$WORK/exported.json" "$WORK/replacements.json" > "$WORK/inputs.json"
    ```
 
-3. Use `$WORK/inputs.json` as `--inputs` in step 7.
+   This replaces `$WORK/inputs.json`, so step 7 includes the replacements.
 
 If there are no suitable candidates left, or replacements fail too, don't retry again: compose with the photos that did export and report the shortfall in step 8. Duplicate file names are handled for you: a second `IMG_0001.HEIC` is saved as `IMG_0001-2.HEIC`.
 
 ### 7. Compose the collage
 
 ```
-./scripts/compose-collage --output "$WORK/collage.jpg" --inputs "$WORK/exported.json" \
+./scripts/compose-collage --output "$WORK/collage.jpg" --inputs "$WORK/inputs.json" \
     [--layout grid|hero] [--canvas landscape|portrait|square] [--print-size 6x4|12x8|18x12] [--background white|charcoal]
 ```
 
-`--inputs` takes the `photos export` output as it is, so Photos IDs get recorded in the manifest. The command applies orientation and fits each whole photo inside its tile, without cropping. It renders at 300 dpi and writes `$WORK/collage.manifest.json` beside the collage. That manifest records the chosen asset IDs, the files and the layout settings.
+`--inputs` takes the `photos export` output as it is, so Photos IDs get recorded in the manifest. The command applies orientation and fits each whole photo inside its tile, without cropping. It renders at 300 dpi and writes `$WORK/collage.jpg.manifest.json` beside the collage. That manifest records the chosen asset IDs, the files and the layout settings.
 
 It prints `{"status":"ok","output","format","manifest","width","height","used","skipped","notExported"}`:
 
 - `skipped` lists files that could not be read as images.
 - `notExported` lists IDs that the export reported as failed.
 
+If either list is not empty, the command exits 4 after writing the collage. That is not a failure to retry: report the missing photos in step 8, saying which ones you already replaced in step 6.
+
 Defaults are grid, landscape, 12x8 and white. Pick the options from the request, for example "minimalist" means grid and white.
 
 For **printable**, also write a PDF of the same collage from the manifest:
 
 ```
-./scripts/compose-collage --output "$WORK/collage.pdf" --manifest "$WORK/collage.manifest.json"
+./scripts/compose-collage --output "$WORK/collage.pdf" --manifest "$WORK/collage.jpg.manifest.json"
 ```
+
+This writes its own manifest, `$WORK/collage.pdf.manifest.json`, and leaves the JPEG's in place.
 
 ### 8. Report
 
 Tell the user:
 
 - the output path or paths
-- the manifest path
+- the manifest path or paths
 - how many photos were used, out of how many requested
 - which photos couldn't be loaded, from export errors, `notExported` and `skipped`, and which you replaced
 - any limitation from step 1, such as an unsupported filter or fewer candidates than requested

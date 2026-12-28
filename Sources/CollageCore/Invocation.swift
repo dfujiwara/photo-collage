@@ -7,6 +7,11 @@ public struct UsageError: LocalizedError, Equatable {
     public var errorDescription: String? { message }
 }
 
+/// The Photo Collage tools' version, printed by `photos --version` and `compose-collage --version`.
+public enum PhotoCollage {
+    public static let version = "0.4.0"
+}
+
 /// A parsed `photos` command line.
 public enum PhotosInvocation {
     case help
@@ -49,7 +54,7 @@ public enum PhotosInvocation {
         Exit status: 0 success; 1 the command failed; 2 invalid command line; 3 Photos access is
         not allowed; 4 some photos failed (thumbnails, export), the JSON gives each one's reason.
         """
-    public static let versionText = "photos 0.4.0"
+    public static let versionText = "photos \(PhotoCollage.version)"
 
     /// Relative paths are resolved against `workingDirectory`.
     public init(_ tokens: [String], timeZone: TimeZone = .current,
@@ -86,13 +91,24 @@ public enum PhotosInvocation {
     }
 }
 
-/// `--name value` options and bare `--flag`s, each given at most once.
+/// `--name value` options and bare `--flag`s, each given at most once, and, where the command
+/// takes them, plain arguments. A value may not start with `--`, so a forgotten value isn't
+/// mistaken for the next option.
 struct Options {
     /// A folder named on the command line: `~` expanded, relative paths taken from `workingDirectory`.
     static func folder(_ path: String, in workingDirectory: URL) -> URL {
-        let folder = NSString(string: path).expandingTildeInPath
-        let url = folder.hasPrefix("/") ? URL(fileURLWithPath: folder, isDirectory: true)
-            : workingDirectory.appendingPathComponent(folder, isDirectory: true)
+        resolve(path, in: workingDirectory, isDirectory: true)
+    }
+
+    /// A file named on the command line: `~` expanded, relative paths taken from `workingDirectory`.
+    static func file(_ path: String, in workingDirectory: URL) -> URL {
+        resolve(path, in: workingDirectory, isDirectory: false)
+    }
+
+    private static func resolve(_ path: String, in workingDirectory: URL, isDirectory: Bool) -> URL {
+        let expanded = NSString(string: path).expandingTildeInPath
+        let url = expanded.hasPrefix("/") ? URL(fileURLWithPath: expanded, isDirectory: isDirectory)
+            : workingDirectory.appendingPathComponent(expanded, isDirectory: isDirectory)
         return url.standardizedFileURL
     }
 
@@ -111,12 +127,21 @@ struct Options {
 
     var values: [String: String] = [:]
     var flags: Set<String> = []
+    /// Plain arguments in the order given, when `acceptsArguments`.
+    var arguments: [String] = []
 
-    init(_ tokens: [String], command: String, flags allowedFlags: Set<String>, values allowedValues: Set<String>) throws {
+    /// `command` is the subcommand of `tool`, if it has subcommands; both name it in error messages.
+    init(_ tokens: [String], command: String?, tool: String = "photos", flags allowedFlags: Set<String>,
+         values allowedValues: Set<String>, acceptsArguments: Bool = false) throws {
         var remaining = tokens[...]
         while let token = remaining.popFirst() {
+            if acceptsArguments && !token.hasPrefix("--") {
+                arguments.append(token)
+                continue
+            }
             guard allowedFlags.contains(token) || allowedValues.contains(token) else {
-                throw UsageError("Unknown option \(token) for photos \(command). Run photos --help for usage.")
+                let name = command.map { "\(tool) \($0)" } ?? tool
+                throw UsageError("Unknown option \(token) for \(name). Run \(tool) --help for usage.")
             }
             guard values[token] == nil, !flags.contains(token) else { throw UsageError("Give \(token) only once.") }
             if allowedFlags.contains(token) {
