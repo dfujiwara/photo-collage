@@ -55,7 +55,8 @@ private func search(_ line: String) throws -> SearchRequest {
         ("frobnicate --year 2026", "Unknown command frobnicate. Run photos --help for usage."),
     ])
     func rejectsInvalidArguments(line: String, expected: String) {
-        #expect(message { _ = try parse(line) } == expected)
+        // A UsageError is what makes photos exit 2, so every invalid line must throw one.
+        #expect(throws: UsageError(expected)) { _ = try parse(line) }
     }
 
     @Test(arguments: ["--help", "help", "search --help"]) func help(line: String) throws {

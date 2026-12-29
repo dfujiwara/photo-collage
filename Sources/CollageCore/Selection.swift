@@ -1,19 +1,5 @@
 import Foundation
 
-public enum RequestError: LocalizedError {
-    case invalidDate(String)
-    case reversedDateRange
-    case invalidYear
-
-    public var errorDescription: String? {
-        switch self {
-        case .invalidDate(let field): return "Use a valid YYYY-MM-DD date for \(field)."
-        case .reversedDateRange: return "The end date must not precede the start date."
-        case .invalidYear: return "Use a four-digit year for --year."
-        }
-    }
-}
-
 public struct DateWindow {
     public let start: Date
     public let endExclusive: Date
@@ -33,16 +19,16 @@ public struct DateWindow {
         func parse(_ value: String, field: String) throws -> Date {
             guard value.utf8.count == 10, let date = formatter.date(from: value),
                   formatter.string(from: date) == value else {
-                throw RequestError.invalidDate(field)
+                throw UsageError("Use a valid YYYY-MM-DD date for \(field).")
             }
             return date
         }
 
         start = try parse(from, field: fields.from)
         let end = try parse(through, field: fields.through)
-        guard start <= end else { throw RequestError.reversedDateRange }
+        guard start <= end else { throw UsageError("The end date must not precede the start date.") }
         guard let lastDay = calendar.dateInterval(of: .day, for: end) else {
-            throw RequestError.invalidDate(fields.through)
+            throw UsageError("Use a valid YYYY-MM-DD date for \(fields.through).")
         }
         endExclusive = lastDay.end
     }
@@ -50,7 +36,7 @@ public struct DateWindow {
     /// The whole calendar year, January 1 through December 31.
     public init(year: String, timeZone: TimeZone = .current) throws {
         guard year.count == 4, year.allSatisfy(\.isASCII), year.allSatisfy(\.isNumber) else {
-            throw RequestError.invalidYear
+            throw UsageError("Use a four-digit year for --year.")
         }
         try self.init(from: "\(year)-01-01", through: "\(year)-12-31", timeZone: timeZone)
     }

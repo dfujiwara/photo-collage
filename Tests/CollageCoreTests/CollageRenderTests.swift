@@ -112,6 +112,10 @@ private let portrait6x4 = CollageSettings(layout: .grid, canvas: .portrait, prin
         #expect(!String(decoding: jpeg, as: UTF8.self).contains("FixtureCam"))
         // The output does declare its own print resolution.
         #expect(properties[kCGImagePropertyDPIWidth] as? Int == 300)
+        // JFIF readers need the density unit (1 = dots per inch), or 300 has no unit.
+        let jfif = properties[kCGImagePropertyJFIFDictionary] as? [CFString: Any] ?? [:]
+        #expect(jfif[kCGImagePropertyJFIFDensityUnit] as? Int == 1)
+        #expect(jfif[kCGImagePropertyJFIFXDensity] as? Int == 300)
     }
 
     @Test func readsHEICAndSkipsUnreadableFiles() throws {

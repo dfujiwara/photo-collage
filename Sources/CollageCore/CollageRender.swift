@@ -41,7 +41,20 @@ public enum JPEG {
         }
         CGImageDestinationAddImage(destination, raster, options as CFDictionary)
         guard CGImageDestinationFinalize(destination) else { throw RenderError.cannotEncode }
-        return bytes as Data
+        var data = bytes as Data
+        if dpi != nil { markJFIFDensityInInches(&data) }
+        return data
+    }
+
+    /// ImageIO writes the JFIF density with unit 0 (no unit), whatever the options say, so
+    /// readers that trust JFIF see 300 as an aspect ratio. Set the unit to 1, dots per inch.
+    private static func markJFIFDensityInInches(_ data: inout Data) {
+        // SOI, APP0 marker, 2-byte length, "JFIF\0", 2-byte version, then the unit byte.
+        let header: [UInt8] = [0xFF, 0xD8, 0xFF, 0xE0]
+        let unit = data.startIndex + 13
+        guard data.count > unit, Array(data.prefix(4)) == header,
+              data[data.startIndex + 6 ..< data.startIndex + 11] == Data("JFIF\0".utf8) else { return }
+        data[unit] = 1
     }
 }
 
