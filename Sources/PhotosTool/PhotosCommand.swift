@@ -108,9 +108,22 @@ struct PhotosCommand {
     private static func thumbnail(of asset: PHAsset?, to file: URL, _ request: ThumbnailsRequest,
                                   _ photos: PhotosSource) async -> PhotoOutcome {
         guard let asset else { return .failed(.notFound) }
-        guard case .finished(let loaded) = await photos.imageData(for: asset) else { return .failed(.timedOut(.preview)) }
-        guard let image = loaded, let preview = try? request.preview(of: image.data, orientation: image.orientation)
-        else { return .failed(.unavailable()) }
+        let preview: Data
+        // A Live Photo's still is the key frame from the middle of its motion, so photos and
+        // Live Photos alike are previewed from their image.
+        if asset.mediaType == .video {
+            guard case .finished(let loaded) = await photos.video(for: asset) else { return .failed(.timedOut(.preview)) }
+            guard let video = loaded, let frame = try? await request.middleFrame(of: video.asset)
+            else { return .failed(.unavailable()) }
+            preview = frame
+        } else {
+            guard case .finished(let loaded) = await photos.imageData(for: asset) else {
+                return .failed(.timedOut(.preview))
+            }
+            guard let image = loaded, let still = try? request.preview(of: image.data, orientation: image.orientation)
+            else { return .failed(.unavailable()) }
+            preview = still
+        }
         do {
             try preview.write(to: file, options: .atomic)
             return .saved(file)

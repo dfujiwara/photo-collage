@@ -1,3 +1,4 @@
+import AVFoundation
 import CollageCore
 import Foundation
 import ImageIO
@@ -151,6 +152,23 @@ struct PhotosSource {
         }
     }
 
+    /// The video with the user's Photos edits applied, streamed or downloaded from iCloud if needed.
+    /// Nil when it can't be loaded; `.timedOut` when the download stalls. Read-only.
+    func video(for asset: PHAsset) async -> Watchdog.Outcome<Video?> {
+        let manager = manager
+        return await Watchdog.run(idleTimeout: PhotoDownload.preview.idleTimeout) { request in
+            let options = PHVideoRequestOptions()
+            options.isNetworkAccessAllowed = true
+            options.version = .current
+            options.deliveryMode = .mediumQualityFormat
+            options.progressHandler = { _, _, _, _ in request.progress() }
+            let id = manager.requestAVAsset(forVideo: asset, options: options) { video, _, _ in
+                request.finish(video.map(Video.init))
+            }
+            return { manager.cancelImageRequest(id) }
+        }
+    }
+
     /// A library-wide summary for checking that nothing changed. Read-only.
     func fingerprint() -> LibraryFingerprint {
         let options = PHFetchOptions()
@@ -167,6 +185,10 @@ struct PhotosSource {
         }
         return LibraryFingerprint(assets: assets, albums: albums)
     }
+}
+
+struct Video: @unchecked Sendable {
+    let asset: AVAsset
 }
 
 struct ImageData: @unchecked Sendable {

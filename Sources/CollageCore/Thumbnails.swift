@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreImage
 import Foundation
 import ImageIO
@@ -40,6 +41,21 @@ public struct ThumbnailsRequest: Equatable {
         guard let raster = CIContext(options: [.cacheIntermediates: false])
             .createCGImage(upright, from: upright.extent) else { throw PreviewError.undecodable }
         return try JPEG.encode(raster)
+    }
+
+    /// An upright JPEG of the frame halfway through a clip, its longest edge at most `size`
+    /// (never enlarged). Only pixels are written: no source metadata is copied.
+    public func middleFrame(of clip: AVAsset) async throws -> Data {
+        let generator = AVAssetImageGenerator(asset: clip)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: size, height: size)
+        // Near enough to the middle without decoding exactly to it, but never snapped to a distant keyframe.
+        let tolerance = CMTime(value: 1, timescale: 4)
+        generator.requestedTimeToleranceBefore = tolerance
+        generator.requestedTimeToleranceAfter = tolerance
+        let duration = try await clip.load(.duration)
+        let (frame, _) = try await generator.image(at: CMTimeMultiplyByRatio(duration, multiplier: 1, divisor: 2))
+        return try JPEG.encode(frame)
     }
 
     public static let sizes = 16...2048

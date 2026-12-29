@@ -75,6 +75,14 @@ private func search(_ line: String) throws -> SearchRequest {
         guard case .help = try parse(line) else { Issue.record("expected help for \(line)"); return }
     }
 
+    @Test func usageDocumentsClips() {
+        let usage = PhotosInvocation.usage
+        #expect(usage.contains("[--media photo|video|live]"))
+        #expect(usage.contains("{id, date, width, height, favorite, kind, duration}"))
+        #expect(usage.contains("frame from the middle of each clip"))
+        #expect(usage.contains("A clip also has kind and duration"))
+    }
+
     @Test func version() throws {
         guard case .version = try parse("--version") else { Issue.record("expected version"); return }
     }
