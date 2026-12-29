@@ -31,6 +31,8 @@ struct PhotosCommand {
             await albums()
         case .export(let request):
             await export(request)
+        case .exportClips(let request):
+            await exportClips(request)
         case .metadata(let id):
             await metadata(id)
         case .fingerprint:
@@ -137,6 +139,25 @@ struct PhotosCommand {
             fail("Could not create the output folder \(request.output.path). Choose a folder you can write to.")
         }
         let report = ExportReport(await PhotosSource().exportOriginals(ids: request.ids, to: request.output))
+        do {
+            print(try report.json())
+        } catch {
+            fail("Could not format the export results as JSON.")
+        }
+        if let failure = report.failure { fail(failure) }
+    }
+
+    private static func exportClips(_ request: ClipExportRequest) async {
+        await requireAccess()
+        // Exported clips and any newly created folders are private to this macOS user.
+        umask(0o077)
+        do {
+            try FileManager.default.createDirectory(at: request.output, withIntermediateDirectories: true)
+        } catch {
+            fail("Could not create the output folder \(request.output.path). Choose a folder you can write to.")
+        }
+        let report = ExportReport(clips: await PhotosSource().exportClips(ids: request.ids, quality: request.quality,
+                                                                          to: request.output))
         do {
             print(try report.json())
         } catch {

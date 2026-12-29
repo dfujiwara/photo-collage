@@ -1,3 +1,4 @@
+import AVFoundation
 import CollageCore
 import Foundation
 import ImageIO
@@ -168,15 +169,20 @@ extension PhotosSource {
         case .finished(nil):
             break
         }
-        // Moving fails rather than replacing an existing file, so retry with the next free name
-        // if another file appears under the chosen one in the meantime.
+        return Self.move(download, into: folder) { ExportNaming.fileName(for: resource.originalFilename, isTaken: $0) }
+    }
+
+    /// Moves `file` into `folder` under the name `name` picks, given which names are taken.
+    /// Moving fails rather than replacing an existing file, so retry with the next free name
+    /// if another file appears under the chosen one in the meantime.
+    private static func move(_ file: URL, into folder: URL,
+                             name: ((String) -> Bool) -> String) -> PhotoOutcome {
         for _ in 0..<10 {
-            let name = ExportNaming.fileName(for: resource.originalFilename) {
+            let destination = folder.appendingPathComponent(name {
                 FileManager.default.fileExists(atPath: folder.appendingPathComponent($0).path)
-            }
-            let destination = folder.appendingPathComponent(name)
+            })
             do {
-                try FileManager.default.moveItem(at: download, to: destination)
+                try FileManager.default.moveItem(at: file, to: destination)
                 return .saved(destination)
             } catch CocoaError.fileWriteFileExists {
                 continue
@@ -189,14 +195,15 @@ extension PhotosSource {
 
     /// Streams the resource's data into `file`, downloading from iCloud if needed. Finishes with
     /// nil on success or a description of what went wrong; times out when the download stalls.
-    private static func download(_ resource: PHAssetResource, to file: URL) async -> Watchdog.Outcome<String?> {
+    private static func download(_ resource: PHAssetResource, to file: URL,
+                                 as kind: PhotoDownload = .original) async -> Watchdog.Outcome<String?> {
         guard FileManager.default.createFile(atPath: file.path, contents: nil),
               let handle = try? FileHandle(forWritingTo: file) else {
             return .finished("could not create a temporary file")
         }
         let writer = ChunkWriter(handle)
         defer { writer.close() }
-        return await Watchdog.run(idleTimeout: PhotoDownload.original.idleTimeout) { request in
+        return await Watchdog.run(idleTimeout: kind.idleTimeout) { request in
             let options = PHAssetResourceRequestOptions()
             options.isNetworkAccessAllowed = true
             options.progressHandler = { _ in request.progress() }
@@ -210,6 +217,120 @@ extension PhotosSource {
             return { manager.cancelDataRequest(id) }
         }
     }
+}
+
+extension ClipQuality {
+    /// The AVFoundation preset that sizes a clip to fit this resolution, keeping its shape.
+    var exportPreset: String {
+        switch self {
+        case .hd1080: return AVAssetExportPreset1920x1080
+        case .uhd2160: return AVAssetExportPreset3840x2160
+        }
+    }
+}
+
+extension PhotosSource {
+    /// Write each clip into `folder` as a movie with the user's Photos edits applied (trims,
+    /// slo-mo), sized to about `quality`, downloading from iCloud when needed. A Live Photo gives
+    /// its motion. Never modifies the library and never replaces a file already in the folder.
+    func exportClips(ids: [String], quality: ClipQuality, to folder: URL) async -> [PhotoResult] {
+        let assets = assets(withIds: ids)
+        var results: [PhotoResult] = []
+        for id in ids {
+            results.append(PhotoResult(id: id, outcome: await exportClip(of: assets[id], quality: quality, to: folder)))
+        }
+        return results
+    }
+
+    private func exportClip(of asset: PHAsset?, quality: ClipQuality, to folder: URL) async -> PhotoOutcome {
+        guard let asset else { return .failed(.notFound) }
+        let resources = PHAssetResource.assetResources(for: asset)
+        let isLive = asset.mediaType == .image && asset.mediaSubtypes.contains(.photoLive)
+        guard asset.mediaType == .video || isLive else { return .failed(.notAClip) }
+        let staging: URL
+        do {
+            staging = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                                  appropriateFor: folder, create: true)
+        } catch {
+            return .failed(.outputFailed)
+        }
+        defer { try? FileManager.default.removeItem(at: staging) }
+        let movie = staging.appendingPathComponent("clip.mov")
+        let original: String
+        let session: AVAssetExportSession
+        if isLive {
+            // The edited motion when the Live Photo was edited, otherwise the motion as captured.
+            guard let motion = resources.first(where: { $0.type == .fullSizePairedVideo })
+                    ?? resources.first(where: { $0.type == .pairedVideo }) else {
+                return .failed(.unavailable(detail: "Photos has no motion file for this Live Photo"))
+            }
+            original = resources.first(where: { $0.type == .pairedVideo })?.originalFilename ?? motion.originalFilename
+            let download = staging.appendingPathComponent("motion.mov")
+            switch await Self.download(motion, to: download, as: .clip) {
+            case .timedOut: return .failed(.timedOut(.clip))
+            case .finished(let error?): return .failed(.unavailable(detail: error))
+            case .finished(nil): break
+            }
+            guard let resizing = AVAssetExportSession(asset: AVURLAsset(url: download), presetName: quality.exportPreset)
+            else { return .failed(.unavailable(detail: "the motion could not be resized")) }
+            session = resizing
+        } else {
+            original = resources.first(where: { $0.type == .video })?.originalFilename ?? ""
+            switch await editedVideo(asset, preset: quality.exportPreset) {
+            case .timedOut: return .failed(.timedOut(.clip))
+            case .finished(.failure(let error)): return .failed(.unavailable(detail: error.detail))
+            case .finished(.success(let box)): session = box.session
+            }
+        }
+        if let detail = await Self.write(session, to: movie) { return .failed(.unavailable(detail: detail)) }
+        return Self.move(movie, into: folder) { ExportNaming.clipFileName(for: original, isTaken: $0) }
+    }
+
+    /// An export session for the video as the user edited it in Photos, at `preset`, downloading
+    /// from iCloud if needed; a description of what went wrong when Photos gives none.
+    private func editedVideo(_ asset: PHAsset, preset: String) async -> Watchdog.Outcome<Result<SessionBox, ClipError>> {
+        let manager = manager
+        return await Watchdog.run(idleTimeout: PhotoDownload.clip.idleTimeout) { request in
+            let options = PHVideoRequestOptions()
+            options.isNetworkAccessAllowed = true
+            options.version = .current
+            options.deliveryMode = .highQualityFormat
+            options.progressHandler = { _, _, _, _ in request.progress() }
+            let id = manager.requestExportSession(forVideo: asset, options: options, exportPreset: preset) { session, info in
+                if let session {
+                    request.finish(.success(SessionBox(session: session)))
+                } else {
+                    let error = info?[PHImageErrorKey] as? Error
+                    request.finish(.failure(ClipError(error?.localizedDescription ?? "Photos gave no video")))
+                }
+            }
+            return { manager.cancelImageRequest(id) }
+        }
+    }
+
+    /// Runs the export session into `file` as a QuickTime movie; nil on success, otherwise why it failed.
+    private static func write(_ session: AVAssetExportSession, to file: URL) async -> String? {
+        session.outputURL = file
+        session.outputFileType = .mov
+        let box = SessionBox(session: session)
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            box.session.exportAsynchronously { done.resume() }
+        }
+        guard box.session.status == .completed else {
+            return box.session.error?.localizedDescription ?? "the clip could not be written"
+        }
+        return nil
+    }
+}
+
+/// An export session handed across the Photos callback; used by one task at a time.
+private struct SessionBox: @unchecked Sendable {
+    let session: AVAssetExportSession
+}
+
+private struct ClipError: Error {
+    let detail: String
+    init(_ detail: String) { self.detail = detail }
 }
 
 /// Writes downloaded chunks in order, remembering the first write error. Chunks that arrive
