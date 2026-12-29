@@ -285,6 +285,46 @@ private func readEdit(_ url: URL) throws -> ReelEdit {
         #expect(json.contains(#""preview":"\#(work.file("draft.mp4").path)""#), "\(json)")
     }
 
+    @Test func aDraftsStoryboardHasARowPerClipOfTheFirstMiddleAndLastFramesOfItsSegmentAndItsTimeRange() async throws {
+        let work = try ReelWork()
+        let yellow = RGB(red: 230, green: 230, blue: 20)
+        // Yellow outside the segment the plan keeps, 1.5 s to 4.5 s; red, green and blue inside it.
+        try await work.clip("a.mov", seconds: 6, bands: [yellow], scenes: [
+            (from: 1, bands: [.red]), (from: 2.5, bands: [.green]), (from: 3.5, bands: [.blue]), (from: 5, bands: [yellow]),
+        ], tone: false)
+        try await work.clip("b.mov", seconds: 6, bands: [.green], tone: false)
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"}]"#)
+        try work.plan([("A", 1.5, 4.5), ("B", nil, nil)], canvas: "landscape")
+
+        let result = try await work.draft("--draft --output draft.mp4 --plan plan.json --inputs clips.json --duration 6",
+                                          scores: ["b.mov": everywhere(0.5)]).run()
+
+        #expect(result.storyboard == work.file("draft.mp4.storyboard.jpg"))
+        let storyboard = try StoryboardReader(result.storyboard)
+        let rows = storyboard.rows()
+        #expect(rows.count == 2, "\(rows)")
+        #expect(rows.first.map { $0.count == 3 && $0[0].matches(.red) && $0[1].matches(.green) && $0[2].matches(.blue) }
+            == true, "\(rows)")
+        #expect(rows.last.map { $0.count == 3 && $0.allSatisfy { $0.matches(.green) } } == true, "\(rows)")
+        let text = try storyboard.text().joined(separator: " ")
+        #expect(text.contains("1.50") && text.contains("4.50"), "\(text)")
+        #expect(try result.json().contains(#""storyboard":"\#(result.storyboard.path)""#))
+    }
+
+    @Test func aStoryboardOfManyClipsStaysWithinTheCollageDraftSize() async throws {
+        let work = try ReelWork()
+        let ids = (1...12).map { "C\($0)" }
+        for id in ids { try await work.clip("\(id).mov", seconds: 2, bands: [.blue], tone: false) }
+        try work.write("clips.json", "[" + ids.map { #"{"id":"\#($0)","path":"\#($0).mov"}"# }.joined(separator: ",") + "]")
+        try work.plan(ids.map { ($0, nil, nil) })
+
+        let result = try await work.draft("--draft --output d.mp4 --plan plan.json --inputs clips.json --duration 24",
+                                          scores: Dictionary(uniqueKeysWithValues: ids.map { ("\($0).mov", everywhere(0.5)) })).run()
+        let storyboard = try StoryboardReader(result.storyboard)
+        #expect(max(storyboard.width, storyboard.height) <= CollageSettings.draftLongEdge)
+        #expect(storyboard.rows().map(\.count) == Array(repeating: 3, count: 12))
+    }
+
     @Test func helpDescribesTheDraft() {
         for text in ["--draft", "--plan <plan.json>", "--duration <seconds>", "edit.json", "too_short", "no_usable_segment",
                      "shortfall"] {

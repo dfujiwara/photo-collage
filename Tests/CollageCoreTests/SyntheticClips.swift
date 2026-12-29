@@ -2,6 +2,8 @@ import AVFoundation
 import CoreGraphics
 import CoreVideo
 import Foundation
+import ImageIO
+import Vision
 
 /// A colour as 0-255 sRGB components.
 struct RGB: Equatable {
@@ -19,10 +21,11 @@ struct RGB: Equatable {
 }
 
 /// Writes small H.264 clips for tests: solid colours (or vertical bands of colour, left to right),
-/// optionally with a steady sine tone as AAC audio.
+/// optionally with a steady sine tone as AAC audio. `scenes` changes the colours from each one's
+/// time in seconds on.
 enum SyntheticClip {
     static func write(to url: URL, width: Int, height: Int, seconds: Double, bands: [RGB],
-                      tone: Bool = true, fps: Int32 = 30) async throws {
+                      scenes: [(from: Double, bands: [RGB])] = [], tone: Bool = true, fps: Int32 = 30) async throws {
         try? FileManager.default.removeItem(at: url)
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
         let video = AVAssetWriterInput(mediaType: .video, outputSettings: [
@@ -51,6 +54,7 @@ enum SyntheticClip {
         // Feed each input from its own queue whenever it is ready, so neither stalls the other.
         let frames = Int((seconds * Double(fps)).rounded())
         let pixels = try frame(width: width, height: height, bands: bands)
+        let scenePixels = try scenes.map { (from: $0.from, pixels: try frame(width: width, height: height, bands: $0.bands)) }
         let totalSamples = Int(seconds * sampleRate)
         let group = DispatchGroup()
         nonisolated(unsafe) var failed = false
@@ -59,7 +63,9 @@ enum SyntheticClip {
         nonisolated(unsafe) var index = 0
         video.requestMediaDataWhenReady(on: DispatchQueue(label: "synthetic.video")) {
             while video.isReadyForMoreMediaData && index < frames {
-                if !adaptor.append(pixels, withPresentationTime: CMTime(value: CMTimeValue(index), timescale: fps)) {
+                let time = Double(index) / Double(fps)
+                let current = scenePixels.last { $0.from <= time + 1e-9 }?.pixels ?? pixels
+                if !adaptor.append(current, withPresentationTime: CMTime(value: CMTimeValue(index), timescale: fps)) {
                     failed = true
                     index = frames
                 }
@@ -253,5 +259,66 @@ struct ReelReader {
         return stride(from: 0, to: samples.count, by: size).map { start in
             Double(samples[start..<min(samples.count, start + size)].map(abs).max() ?? 0)
         }
+    }
+}
+
+/// Reads a draft's storyboard back the way the agent looking at it would.
+struct StoryboardReader {
+    let image: CGImage
+
+    init(_ url: URL) throws {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { throw CancellationError() }
+        self.image = image
+    }
+
+    var width: Int { image.width }
+    var height: Int { image.height }
+
+    /// The frames' colours, row by row from the top and left to right: each band of the image holding
+    /// colourful pixels is a row, and each colourful stretch across its middle is a frame.
+    func rows() -> [[RGB]] {
+        let (width, height) = (image.width, image.height)
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        pixels.withUnsafeMutableBytes { raw in
+            let context = CGContext(data: raw.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                    bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                    bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        }
+        func color(_ x: Int, _ y: Int) -> RGB {
+            let pixel = (y * width + x) * 4
+            return RGB(red: Int(pixels[pixel]), green: Int(pixels[pixel + 1]), blue: Int(pixels[pixel + 2]))
+        }
+        func colourful(_ x: Int, _ y: Int) -> Bool {
+            let c = color(x, y)
+            return max(c.red, c.green, c.blue) - min(c.red, c.green, c.blue) > 80
+        }
+        /// Stretches of `true`, merging gaps of a few pixels.
+        func stretches(_ marks: [Bool]) -> [Range<Int>] {
+            var found: [Range<Int>] = []
+            for (index, mark) in marks.enumerated() where mark {
+                if let last = found.last, index - last.upperBound <= 3 {
+                    found[found.count - 1] = last.lowerBound..<index + 1
+                } else {
+                    found.append(index..<index + 1)
+                }
+            }
+            return found
+        }
+        let bands = stretches((0..<height).map { y in (0..<width).contains { colourful($0, y) } })
+        return bands.map { band in
+            let y = (band.lowerBound + band.upperBound) / 2
+            return stretches((0..<width).map { colourful($0, y) }).map { color(($0.lowerBound + $0.upperBound) / 2, y) }
+        }
+    }
+
+    /// The text on-device Vision reads in the storyboard.
+    func text() throws -> [String] {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        try VNImageRequestHandler(cgImage: image).perform([request])
+        return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
     }
 }

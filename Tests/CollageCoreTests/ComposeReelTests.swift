@@ -25,9 +25,9 @@ final class ReelWork {
 
     /// Writes a synthetic clip into the folder.
     func clip(_ name: String, width: Int = 320, height: Int = 180, seconds: Double, bands: [RGB],
-              tone: Bool = true) async throws {
+              scenes: [(from: Double, bands: [RGB])] = [], tone: Bool = true) async throws {
         try await SyntheticClip.write(to: file(name), width: width, height: height, seconds: seconds,
-                                      bands: bands, tone: tone)
+                                      bands: bands, scenes: scenes, tone: tone)
     }
 
     /// An edit file of clips `(id, start, end)` in order.

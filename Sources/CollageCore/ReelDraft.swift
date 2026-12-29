@@ -62,6 +62,9 @@ public struct ReelDraftRequest: Sendable {
     /// The edit file beside the output: draft.mp4 gets draft.mp4.edit.json.
     public var edit: URL { output.appendingPathExtension("edit.json") }
 
+    /// The storyboard beside the output: draft.mp4 gets draft.mp4.storyboard.jpg.
+    public var storyboard: URL { output.appendingPathExtension("storyboard.jpg") }
+
     init(_ line: ReelCommandLine) throws {
         output = line.output
         guard line.options.values["--edit-from"] == nil else {
@@ -131,11 +134,17 @@ public struct ReelDraftRequest: Sendable {
         }
         // The preview renders the way the final reel will: the same fit, subjects and title.
         let segments = record.clips.map { ReelSegment(id: $0.id, file: files[$0.id]!, start: $0.start, end: $0.end) }
-        _ = try await ReelRender.render(segments, to: output, size: previewSize, detectSubjects: detectSubjects,
-                                        overlay: ReelTitle.overlay(title: record.title, subtitle: record.subtitle))
+        let outcome = try await ReelRender.render(segments, to: output, size: previewSize,
+                                                  detectSubjects: detectSubjects,
+                                                  overlay: ReelTitle.overlay(title: record.title,
+                                                                             subtitle: record.subtitle))
+        // The storyboard's frames come from the preview, so the agent sees them as the reel shows them.
+        try await ReelStoryboard.write(from: output, rows: zip(outcome.used, outcome.placed).map {
+            ReelStoryboard.Row(start: $0.start, end: $0.end, placed: $1)
+        }, frameSize: previewSize, to: storyboard)
         let total = choice.clips.reduce(0) { $0 + $1.duration }
-        return ReelDraftResult(edit: edit, preview: output, duration: total, target: duration,
-                               used: choice.clips.count, notUsed: notUsed)
+        return ReelDraftResult(edit: edit, storyboard: storyboard, preview: output, duration: total,
+                               target: duration, used: choice.clips.count, notUsed: notUsed)
     }
 
     private static func length(of file: URL) async -> Double? {
@@ -150,6 +159,8 @@ public struct ReelDraftRequest: Sendable {
 public struct ReelDraftResult: Equatable {
     /// The edit file.
     public let edit: URL
+    /// The storyboard JPEG: a row per clip of the first, middle and last frames of its segment, for the agent.
+    public let storyboard: URL
     /// The low-resolution preview MP4 of the reel the edit file describes, for the user to watch.
     public let preview: URL
     /// The length of the reel the edit file describes, in seconds.
@@ -164,11 +175,12 @@ public struct ReelDraftResult: Equatable {
     /// How many seconds short of the target the reel is, when there is not enough usable footage.
     public var shortfall: Double { max(0, ((target - duration) * 1000).rounded() / 1000) }
 
-    /// `{status, edit, preview, duration, target, shortfall, used, notUsed}`.
+    /// `{status, edit, storyboard, preview, duration, target, shortfall, used, notUsed}`.
     public func json() throws -> String {
         struct Result: Encodable {
             let status = "ok"
             let edit: String
+            let storyboard: String
             let preview: String
             let duration: Double
             let target: Double
@@ -176,9 +188,9 @@ public struct ReelDraftResult: Equatable {
             let used: Int
             let notUsed: [ReelClipFailure]
 
-            enum CodingKeys: CodingKey { case status, edit, preview, duration, target, shortfall, used, notUsed }
+            enum CodingKeys: CodingKey { case status, edit, storyboard, preview, duration, target, shortfall, used, notUsed }
         }
-        return try JSONOutput.string(Result(edit: edit.path, preview: preview.path, duration: (duration * 1000).rounded() / 1000,
+        return try JSONOutput.string(Result(edit: edit.path, storyboard: storyboard.path, preview: preview.path, duration: (duration * 1000).rounded() / 1000,
                                             target: target, shortfall: shortfall, used: used, notUsed: notUsed))
     }
 

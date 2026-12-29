@@ -133,6 +133,8 @@ enum ReelRender {
 
     struct Outcome {
         var used: [ReelSegment]
+        /// Where each used segment plays in the reel, in seconds from its start.
+        var placed: [ClosedRange<Double>]
         var notUsed: [ReelClipFailure]
         var duration: Double
     }
@@ -156,6 +158,7 @@ enum ReelRender {
         var instructions: [ReelInstruction] = []
         let fades = AVMutableAudioMixInputParameters(track: audio)
         var used: [ReelSegment] = []
+        var placedRanges: [ClosedRange<Double>] = []
         var notUsed: [ReelClipFailure] = []
         var hasAudio = false
         var cursor = CMTime.zero
@@ -201,6 +204,7 @@ enum ReelRender {
                                                 transform: transform, canvas: canvas, subject: subject, fit: fit,
                                                 overlay: overlay))
             used.append(segment)
+            placedRanges.append(placed.start.seconds...placed.end.seconds)
             cursor = placed.end
         }
         guard !used.isEmpty else { throw ReelError.noClipsUsable(notUsed) }
@@ -230,7 +234,7 @@ enum ReelRender {
             throw CollageError.cannotWrite(output.path)
         }
         try await export(session, to: output)
-        return Outcome(used: used, notUsed: notUsed, duration: cursor.seconds)
+        return Outcome(used: used, placed: placedRanges, notUsed: notUsed, duration: cursor.seconds)
     }
 
     /// The subject box of the clip's upright frame at `seconds`, or nil when the frame cannot be read
