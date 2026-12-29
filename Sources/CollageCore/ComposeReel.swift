@@ -35,7 +35,11 @@ public enum ReelInvocation {
           canvas    portrait|landscape|square (default portrait): 1080x1920, 1920x1080 or 1080x1080
           quality   1080|2160 (default 1080); 2160 doubles the size
           subtitle  optional
-        Every clip is scaled to cover the canvas and cropped to fill it, keeping its centre.
+        A clip close to the canvas's shape is cropped to fill it, aimed at the faces or subject on-device
+        Vision finds in the middle of its segment (else its centre). One far from it, such as a
+        landscape clip on a portrait canvas, is drawn whole over a blurred, enlarged copy of itself.
+        The title and subtitle are drawn over the opening clip, in the collage title card's lettering,
+        and fade out between 2 and 2.75 s.
 
         Options:
           --draft                             choose the segments and write the edit file
@@ -163,9 +167,12 @@ public struct ReelRequest: Sendable {
     public var edit: ReelEdit
     /// The edit file's clips in order, each with its file.
     public var segments: [ReelSegment]
-    /// Draws each clip's frame onto the canvas; crop-to-fill unless replaced.
-    public var fit: ReelFit = ReelFitting.cropToFill
-    /// Draws over each finished frame; nothing unless set.
+    /// Draws each clip's frame onto the canvas; `ReelFitting.canvasFit` unless replaced.
+    public var fit: ReelFit = ReelFitting.canvasFit
+    /// Finds the subject a clip's crop aims at; on-device Vision unless replaced.
+    public var detectSubjects: SubjectDetector = { VisionSubjects.detect(in: $0) }
+    /// Draws over each finished frame: the edit file's title over the opening seconds, unless replaced.
+    /// The draft's preview renders with the same overlay, so it shows the title too.
     public var overlay: ReelOverlay?
 
     public var pixelSize: PixelSize { reelPixelSize(canvas: edit.canvas, quality: edit.quality) }
@@ -192,12 +199,14 @@ public struct ReelRequest: Sendable {
         let files = try line.files(for: edit.ids, missing: "Give an --edit-from file and the --inputs list of files for its clips.",
                                    document: "the edit file \(editPath)", documentShort: "the edit file")
         segments = edit.clips.map { ReelSegment(id: $0.id, file: files[$0.id]!, start: $0.start, end: $0.end) }
+        overlay = ReelTitle.overlay(title: edit.title, subtitle: edit.subtitle)
     }
 
     /// Renders the reel and writes it with its manifest.
     public func run() async throws -> ReelResult {
         let size = pixelSize
-        let outcome = try await ReelRender.render(segments, to: output, size: size, fit: fit, overlay: overlay)
+        let outcome = try await ReelRender.render(segments, to: output, size: size, fit: fit,
+                                                  detectSubjects: detectSubjects, overlay: overlay)
         let record = ReelManifest(title: edit.title, subtitle: edit.subtitle, canvas: edit.canvas,
                                   quality: edit.quality,
                                   clips: outcome.used.map {
