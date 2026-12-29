@@ -48,30 +48,31 @@ enum SyntheticClip {
         guard writer.startWriting() else { throw writer.error ?? CancellationError() }
         writer.startSession(atSourceTime: .zero)
 
+        // Interleave the two, a frame of video then the sound up to its end, or the writer stalls
+        // whichever runs ahead.
         let frames = Int((seconds * Double(fps)).rounded())
         let pixels = try frame(width: width, height: height, bands: bands)
+        let totalSamples = Int(seconds * sampleRate)
+        var written = 0
         for index in 0..<frames {
             while !video.isReadyForMoreMediaData { try await Task.sleep(nanoseconds: 1_000_000) }
             guard adaptor.append(pixels, withPresentationTime: CMTime(value: CMTimeValue(index), timescale: fps)) else {
                 throw writer.error ?? CancellationError()
             }
-        }
-        video.markAsFinished()
-
-        if let audio {
-            let total = Int(seconds * sampleRate)
-            let chunk = 4096
-            var start = 0
-            while start < total {
-                let count = min(chunk, total - start)
+            guard let audio else { continue }
+            let until = index == frames - 1 ? totalSamples
+                : min(totalSamples, Int(Double(index + 1) / Double(fps) * sampleRate))
+            while written < until {
+                let count = min(4096, until - written)
                 while !audio.isReadyForMoreMediaData { try await Task.sleep(nanoseconds: 1_000_000) }
-                guard audio.append(try toneBuffer(start: start, count: count, sampleRate: sampleRate)) else {
+                guard audio.append(try toneBuffer(start: written, count: count, sampleRate: sampleRate)) else {
                     throw writer.error ?? CancellationError()
                 }
-                start += count
+                written += count
             }
-            audio.markAsFinished()
         }
+        video.markAsFinished()
+        audio?.markAsFinished()
         await writer.finishWriting()
         if writer.status != .completed { throw writer.error ?? CancellationError() }
     }
