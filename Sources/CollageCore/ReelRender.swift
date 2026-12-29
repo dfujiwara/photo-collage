@@ -21,7 +21,7 @@ public struct ReelSegment: Equatable, Sendable {
 /// is the canvas (origin at zero). Replaceable: subject-aware crops and blurred backgrounds go here.
 public typealias ReelFit = @Sendable (_ segment: ReelSegment, _ frame: CIImage, _ canvas: CGSize) -> CIImage
 
-/// Draws over a composed canvas-sized frame, `time` seconds into the reel. The title goes here.
+/// Draws over a composed canvas-sized frame, `time` seconds into the reel: the opening title (`ReelTitle`).
 public typealias ReelOverlay = @Sendable (_ frame: CIImage, _ time: Double) -> CIImage
 
 public enum ReelFitting {

@@ -200,6 +200,34 @@ struct ReelReader {
         return RGB(red: Int(pixel[0]), green: Int(pixel[1]), blue: Int(pixel[2]))
     }
 
+    /// Where near-white pixels (lettering) are in the frame at `seconds`: how many there are, and
+    /// the fractions of the frame's height (from the top) between which they lie.
+    func lettering(at seconds: Double) async throws -> (count: Int, top: Double, bottom: Double) {
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        let image = try await generator.image(at: CMTime(seconds: seconds, preferredTimescale: 600)).image
+        let (width, height) = (image.width, image.height)
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        pixels.withUnsafeMutableBytes { raw in
+            let context = CGContext(data: raw.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                    bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                    bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        }
+        var count = 0, top = height, bottom = -1
+        for y in 0..<height {
+            for x in 0..<width {
+                let pixel = (y * width + x) * 4
+                guard pixels[pixel] > 215, pixels[pixel + 1] > 215, pixels[pixel + 2] > 215 else { continue }
+                count += 1
+                top = min(top, y)
+                bottom = max(bottom, y)
+            }
+        }
+        return (count, Double(top) / Double(height), Double(bottom + 1) / Double(height))
+    }
+
     /// The loudest sample, as a fraction of full scale, in each window of `window` seconds from the start.
     func loudness(window: Double) async throws -> [Double] {
         guard let track = try await asset.loadTracks(withMediaType: .audio).first else { return [] }

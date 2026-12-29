@@ -21,7 +21,9 @@ public enum ReelInvocation {
           canvas    portrait|landscape|square (default portrait): 1080x1920, 1920x1080 or 1080x1080
           quality   1080|2160 (default 1080); 2160 doubles the size
           subtitle  optional
-        Every clip is scaled to cover the canvas and cropped to fill it, keeping its centre.
+        Every clip is scaled to cover the canvas and cropped to fill it, keeping its centre. The title and
+        subtitle are drawn over the opening clip, in the collage title card's lettering, and fade out
+        between 2 and 2.75 s.
 
         Options:
           --edit-from <edit.json>             the edit file
@@ -61,7 +63,8 @@ public struct ReelRequest: Sendable {
     public var segments: [ReelSegment]
     /// Draws each clip's frame onto the canvas; crop-to-fill unless replaced.
     public var fit: ReelFit = ReelFitting.cropToFill
-    /// Draws over each finished frame; nothing unless set.
+    /// Draws over each finished frame: the edit file's title over the opening seconds, unless replaced.
+    /// The draft's preview renders with the same overlay, so it shows the title too.
     public var overlay: ReelOverlay?
 
     public var pixelSize: PixelSize { reelPixelSize(canvas: edit.canvas, quality: edit.quality) }
@@ -133,6 +136,7 @@ public struct ReelRequest: Sendable {
         }
         let ordered = edit.clips.map { ReelSegment(id: $0.id, file: files[$0.id]!, start: $0.start, end: $0.end) }
         segments = ordered
+        overlay = ReelTitle.overlay(title: edit.title, subtitle: edit.subtitle)
     }
 
     /// Renders the reel and writes it with its manifest.
