@@ -117,11 +117,16 @@ If `compose-collage` exits 2 in the next step, its message names the plan error:
 ./scripts/compose-collage --output "$WORK/draft3.jpg" --plan "$WORK/plan.json" --inputs "$WORK/previews.json" --draft --seed 3
 ```
 
-Each draft is a JPEG about 1024 px on the long edge, made only from the previews. It writes no manifest (`"manifest": null`), but it writes a layout file beside it, `$WORK/draftN.jpg.layout.json` (the `layout` path in its JSON), which records exactly where every photo went. The seed sets the tilts, overlaps and offsets of the smaller photos.
+Each draft is a JPEG about 1024 px on the long edge, made only from the previews. It writes no manifest (`"manifest": null`), but it writes a layout file beside it, `$WORK/draftN.jpg.layout.json` (the `layout` path in its JSON), which records exactly where every photo went. Every draft is a **wrap**: the featured photos form a cluster, and the smaller prints form a ring around two or three of its sides, tucked over its edges, with the title card as the ring's piece in `titleCorner`. The seed picks which sides the ring wraps, where the cluster sits and how the ring is spaced, so the three drafts are real alternatives.
 
 If a draft exits 4, a photo in the plan has no readable preview: its ID is in `notExported` (not in `previews.json`) or its preview is in `skipped`, and the draft was drawn without it. `featuredMissing` lists any featured photo among them. Don't pick that draft. Replace the ID in `plan.json` with another photo whose preview you reviewed, or drop it from `order` and `featured` (keep 1–3 featured IDs), then render the three drafts again.
 
-View the three drafts and pick the best one: the featured photos read clearly, the smaller photos are spread evenly instead of piled up, no important subject is hidden, and the title card sits well. If all three look poor because of the plan (a weak featured photo, the title card in an awkward corner), change `plan.json` once and render the three drafts again. Remember the number `N` of the draft you picked.
+View the three drafts and pick the one that best meets all four:
+
+- **Cluster reads clearly:** the featured photos are the largest and stand out as the focus, with no print hiding most of one.
+- **Ring is balanced:** the prints wrap the cluster evenly, with no side crowded while another sits empty, and the page doesn't lean one way.
+- **No subject hidden:** every face and main subject shows, on the featured photos and the prints alike.
+- **Title card sits well:** it reads as part of the ring in its corner, clear of the photos' subjects. If all three look poor because of the plan (a weak featured photo, the title card in an awkward corner), change `plan.json` once and render the three drafts again. Remember the number `N` of the draft you picked.
 
 ### 8. Export only the chosen originals
 
