@@ -47,9 +47,9 @@ public struct CollageLayout: Equatable, Sendable {
 
 extension Collage {
     /// Arranges photos on a canvas of any size: the geometry is proportional to the canvas, so a
-    /// small draft and the full-size collage have the same arrangement. Featured photos form a
-    /// cluster of thinly bordered prints, barely tilted. The others are white-bordered prints, each tilted 3-8 degrees,
-    /// laid in one ring around two or three sides of the cluster and tucked over its edges and over
+    /// small draft and the full-size collage have the same arrangement. Every photo is a print with a
+    /// white border. Featured photos form a cluster, barely tilted, thinly bordered and tucked a little
+    /// over each other where no face is. The others, each tilted 3-8 degrees, are laid in one ring around two or three sides of the cluster and tucked over its edges and over
     /// each other; the title card is a piece of that ring in the chosen corner, no print covers it,
     /// and the prints follow the ring clockwise from it. The more prints, the smaller they get and the
     /// more they overlap. With 1-3 photos every photo is featured; when none is, the first one is. No
@@ -104,7 +104,7 @@ extension Collage {
         // Faces already on the canvas, which no print placed after them may cover.
         var covered = featured.flatMap { faceBoxes(photos[$0].faces, in: placements[$0]) }
         let scatter = Scatter(canvas: CGRect(origin: .zero, size: canvas), clearance: gap / 2, titleCard: ring.titleCard,
-                              cluster: ring.cluster, featured: featured.map { frames[$0] },
+                              cluster: ring.cluster, featured: featured.map { placements[$0] },
                               overlap: overlap(forPrints: small.count), largestArea: 0.9 * smallestFeatured)
         for (position, (index, cell)) in zip(small, cells).enumerated() {
             let tilt = printTilt(at: position, random: &random)
@@ -215,16 +215,13 @@ extension Collage {
 
     /// Arrangements of the featured photos in the cluster area, the preferred first. One photo takes
     /// the area. Two split it along its long side, and three give the first half and split the other
-    /// half for the other two. The first arrangement overlaps neighbours a little, staggered so each
-    /// overlap sits at their corners; the second staggers them the other way; the last, always
-    /// usable, sets them a gap apart.
+    /// half for the other two. The first arrangement overlaps each split's two parts by 8% of a
+    /// part's length, so the featured photos tuck over each other's edges; the second, always usable,
+    /// sets them a gap apart.
     private static func featuredFrames(_ count: Int, in area: CGRect, gap: CGFloat) -> [[CGRect]] {
         guard count > 1 else { return [[area]] }
         let wide = area.width >= area.height
-        // How much of its length each photo gives up, across the split, so the overlaps fall at corners.
-        let stagger: CGFloat = 0.25
-        // Each split overlaps its two parts by 8% of a part's length, or sets them `gap` apart.
-        func split(_ area: CGRect, overlapping: Bool) -> [CGRect] {
+        func split(overlapping: Bool) -> [CGRect] {
             func spacing(_ length: CGFloat) -> CGFloat { overlapping ? -0.08 * length / 2 : gap }
             let edge: CGRectEdge = wide ? .minXEdge : .maxYEdge
             let length = wide ? area.width : area.height
@@ -238,25 +235,7 @@ extension Collage {
             return [first, second.divided(atDistance: quarter, from: otherEdge).slice,
                     second.divided(atDistance: quarter + spacing(otherLength), from: otherEdge).remainder]
         }
-        // Trims a frame across its split to (1 - stagger) of its length, kept at the high or low end.
-        func trim(_ frame: CGRect, across: Bool, high: Bool) -> CGRect {
-            // Across the split of two photos is the other axis from the long side.
-            let alongX = across != wide
-            let cut = (alongX ? frame.width : frame.height) * stagger
-            let edge: CGRectEdge = alongX ? (high ? .minXEdge : .maxXEdge) : (high ? .minYEdge : .maxYEdge)
-            return frame.divided(atDistance: cut, from: edge).remainder
-        }
-        func staggered(flipped: Bool) -> [CGRect] {
-            let frames = split(area, overlapping: true)
-            if count == 2 {
-                return [trim(frames[0], across: true, high: !flipped), trim(frames[1], across: true, high: flipped)]
-            }
-            // The first reaches the other two at their inner corners; those two stagger against each
-            // other along the long side.
-            return [trim(frames[0], across: true, high: !flipped), frames[1],
-                    trim(frames[2], across: false, high: !(wide != flipped))]
-        }
-        return [staggered(flipped: false), staggered(flipped: true), split(area, overlapping: false)]
+        return [split(overlapping: true), split(overlapping: false)]
     }
 }
 
@@ -272,8 +251,8 @@ private struct Scatter {
     let titleCard: CGRect
     /// The area holding the featured photos, which every print reaches over.
     let cluster: CGRect
-    /// The featured photos' frames: a print reaches over them but covers at most a quarter of each.
-    let featured: [CGRect]
+    /// The featured photos, tilt included: a print reaches over them but covers at most a quarter of each.
+    let featured: [PhotoPlacement]
     let overlap: CGFloat
     /// No print grows past this area, so featured photos stay the largest.
     let largestArea: CGFloat
@@ -322,18 +301,20 @@ private struct Scatter {
         return nil
     }
 
-    /// Whether the frame covers at most a quarter of every featured photo.
+    /// Whether the frame covers at most a quarter of every featured photo. The overlap is measured
+    /// against the box around the photo's turned frame, so it never undercounts.
     private func coversLittle(_ frame: CGRect) -> Bool {
         featured.allSatisfy { photo in
-            let shared = frame.intersection(photo)
-            return shared.isNull || shared.width * shared.height <= Self.largestCover * photo.width * photo.height
+            let shared = frame.intersection(Collage.outline(of: photo))
+            return shared.isNull
+                || shared.width * shared.height <= Self.largestCover * photo.frame.width * photo.frame.height
         }
     }
 
     /// Whether the frame lays a real part of itself over a featured photo.
     private func reachesOver(_ frame: CGRect) -> Bool {
         featured.contains { photo in
-            let shared = frame.intersection(photo)
+            let shared = frame.intersection(Collage.outline(of: photo))
             return !shared.isNull && shared.width * shared.height > Self.leastReach * frame.width * frame.height
         }
     }

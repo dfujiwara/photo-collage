@@ -437,6 +437,32 @@ private func inside(_ point: CGPoint, _ placement: PhotoPlacement) -> Bool {
         }
     }
 
+    @Test(arguments: canvases, [2, 3, 8])
+    func featuredPhotosDoNotOverlapWhereTheyWouldCoverAFace(canvas: CGSize, count: Int) {
+        for featured in 2...min(3, count) {
+            for seed in seeds {
+                for corner in TitleCorner.allCases {
+                    // Faces reaching every edge of every featured photo, so no seam is face-free.
+                    var input = photos(count, featured: featured)
+                    for index in 0..<min(3, count) where index < featured || count <= 3 {
+                        input[index].faces = [CGRect(x: 0, y: 0, width: 1, height: 1)]
+                    }
+                    let layout = Collage.layout(input, canvas: canvas, titleCorner: corner, seed: seed)
+                    let anchors = layout.photos.prefix(count <= 3 ? count : featured)
+                    for (index, placement) in anchors.enumerated() {
+                        let above = anchors.filter { $0.zIndex > placement.zIndex }
+                        for i in 0...16 { for j in 0...16 {
+                            let point = CGPoint(x: CGFloat(i) / 16, y: CGFloat(j) / 16)
+                            guard let spot = shown(point, in: placement) else { continue }
+                            #expect(!above.contains { inside(spot, $0) },
+                                    "featured \(index) covered, count \(count), seed \(seed), \(corner)")
+                        } }
+                    }
+                }
+            }
+        }
+    }
+
     @Test(arguments: canvases, 1...3)
     func oneToThreePhotosAreAllFeaturedBesideTheTitleCard(canvas: CGSize, count: Int) {
         let layout = Collage.layout(photos(count, featured: 1), canvas: canvas, titleCorner: .topRight)

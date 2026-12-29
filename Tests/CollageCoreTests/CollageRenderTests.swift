@@ -198,10 +198,11 @@ private func visibleSamples(of index: Int, in layout: CollageLayout, pixels: Pix
             #expect(!colors.contains(.paper) && !colors.contains(.white), "photo \(index) is letterboxed")
             #expect(colors.contains(.red) && colors.contains(.blue), "photo \(index) shows both halves")
         }
-        // The smaller photos are tilted prints with a white border; the featured ones are not.
-        for placement in arrangement.photos.prefix(2) { #expect(placement.rotation == 0 && placement.border == 0) }
-        for (index, placement) in arrangement.photos.enumerated().dropFirst(2) {
-            #expect(placement.rotation != 0 && placement.border > 0)
+        // Every photo is a print with a white border: the smaller ones tilted, the featured ones with a
+        // thinner border.
+        for (index, placement) in arrangement.photos.enumerated() {
+            #expect(placement.border > 0 && (index < 2 || placement.rotation != 0))
+            #expect(index >= 2 || arrangement.photos.dropFirst(2).allSatisfy { placement.border < $0.border })
             // The middle of the border band, all the way round.
             let (w, h) = (placement.frame.width / 2, placement.frame.height / 2)
             let mid = placement.border / 2, band = CGFloat(3)
@@ -237,9 +238,10 @@ private func visibleSamples(of index: Int, in layout: CollageLayout, pixels: Pix
             SubjectBoxes(faces: [], subject: subject)
         }.data)
 
-        let frame = layout([2], featured: 1, plan: plan).photos[0].frame
+        let frame = layout([2], featured: 1, plan: plan).photos[0].imageFrame
         #expect(frame.width / frame.height < 1, "the frame must be tall for this test")
-        #expect(Set(samples(frame, in: pixels)) == [expected])
+        // Inset past the slight tilt, inside the border.
+        #expect(Set(samples(frame, in: pixels, inset: 20)) == [expected])
     }
 
     @Test func titleAndSubtitleAreDrawnInsideTheTitleCard() throws {
