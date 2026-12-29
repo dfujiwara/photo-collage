@@ -1,128 +1,168 @@
 import CollageCore
-import CoreGraphics
 import Darwin
 import Foundation
-
-private struct Reply: Encodable {
-    let status: String
-    let code: String?
-    let message: String?
-    let path: String?
-    let used: Int?
-    let requested: Int?
-    let unavailable: Int?
-    let limited: Bool?
-
-    static func error(_ code: String, _ message: String) -> Reply {
-        Reply(status: "error", code: code, message: message, path: nil,
-              used: nil, requested: nil, unavailable: nil, limited: nil)
-    }
-
-    static func empty(limited: Bool) -> Reply {
-        Reply(status: "empty", code: nil, message: nil, path: nil,
-              used: 0, requested: nil, unavailable: nil, limited: limited)
-    }
-
-    static func saved(at url: URL, used: Int, requested: Int, unavailable: Int, limited: Bool) -> Reply {
-        Reply(status: "ok", code: nil, message: nil, path: url.path,
-              used: used, requested: requested, unavailable: unavailable, limited: limited)
-    }
-}
-
-private struct Arguments {
-    static let usage = "Usage: scripts/photos --from YYYY-MM-DD --through YYYY-MM-DD [--count 1-12]"
-    let selection: Selection
-
-    struct InvalidArguments: LocalizedError {
-        var errorDescription: String? { Arguments.usage }
-    }
-
-    init(_ tokens: [String]) throws {
-        var fields: [String: String] = [:]
-        guard tokens.count.isMultiple(of: 2) else { throw InvalidArguments() }
-        for index in stride(from: 0, to: tokens.count, by: 2) {
-            let key = tokens[index]
-            guard ["--from", "--through", "--count"].contains(key), fields[key] == nil else {
-                throw InvalidArguments()
-            }
-            fields[key] = tokens[index + 1]
-        }
-        guard let from = fields["--from"], let through = fields["--through"] else { throw InvalidArguments() }
-        guard let count = Int(fields["--count"] ?? "6") else { throw RequestError.invalidCount }
-        selection = try Selection(window: DateWindow(from: from, through: through), count: count)
-    }
-}
+import Photos
 
 @main
 struct PhotosCommand {
     static func main() async {
-        let tokens = Array(CommandLine.arguments.dropFirst())
-        switch tokens {
-        case ["--help"]:
-            print(Arguments.usage)
-        case ["--version"]:
-            print("photos 0.1.0")
-        default:
-            // The collage and any newly created directories are private to this macOS user.
-            umask(0o077)
-            let reply = await run(tokens)
-            do {
-                let encoder = JSONEncoder()
-                encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-                let data = try encoder.encode(reply)
-                FileHandle.standardOutput.write(data + Data([0x0A]))
-            } catch {
-                print(#"{"status":"error","code":"response_failed","message":"Could not format the result."}"#)
-            }
+        let invocation: PhotosInvocation
+        do {
+            // scripts/photos launches the app with `open`, which starts it in /, so it passes the
+            // caller's working directory for resolving relative paths.
+            let cwd = ProcessInfo.processInfo.environment["PHOTO_COLLAGE_CWD"] ?? FileManager.default.currentDirectoryPath
+            invocation = try PhotosInvocation(Array(CommandLine.arguments.dropFirst()),
+                                              workingDirectory: URL(fileURLWithPath: cwd, isDirectory: true))
+        } catch let usage as UsageError {
+            fail(PhotosFailure(usage))
+        } catch {
+            fail(error.localizedDescription)
+        }
+        switch invocation {
+        case .help:
+            print(PhotosInvocation.usage)
+        case .version:
+            print(PhotosInvocation.versionText)
+        case .search(let request):
+            await search(request)
+        case .thumbnails(let request):
+            await thumbnails(request)
+        case .albums:
+            await albums()
+        case .export(let request):
+            await export(request)
+        case .metadata(let id):
+            await metadata(id)
+        case .fingerprint:
+            await fingerprint()
+        }
+        finish(0)
+    }
+
+    /// Exit, first recording the status where scripts/photos asked for it: `open` doesn't pass
+    /// an app's exit status on, so the script reads it from this file instead.
+    private static func finish(_ status: Int32) -> Never {
+        if let path = ProcessInfo.processInfo.environment["PHOTO_COLLAGE_STATUS"] {
+            try? Data("\(status)\n".utf8).write(to: URL(fileURLWithPath: path))
+        }
+        exit(status)
+    }
+
+    /// Print an actionable message on stderr and exit nonzero.
+    private static func fail(_ failure: PhotosFailure) -> Never {
+        FileHandle.standardError.write(Data("photos: \(failure.message)\n".utf8))
+        finish(failure.exitCode)
+    }
+
+    private static func fail(_ message: String) -> Never {
+        fail(PhotosFailure(message))
+    }
+
+    /// Exit with the access failure unless the library can be read.
+    private static func requireAccess() async {
+        if let failure = PhotosFailure(access: await PhotosSource.authorize()) { fail(failure) }
+    }
+
+    private static func search(_ request: SearchRequest) async {
+        await requireAccess()
+        let photos = PhotosSource()
+        var albumMembers: Set<String>?
+        if let album = request.album {
+            guard let members = photos.members(ofAlbum: album) else { fail(Album.unknown(album).message) }
+            albumMembers = members
+        }
+        let results = request.results(photos.fetch(in: request.window).candidates, albumMembers: albumMembers)
+        do {
+            print(try SearchRequest.json(results))
+        } catch {
+            fail("Could not format the search results as JSON.")
         }
     }
 
-    private static func run(_ tokens: [String]) async -> Reply {
-        let selection: Selection
+    private static func thumbnails(_ request: ThumbnailsRequest) async {
+        await requireAccess()
+        // Previews and any newly created folders are private to this macOS user.
+        umask(0o077)
+        var results: [PhotoResult] = []
         do {
-            selection = try Arguments(tokens).selection
-        } catch {
-            return .error("invalid_arguments", error.localizedDescription)
-        }
-
-        let authorization = await PhotosSource.authorize()
-        guard authorization == .authorized || authorization == .limited else {
-            return .error("photos_permission", "Allow Photo Collage in System Settings → Privacy & Security → Photos, then try again.")
-        }
-
-        let photos = PhotosSource()
-        let library = photos.fetch(in: selection.window)
-        let ranked = selection.ranked(library.candidates)
-        let limited = authorization == .limited
-        guard !ranked.isEmpty else { return .empty(limited: limited) }
-
-        var selected: [(Candidate, CGImage)] = []
-        var unavailable = 0
-        // Try alternatives when a selected asset can't be downloaded or decoded, but don't
-        // attempt to download an entire library if iCloud is offline.
-        for candidate in ranked {
-            if let asset = library.assets[candidate.id], let image = await photos.image(for: asset) {
-                selected.append((candidate, image))
-                if selected.count == selection.count { break }
-            } else {
-                unavailable += 1
+            try FileManager.default.createDirectory(at: request.output, withIntermediateDirectories: true)
+            let photos = PhotosSource()
+            let assets = photos.assets(withIds: request.ids)
+            for id in request.ids {
+                results.append(PhotoResult(id: id, outcome: await thumbnail(of: assets[id], to: request.file(for: id),
+                                                                            request, photos)))
             }
-        }
-        guard !selected.isEmpty else {
-            return .error("photos_unavailable", "Photos matched but could not be loaded. Check iCloud Photos and try again.")
-        }
-        selected.sort { Candidate.byDate($0.0, $1.0) }
-        do {
-            let jpeg = try JPEGGrid.render(selected.map { $0.1 }, layout: .grid, canvas: .landscape, background: .charcoal)
-            let folder = FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent("Pictures/Collages", isDirectory: true)
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let file = folder.appendingPathComponent("collage-\(UUID().uuidString.lowercased()).jpg")
-            try jpeg.write(to: file, options: .withoutOverwriting)
-            return .saved(at: file, used: selected.count, requested: selection.count,
-                          unavailable: unavailable, limited: limited)
         } catch {
-            return .error("output_failed", "Could not render or save a JPEG to ~/Pictures/Collages/.")
+            results = request.ids.map { PhotoResult(id: $0, outcome: .failed(.outputFailed)) }
+        }
+        let report = ThumbnailReport(results)
+        do {
+            print(try report.json())
+        } catch {
+            fail("Could not format the thumbnail results as JSON.")
+        }
+        if let failure = report.failure { fail(failure) }
+    }
+
+    private static func thumbnail(of asset: PHAsset?, to file: URL, _ request: ThumbnailsRequest,
+                                  _ photos: PhotosSource) async -> PhotoOutcome {
+        guard let asset else { return .failed(.notFound) }
+        guard case .finished(let loaded) = await photos.imageData(for: asset) else { return .failed(.timedOut(.preview)) }
+        guard let image = loaded, let preview = try? request.preview(of: image.data, orientation: image.orientation)
+        else { return .failed(.unavailable()) }
+        do {
+            try preview.write(to: file, options: .atomic)
+            return .saved(file)
+        } catch {
+            return .failed(.outputFailed)
+        }
+    }
+
+    private static func albums() async {
+        await requireAccess()
+        do {
+            print(try Album.json(PhotosSource().albums()))
+        } catch {
+            fail("Could not format the album list as JSON.")
+        }
+    }
+
+    private static func export(_ request: ExportRequest) async {
+        await requireAccess()
+        // Exported originals and any newly created folders are private to this macOS user.
+        umask(0o077)
+        do {
+            try FileManager.default.createDirectory(at: request.output, withIntermediateDirectories: true)
+        } catch {
+            fail("Could not create the output folder \(request.output.path). Choose a folder you can write to.")
+        }
+        let report = ExportReport(await PhotosSource().exportOriginals(ids: request.ids, to: request.output))
+        do {
+            print(try report.json())
+        } catch {
+            fail("Could not format the export results as JSON.")
+        }
+        if let failure = report.failure { fail(failure) }
+    }
+
+    private static func fingerprint() async {
+        await requireAccess()
+        do {
+            print(try PhotosSource().fingerprint().json())
+        } catch {
+            fail("Could not format the library fingerprint as JSON.")
+        }
+    }
+
+    private static func metadata(_ id: String) async {
+        await requireAccess()
+        guard let photo = PhotosSource().metadata(id: id) else {
+            fail("No photo has ID \(id). Use an ID printed by photos search.")
+        }
+        do {
+            print(try photo.json())
+        } catch {
+            fail("Could not format the photo metadata as JSON.")
         }
     }
 }

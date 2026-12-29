@@ -37,7 +37,7 @@ func message(of body: () throws -> Void) -> String? {
         #expect(message { _ = try DateWindow(from: bad, through: "2026-12-31", timeZone: utc) }
             == "Use a valid YYYY-MM-DD date for --from.")
         #expect(message { _ = try DateWindow(from: "2026-01-01", through: bad, timeZone: utc) }
-            == "Use a valid YYYY-MM-DD date for --through.")
+            == "Use a valid YYYY-MM-DD date for --to.")
     }
 
     @Test func rejectsReversedRange() {

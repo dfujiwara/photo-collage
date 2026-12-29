@@ -1,0 +1,40 @@
+#!/bin/bash
+# Check that a run left the Photos library unchanged: save a fingerprint of the library before
+# the run, then check the library against it afterwards. Reads the library through
+# scripts/photos, so it asks for Photos access like the other commands; it never changes anything.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd -P)
+usage='Usage: scripts/verify-library-unchanged save FILE | check FILE
+  save FILE   record the library'\''s fingerprint (item and album counts, last change, digest) in FILE
+  check FILE  compare the library with FILE; exits 0 if unchanged, 1 (showing the difference) if not'
+
+if [[ $# -ne 2 || ( "$1" != save && "$1" != check ) ]]; then
+    printf '%s\n' "$usage" >&2
+    exit 2
+fi
+command=$1 file=$2
+
+if [[ "$command" == check && ! -f "$file" ]]; then
+    printf '%s\n' "verify-library-unchanged: No saved fingerprint at $file. Run scripts/verify-library-unchanged save $file before the run." >&2
+    exit 2
+fi
+
+now=$(mktemp "${TMPDIR:-/tmp}/library-fingerprint.XXXXXXXX")
+trap 'rm -f "$now"' EXIT
+# A failure from photos (such as no Photos access) is passed on with its own message and status.
+"$root/scripts/photos" fingerprint > "$now"
+
+if [[ "$command" == save ]]; then
+    cp "$now" "$file"
+    printf 'Saved the library fingerprint to %s. Run scripts/verify-library-unchanged check %s after the run.\n' "$file" "$file"
+    exit 0
+fi
+
+if diff -u --label before --label after "$file" "$now"; then
+    assets=$(/usr/bin/plutil -extract assets raw -o - "$now")
+    albums=$(/usr/bin/plutil -extract albums raw -o - "$now")
+    printf 'The Photos library is unchanged: %s items, %s albums.\n' "$assets" "$albums"
+    exit 0
+fi
+printf '%s\n' 'verify-library-unchanged: The Photos library changed since the fingerprint was saved (see the difference above). If iCloud Photos synced or you edited photos meanwhile, pause syncing and repeat the check.' >&2
+exit 1

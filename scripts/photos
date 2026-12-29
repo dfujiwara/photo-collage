@@ -1,30 +1,42 @@
 #!/bin/bash
+# Run the photos tool inside Photo Collage.app. Prints the tool's stdout; on failure, prints its
+# actionable message on stderr and exits nonzero. See `scripts/photos --help` for commands.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd -P)
-app="$root/.build/Photo Collage.app"
+# PHOTO_COLLAGE_APP points at another build of the app (the tests use a stand-in).
+app="${PHOTO_COLLAGE_APP:-$root/.build/Photo Collage.app}"
+binary="$app/Contents/MacOS/photos"
 
-if [[ $# -eq 0 || ( $# -eq 1 && "$1" == --help ) ]]; then
-    printf '%s\n' 'Usage: scripts/photos --from YYYY-MM-DD --through YYYY-MM-DD [--count 1-12]'
-    exit 0
+if [[ ! -x "$binary" ]]; then
+    printf '%s\n' 'photos: Photo Collage is not built. Run ./scripts/build from the project on your Mac, then retry.' >&2
+    exit 1
 fi
 
-if [[ ! -x "$app/Contents/MacOS/photos" ]]; then
-    printf '%s\n' '{"status":"error","code":"not_built","message":"Run ./scripts/build from the project on your Mac, then retry."}'
-    exit 1
+# Help, version and no-argument usage don't touch the library, so run them directly.
+if [[ $# -eq 0 || ( $# -eq 1 && ( "$1" == --help || "$1" == help || "$1" == --version ) ) ]]; then
+    exec "$binary" "$@"
 fi
 
 # Launch as a Mac application so the OS can associate Photos consent with the app.
-# The app writes only a small text result to stdout; all pixels remain inside the app.
-result=$(mktemp "${TMPDIR:-/tmp}/photo-collage.XXXXXXXX")
-trap 'rm -f "$result"' EXIT
-if ! /usr/bin/open -n -W -a "$app" --stdout "$result" --args "$@" || [[ ! -s "$result" ]]; then
-    printf '%s\n' '{"status":"error","code":"launch_failed","message":"Could not start Photo Collage. Use a local macOS session and check its permission settings."}'
+# `open` doesn't pass on the exit status, so the tool writes it to PHOTO_COLLAGE_STATUS
+# (see photos --help for what each status means).
+work=$(mktemp -d "${TMPDIR:-/tmp}/photo-collage.XXXXXXXX")
+trap 'rm -rf "$work"' EXIT
+: > "$work/stdout"
+: > "$work/stderr"
+# `open` can warn that it couldn't wait on a quick exit; show its own output only if it fails.
+if ! /usr/bin/open -n -W -a "$app" --env "PHOTO_COLLAGE_CWD=$PWD" --env "PHOTO_COLLAGE_STATUS=$work/status" \
+        --stdout "$work/stdout" --stderr "$work/stderr" --args "$@" 2> "$work/open"; then
+    cat "$work/open" >&2
+    printf '%s\n' 'photos: Could not start Photo Collage. Use a local macOS session and check its permission settings.' >&2
     exit 1
 fi
 
-# Preserve the JSON reply for the agent even when the operation failed.
-reply=$(<"$result")
-printf '%s\n' "$reply"
-if [[ "$reply" == *'"status":"error"'* ]]; then
+cat "$work/stdout"
+cat "$work/stderr" >&2
+status=$(cat "$work/status" 2> /dev/null || true)
+if [[ ! "$status" =~ ^[0-9]+$ ]]; then
+    printf '%s\n' 'photos: Photo Collage stopped without finishing. Run the command again; if it keeps happening, rebuild with ./scripts/build.' >&2
     exit 1
 fi
+exit "$status"

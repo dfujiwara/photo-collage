@@ -45,7 +45,7 @@ private func april(_ days: some Sequence<Int>, favorite: Bool = false) -> [Candi
         #expect(CandidatePool.sample(april(1...30), in: window, limit: -1).isEmpty)
     }
 
-    @Test func limitAboveTwelveUsesMoreRounds() {
+    @Test func largeLimitsStillPickDistinctPhotos() {
         let picks = CandidatePool.sample(april(1...30), in: window, limit: 20)
         #expect(picks.count == 20)
         #expect(Set(picks.map(\.id)).count == 20)
