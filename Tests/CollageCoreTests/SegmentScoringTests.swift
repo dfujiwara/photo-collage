@@ -1,0 +1,81 @@
+import CollageCore
+import CoreGraphics
+import CoreImage
+import Foundation
+import Testing
+
+/// A 256x256 frame of grey blocks in a fixed pseudo-random pattern, so it has detail everywhere and
+/// no repeat that a shift could line up with. `shift` moves the pattern right by that many pixels.
+private func texture(shift: Int = 0) throws -> CGImage {
+    let size = 256, block = 8
+    let context = try #require(CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
+                                         space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                         bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+    var seed: UInt64 = 42
+    for row in stride(from: -block * 8, to: size + block * 8, by: block) {
+        for column in stride(from: -block * 8, to: size + block * 8, by: block) {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            let grey = CGFloat(seed >> 56) / 255
+            context.setFillColor(red: grey, green: grey, blue: grey, alpha: 1)
+            context.fill(CGRect(x: column + shift, y: row, width: block, height: block))
+        }
+    }
+    return try #require(context.makeImage())
+}
+
+private func blurred(_ image: CGImage, radius: Double) throws -> CGImage {
+    let input = CIImage(cgImage: image)
+    let output = input.clampedToExtent().applyingGaussianBlur(sigma: radius).cropped(to: input.extent)
+    return try #require(CIContext().createCGImage(output, from: input.extent))
+}
+
+private func plain() throws -> CGImage {
+    let context = try #require(CGContext(data: nil, width: 256, height: 256, bitsPerComponent: 8, bytesPerRow: 0,
+                                         space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                         bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+    context.setFillColor(red: 0.5, green: 0.5, blue: 0.5, alpha: 1)
+    context.fill(CGRect(x: 0, y: 0, width: 256, height: 256))
+    return try #require(context.makeImage())
+}
+
+@Suite struct SegmentScoringTests {
+    /// Vision blocks its thread while it works, so run it on a thread of its own, never one of the
+    /// Swift concurrency pool's threads that the other tests need.
+    private func scoreOnOwnThread(_ frame: CGImage, after previous: CGImage? = nil) async -> Double {
+        nonisolated(unsafe) let frame = frame, previous = previous
+        return await withCheckedContinuation { continuation in
+            Thread { continuation.resume(returning: VisionSegmentScorer.score(frame, after: previous)) }.start()
+        }
+    }
+
+    @Test func aSharpFrameScoresHigherThanTheSameFrameBlurred() async throws {
+        let sharp = await scoreOnOwnThread(try texture())
+        let soft = await scoreOnOwnThread(try blurred(try texture(), radius: 6))
+        #expect(sharp > 0.5, "sharp \(sharp)")
+        #expect(soft < sharp / 2, "sharp \(sharp), blurred \(soft)")
+    }
+
+    @Test func aFrameThatMovedALotSinceTheOneBeforeScoresLowerThanASteadyOne() async throws {
+        let steady = await scoreOnOwnThread(try texture(), after: try texture())
+        let shaky = await scoreOnOwnThread(try texture(shift: 24), after: try texture())
+        #expect(shaky < steady * 0.75, "steady \(steady), shaky \(shaky)")
+    }
+
+    @Test func aBlankFrameHasNothingWorthPlaying() async throws {
+        #expect(await scoreOnOwnThread(try plain()) < 0.05)
+    }
+
+    @Test func aClipIsScoredAtMomentsAcrossItsLength() async throws {
+        let clip = FileManager.default.temporaryDirectory.appendingPathComponent("scoring-\(UUID().uuidString).mov")
+        defer { try? FileManager.default.removeItem(at: clip) }
+        try await SyntheticClip.write(to: clip, width: 320, height: 180, seconds: 2, bands: [.red, .green, .blue],
+                                      tone: false)
+        let scores = await VisionSegmentScorer.score(clip, length: 2)
+        #expect(scores.count >= 6, "\(scores)")
+        #expect(scores.first!.time < 0.1 && scores.last!.time > 1.5 && scores.last!.time < 2)
+        #expect(scores.map(\.time) == scores.map(\.time).sorted())
+        #expect(scores.allSatisfy { (0...1).contains($0.score) })
+
+        #expect(await VisionSegmentScorer.score(clip.appendingPathExtension("missing"), length: 2).isEmpty)
+    }
+}

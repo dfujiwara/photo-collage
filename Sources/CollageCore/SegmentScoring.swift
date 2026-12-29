@@ -92,6 +92,6 @@ public enum VisionSegmentScorer {
         }
         let count = Double((width - 2) * (height - 2))
         let variance = sumOfSquares / count - (sum / count) * (sum / count)
-        return variance / (variance + 100)
+        return variance / (variance + 50)
     }
 }

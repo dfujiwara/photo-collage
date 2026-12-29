@@ -56,6 +56,10 @@ _Avoid_: Video (when Live Photos are included), footage
 The stretch of a clip, from a start time to an end time, that plays in the reel.
 _Avoid_: Cut, trim, excerpt
 
+**Reel plan**:
+The agent's description of a reel for a draft: title, canvas, quality and the clips in playing order, each optionally with the segment to keep. The draft chooses the other segments.
+_Avoid_: Plan (on its own, where the collage's layout plan could be meant)
+
 **Edit file**:
 The record of a reel's clips in playing order with each one's segment, plus the canvas, quality and title, from which the final reel is rendered.
 _Avoid_: Timeline, edit list

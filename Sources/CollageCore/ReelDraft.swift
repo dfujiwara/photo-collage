@@ -209,7 +209,7 @@ enum ReelSegmentChoice {
     /// Clips shorter than this, in seconds, are left out.
     static let shortestClip = 1.0
     /// A clip whose best stretch scores below this, on average, has no usable segment.
-    static let lowestScore = 0.1
+    static let lowestScore = 0.05
     /// Segment starts are tried this far apart, in seconds.
     static let step = 0.05
 
