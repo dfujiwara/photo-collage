@@ -2,7 +2,7 @@
 
 **Technical design** / Local photo selection and collage generation
 
-Amended by [ADR 0002](0002-collage-layout.md): the collage layout and the draft-then-final workflow.
+Amended by [ADR 0002](0002-collage-layout.md): the collage layout and the draft-then-final workflow. The reel ([ADR 0003](0003-reel-second-product.md)) uses edited versions instead of originals ([ADR 0004](0004-reel-edited-versions.md)).
 
 ## 01 Objective
 
