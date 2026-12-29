@@ -19,7 +19,7 @@ Replace both layouts with a single **hero-led layout with scrapbook touches**:
 
 **The AI decides the story; the renderer decides the geometry.** The agent writes a **layout plan** (`--plan`, JSON) with the title, subtitle, canvas shape, print size, reading order, featured photos and title-card corner, referring to photos by Photos ID. The renderer turns the plan into frames, rotations, crops and z-order through a pure layout function, with a `--seed` that makes the scatter reproducible.
 
-**Drafts, then one final render.** The agent renders three low-resolution **drafts** (`--draft`, seeds 1–3) from the previews it has already seen, views them, and picks one. Only the chosen photos are then exported, and the full-resolution collage is rendered once from the originals with the chosen seed. Draft and final come from the same layout code, so the final reproduces the chosen draft.
+**Drafts, then one final render.** The agent renders three low-resolution **drafts** (`--draft`, seeds 1–3) from the previews it has already seen, views them, and picks one. Each draft writes a **layout file** beside it (`draftN.jpg.layout.json`) recording the plan, the seed and every placement in canvas-relative unit coordinates. Only the chosen photos are then exported, and the full-resolution collage is rendered once from the originals with `--layout-from` the chosen draft's layout file: no new layout pass and no subject detection, so the final matches the chosen draft exactly. If an export fails, the agent swaps in other reviewed previews and drafts again, so the final's photos always match its draft. The manifest records the same placements, so a PDF from it matches the JPEG.
 
 **Faces stay visible.** On-device Vision (face rectangles, with attention-based saliency as fallback) finds face and subject boxes in each decoded image. Crops aim at them; overlapping photos and the title card never cover a face box. When nothing is found, the crop is centred.
 
@@ -39,8 +39,8 @@ This keeps the boundary set by ADR 0001:
 - The user makes no layout or background choice; the canvas shape is chosen by the agent from the photos unless the user names one, and the print size stays 12x8 by default.
 - The skill workflow changes order: arrange before export. Only the chosen photos are downloaded from iCloud, once.
 - The agent spends a few seconds rendering and viewing three drafts per collage.
-- Manifests record the plan, title and seed, and their version is bumped; version-1 manifests are no longer readable. `--manifest` re-renders the same arrangement, which keeps the JPEG and PDF identical.
-- Cleanup also deletes the plan, drafts and previews list.
+- Manifests record the plan, title, seed and placements, and their version is bumped; version-1 manifests are no longer readable. `--manifest` redraws the recorded placements, which keeps the JPEG and PDF identical.
+- Cleanup also deletes the plan, drafts, their layout files and the previews list.
 - Layout geometry is a pure function of its inputs, testable with synthetic aspect ratios and face boxes and no real photos.
 - ADR 0001, section 06 step 5 ("fits or crops images into a grid") no longer describes the renderer; the rest of ADR 0001 stands.
 

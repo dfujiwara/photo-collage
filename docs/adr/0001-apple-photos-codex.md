@@ -2,6 +2,8 @@
 
 **Technical design** / Local photo selection and collage generation
 
+Amended by [ADR 0002](0002-collage-layout.md): the collage layout and the draft-then-final workflow.
+
 ## 01 Objective
 
 Create a high-resolution photo collage from an iCloud-synced Apple Photos library using natural-language instructions in Codex Desktop. Keep original photographs unchanged and avoid manually exporting the whole library.
