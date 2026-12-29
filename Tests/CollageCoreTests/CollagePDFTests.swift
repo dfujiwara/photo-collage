@@ -172,7 +172,7 @@ private func imageSizes(on page: CGPDFPage) -> [CGSize] {
         let render = try Collage.render(photos, plan: plan, format: .pdf, detectSubjects: noSubjects)
         let file = folder.appendingPathComponent("collage.manifest.json")
 
-        try render.manifest(plan: plan).write(to: file)
+        try render.manifest.write(to: file)
 
         #expect(try CollageManifest.read(from: file).format == .pdf)
         let json = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])

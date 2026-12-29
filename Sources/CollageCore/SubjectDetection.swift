@@ -18,7 +18,7 @@ public struct SubjectBoxes: Equatable, Sendable {
 }
 
 /// Finds subject boxes in a decoded, upright image.
-public typealias SubjectDetector = (CGImage) -> SubjectBoxes
+public typealias SubjectDetector = @Sendable (CGImage) -> SubjectBoxes
 
 /// A thin adapter over Vision, which runs on the Mac: nothing is sent anywhere.
 public enum VisionSubjects {

@@ -42,6 +42,16 @@ private final class Work {
             """)
     }
 
+    /// Writes a solid-coloured JPEG of the given size.
+    func jpeg(_ name: String, width: Int, height: Int, red: CGFloat, green: CGFloat, blue: CGFloat) throws {
+        let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        context.setFillColor(red: red, green: green, blue: blue, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        try JPEG.encode(context.makeImage()!).write(to: file(name))
+    }
+
     func parse(_ line: String) throws -> ComposeInvocation {
         try ComposeInvocation(line.split(separator: " ").map(String.init), workingDirectory: folder)
     }
@@ -169,7 +179,9 @@ private let exportList = #"[{"id":"A","path":"a.jpg"},{"id":"B","error":"timed_o
         #expect(ComposeInvocation.versionText == "compose-collage \(PhotoCollage.version)")
         #expect(PhotosInvocation.versionText == "photos \(PhotoCollage.version)")
         #expect(ComposeInvocation.usage.contains("--plan <plan.json>"))
-        #expect(!ComposeInvocation.usage.contains("--layout") && !ComposeInvocation.usage.contains("--background"))
+        #expect(ComposeInvocation.usage.contains("--layout-from <file>"))
+        let options = ComposeInvocation.usage.replacingOccurrences(of: "--layout-from", with: "")
+        #expect(!options.contains("--layout") && !options.contains("--background"))
     }
 
     @Test func theManifestRecordsThePlanAndAPDFReRendersTheSameArrangement() throws {
@@ -316,5 +328,186 @@ private let exportList = #"[{"id":"A","path":"a.jpg"},{"id":"B","error":"timed_o
         let drafted = try lattice(draft.output)
         #expect(drafted.contains("red") && drafted.contains("blue") && drafted.contains("other"))
         #expect(drafted == (try lattice(full.output)))
+    }
+
+    /// Nine photos, each as a preview about 512 px on its long edge and as a larger original whose
+    /// shape rounds slightly differently and whose colour differs a little; previews.json and
+    /// exported.json list them, and plan.json features P1 and P2.
+    private func previewsAndOriginals(_ work: Work) throws -> [String] {
+        let ids = (1...9).map { "P\($0)" }
+        let previews: [(Int, Int)] = [(512, 341), (384, 512), (512, 512), (512, 287), (341, 512),
+                                      (512, 384), (288, 512), (512, 341), (512, 409)]
+        let originals: [(Int, Int)] = [(3000, 2000), (2250, 3000), (2000, 2000), (4032, 2268), (2000, 3000),
+                                       (4032, 3024), (1688, 3000), (3000, 2000), (2500, 2000)]
+        for (index, id) in ids.enumerated() {
+            let shade = CGFloat(index) / 10
+            try work.jpeg("\(id)-preview.jpg", width: previews[index].0, height: previews[index].1,
+                          red: shade, green: 0.4, blue: 0.6)
+            try work.jpeg("\(id).jpg", width: originals[index].0, height: originals[index].1,
+                          red: shade + 0.03, green: 0.42, blue: 0.58)
+        }
+        func list(_ suffix: String) -> String {
+            "[" + ids.map { #"{"id":"\#($0)","path":"\#($0)\#(suffix).jpg"}"# }.joined(separator: ",") + "]"
+        }
+        try work.write("previews.json", list("-preview"))
+        try work.write("exported.json", list(""))
+        try work.plan(ids, featured: ["P1", "P2"])
+        return ids
+    }
+
+    /// Finds a face whose place depends on the image's exact size, as Vision's answers can.
+    private let sizeSensitiveSubjects: SubjectDetector = { image in
+        let x = CGFloat(image.width % 5) * 0.1
+        return SubjectBoxes(faces: [CGRect(x: x, y: 0.3, width: 0.2, height: 0.2)],
+                            subject: CGRect(x: x, y: 0.3, width: 0.2, height: 0.2))
+    }
+
+    @Test func theFinalFromADraftsLayoutFilePlacesEveryPhotoExactlyAsTheDraftDid() throws {
+        let work = try Work()
+        let ids = try previewsAndOriginals(work)
+        var draftRequest = try work.request("--output draft2.jpg --plan plan.json --inputs previews.json --draft --seed 2")
+        draftRequest.detectSubjects = sizeSensitiveSubjects
+        let draft = try draftRequest.run()
+        #expect(draft.layout == work.file("draft2.jpg.layout.json").standardizedFileURL)
+        #expect(try draft.json().contains(#""layout":"\#(work.file("draft2.jpg.layout.json").standardizedFileURL.path)""#))
+        let drafted = try LayoutFile.read(from: #require(draft.layout))
+        #expect(drafted.seed == 2 && drafted.plan.order == ids && drafted.plan.featured == ["P1", "P2"])
+        #expect(drafted.layout.photos.map(\.id) == ids)
+        // Enough photos for real scatter: tilted, bordered prints.
+        #expect(drafted.layout.photos.filter { $0.rotation != 0 && $0.border > 0 }.count >= 5)
+
+        var finalRequest = try work.request("--output collage.jpg --layout-from draft2.jpg.layout.json --inputs exported.json")
+        finalRequest.detectSubjects = { _ in
+            Issue.record("the final ran subject detection")
+            return .none
+        }
+        let final = try finalRequest.run()
+        #expect(final.failure == nil && final.width == 1800 && final.layout == nil)
+        let manifest = try CollageManifest.read(from: #require(final.manifest))
+        #expect(manifest.layout == drafted.layout)
+        #expect(manifest.plan == drafted.plan && manifest.seed == 2)
+        #expect(manifest.photos.map(\.file) == ids.map { work.file("\($0).jpg").standardizedFileURL.path })
+
+        // Laying the originals out afresh with the same plan and seed would not match the draft.
+        var fresh = try work.request("--output fresh.jpg --plan plan.json --inputs exported.json --seed 2")
+        fresh.detectSubjects = sizeSensitiveSubjects
+        let freshManifest = try CollageManifest.read(from: #require(fresh.run().manifest))
+        #expect(freshManifest.layout != drafted.layout)
+    }
+
+    @Test func aLayoutFileWhosePhotosDoNotMatchTheInputsIsAUsageError() throws {
+        let work = try Work()
+        _ = try previewsAndOriginals(work)
+        _ = try work.request("--output draft1.jpg --plan plan.json --inputs previews.json --draft").run()
+        try work.write("fewer.json", #"[{"id":"P1","path":"P1.jpg"},{"id":"P2","path":"P2.jpg"},{"id":"X","path":"a.jpg"}]"#)
+        let line = "--output collage.jpg --layout-from draft1.jpg.layout.json --inputs fewer.json"
+        #expect(message { _ = try work.parse(line) }
+            == "The --inputs photos do not match the layout file draft1.jpg.layout.json. Missing: P3, P4, P5, P6, "
+            + "P7, P8, P9. Not in the layout: X. Render the drafts again from the photos you have.")
+        #expect(throws: UsageError.self) { _ = try work.parse(line) }
+    }
+
+    @Test(arguments: [
+        ("--output c.jpg --layout-from draft1.jpg.layout.json --inputs exported.json --plan plan.json",
+         "--layout-from records the plan and seed; give only --output, --inputs and optionally --print-size with it."),
+        ("--output c.jpg --layout-from draft1.jpg.layout.json --inputs exported.json --seed 2",
+         "--layout-from records the plan and seed; give only --output, --inputs and optionally --print-size with it."),
+        ("--output c.jpg --layout-from draft1.jpg.layout.json", "Give the --inputs list of files for the layout's photos."),
+        ("--output c.jpg --layout-from plan.json --inputs exported.json",
+         "plan.json is not a layout file written by compose-collage --draft."),
+    ])
+    func invalidLayoutFromLinesAreUsageErrors(line: String, expected: String) throws {
+        let work = try Work()
+        _ = try previewsAndOriginals(work)
+        _ = try work.request("--output draft1.jpg --plan plan.json --inputs previews.json --draft").run()
+        #expect(message { _ = try work.parse(line) } == expected)
+        #expect(throws: UsageError.self) { _ = try work.parse(line) }
+    }
+
+    @Test func aPDFFromTheManifestReusesTheRecordedPlacementsWithoutDetection() throws {
+        let work = try Work()
+        _ = try previewsAndOriginals(work)
+        var jpegRequest = try work.request("--output collage.jpg --plan plan.json --inputs exported.json --seed 3")
+        jpegRequest.detectSubjects = sizeSensitiveSubjects
+        let jpeg = try CollageManifest.read(from: #require(jpegRequest.run().manifest))
+        #expect(jpeg.layout.photos.count == 9)
+
+        var pdfRequest = try work.request("--output collage.pdf --manifest collage.jpg.manifest.json")
+        pdfRequest.detectSubjects = { _ in
+            Issue.record("the re-render ran subject detection")
+            return .none
+        }
+        let pdf = try CollageManifest.read(from: #require(pdfRequest.run().manifest))
+        #expect(pdf.layout == jpeg.layout && pdf.format == .pdf)
+    }
+
+    @Test func aMalformedInputsListIsAUsageError() throws {
+        let work = try Work()
+        try work.write("inputs.json", #"{"id":"A"}"#)
+        try work.plan(["A"], featured: ["A"])
+        let line = "--output c.jpg --plan plan.json --inputs inputs.json"
+        #expect(message { _ = try work.parse(line) } == "Invalid --inputs file inputs.json: "
+            + (CollageError.notAnInputList.errorDescription ?? ""))
+        #expect(throws: UsageError.self) { _ = try work.parse(line) }
+    }
+
+    @Test func aStaleManifestIsAUsageError() throws {
+        let work = try Work()
+        let stale = try work.write("old.json", #"{"version": 1, "photos": [{"file": "a.jpg"}], "format": "jpeg"}"#)
+        let line = "--output c.pdf --manifest old.json"
+        #expect(message { _ = try work.parse(line) } == "\(stale.standardizedFileURL.path) is not a collage manifest. "
+            + "Make the collage again from its plan; manifests from older versions of compose-collage cannot be re-rendered.")
+        #expect(throws: UsageError.self) { _ = try work.parse(line) }
+    }
+
+    @Test func aFeaturedPhotoThatIsMissingOrUnreadableIsReportedAndTheManifestRecordsWhatWasFeatured() throws {
+        let work = try Work()
+        let ids = ["A", "B", "C", "D", "E", "F"]
+        // B failed to export and C cannot be read; both were to be featured with D.
+        try work.write("inputs.json", #"[{"id":"A","path":"a.jpg"},{"id":"B","error":"timed_out","message":"..."},"#
+                       + #"{"id":"C","path":"broken.jpg"},{"id":"D","path":"a.jpg"},{"id":"E","path":"a.jpg"},{"id":"F","path":"a.jpg"}]"#)
+        try work.plan(ids, featured: ["B", "C", "D"])
+        let result = try work.request("--output collage.jpg --plan plan.json --inputs inputs.json").run()
+        #expect(result.featuredMissing == ["B", "C"])
+        #expect(try result.json().contains(#""featuredMissing":["B","C"]"#))
+        #expect(result.failure?.exitCode == 4)
+        #expect(try CollageManifest.read(from: #require(result.manifest)).plan.featured == ["D"])
+    }
+
+    @Test func whenNoFeaturedPhotoIsLeftTheManifestRecordsTheOneDrawnLarge() throws {
+        let work = try Work()
+        try work.write("inputs.json", #"[{"id":"A","path":"a.jpg"},{"id":"C","path":"a.jpg"},"#
+                       + #"{"id":"D","path":"a.jpg"},{"id":"E","path":"a.jpg"},{"id":"F","path":"a.jpg"}]"#)
+        try work.plan(["A", "B", "C", "D", "E", "F"], featured: ["B"])
+        let result = try work.request("--output collage.jpg --plan plan.json --inputs inputs.json").run()
+        #expect(result.featuredMissing == ["B"] && result.notExported == ["B"])
+        #expect(try CollageManifest.read(from: #require(result.manifest)).plan.featured == ["A"])
+    }
+
+    @Test func aCollageWithAllItsPhotosReportsNoFeaturedMissing() throws {
+        let work = try Work()
+        try work.write("inputs.json", exportList)
+        try work.plan(["A"], featured: ["A"])
+        let result = try work.request("--output collage.jpg --plan plan.json --inputs inputs.json").run()
+        #expect(result.featuredMissing.isEmpty)
+        #expect(try result.json().contains(#""featuredMissing":[]"#))
+    }
+
+    @Test func manyRunsFromAsyncCodeWithVisionAllFinish() async throws {
+        let work = try Work()
+        try work.write("inputs.json", exportList)
+        try work.plan(["A"], featured: ["A"])
+        // More concurrent runs than the concurrency pool has threads, each with real Vision: had a run
+        // blocked a pool thread, the pool would starve and the test would hang.
+        let count = ProcessInfo.processInfo.activeProcessorCount * 2
+        let used = try await withThrowingTaskGroup(of: Int.self) { group in
+            for index in 0..<count {
+                guard case .compose(let request) = try work.parse(
+                    "--output async\(index).jpg --plan plan.json --inputs inputs.json") else { return [Int]() }
+                group.addTask { try await request.run().used }
+            }
+            return try await group.reduce(into: []) { $0.append($1) }
+        }
+        #expect(used == Array(repeating: 1, count: count))
     }
 }

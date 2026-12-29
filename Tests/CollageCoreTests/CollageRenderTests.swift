@@ -344,7 +344,7 @@ private func visibleSamples(of index: Int, in layout: CollageLayout, pixels: Pix
 
         #expect(result.used == [heic])
         #expect(result.skipped == [unreadable, missing])
-        #expect(result.manifest(plan: plan).photos == [heic])
+        #expect(result.manifest.photos == [heic])
         let pixels = try Pixels(jpeg: result.data)
         let frame = layout([0.5], featured: 1, plan: plan).photos[0].frame
         #expect(pixels.color(x: Int(frame.midX), y: pixels.height - Int(frame.maxY) + 20) == .red)

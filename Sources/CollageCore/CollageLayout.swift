@@ -56,12 +56,7 @@ extension Collage {
     /// seed always give the same placements.
     public static func layout(_ photos: [LayoutPhoto], canvas: CGSize, titleCorner: TitleCorner,
                               seed: Int = defaultSeed) -> CollageLayout {
-        var featured = photos.indices.filter { photos[$0].featured }
-        if photos.count <= maxFeatured {
-            featured += photos.indices.filter { !featured.contains($0) }
-        } else if featured.isEmpty {
-            featured = [0]
-        }
+        let featured = featuredIndices(photos)
         let small = photos.indices.filter { !featured.contains($0) }
 
         // The margin and gaps scale with the canvas: 28 units on a 1600-unit short edge.
@@ -115,6 +110,18 @@ extension Collage {
 
         for (z, index) in (featured + small).enumerated() { placements[index].zIndex = z }
         return CollageLayout(photos: placements, titleCard: titleCard)
+    }
+
+    /// The photos drawn large: those flagged featured, or the first when none is; with 1-3 photos,
+    /// every photo.
+    static func featuredIndices(_ photos: [LayoutPhoto]) -> [Int] {
+        var featured = photos.indices.filter { photos[$0].featured }
+        if photos.count <= maxFeatured {
+            featured += photos.indices.filter { !featured.contains($0) }
+        } else if featured.isEmpty {
+            featured = [0]
+        }
+        return featured
     }
 
     /// The canvas boxes around the parts of faces (unit coordinates of the upright photo) that a

@@ -58,24 +58,48 @@ public enum JPEG {
     }
 }
 
-/// A rendered collage: the encoded file, the photos placed (in reading order), and those that
-/// could not be read and were left out.
+/// A colour in sRGB, each component 0...1.
+public struct RGBColor: Equatable, Sendable {
+    public var red: CGFloat
+    public var green: CGFloat
+    public var blue: CGFloat
+
+    public init(red: CGFloat, green: CGFloat, blue: CGFloat) {
+        self.red = red
+        self.green = green
+        self.blue = blue
+    }
+
+    public static let white = RGBColor(red: 1, green: 1, blue: 1)
+
+    var cgColor: CGColor { CGColor(srgbRed: red, green: green, blue: blue, alpha: 1) }
+}
+
+/// A rendered collage: the encoded file, the photos placed (in reading order), those that could not
+/// be read and were left out, and the arrangement drawn.
 public struct CollageRender {
     public let data: Data
     public let format: CollageFormat
     public let used: [CollagePhoto]
     public let skipped: [CollagePhoto]
+    /// The plan drawn, with `featured` the photos actually drawn large.
+    public let plan: LayoutPlan
     public let seed: Int
+    /// Every used photo's placement.
+    public let layout: RecordedLayout
 
-    /// The manifest that reproduces this collage.
-    public func manifest(plan: LayoutPlan) -> CollageManifest {
-        CollageManifest(photos: used, plan: plan, seed: seed, format: format)
+    /// The manifest that records this collage.
+    public var manifest: CollageManifest {
+        CollageManifest(photos: used, plan: plan, seed: seed, layout: layout, format: format)
     }
+
+    /// The layout file a draft writes, from which the final collage is drawn the same way.
+    public var layoutFile: LayoutFile { LayoutFile(plan: plan, seed: seed, layout: layout) }
 }
 
 extension Collage {
     /// The warm off-white paper every collage is drawn on.
-    public static let paper = (red: 0.965, green: 0.941, blue: 0.894)
+    public static let paper = RGBColor(red: 0.965, green: 0.941, blue: 0.894)
 
     /// Renders HEIC or JPEG files, given in reading order, into one collage at the plan's print
     /// resolution. Photos whose ID the plan features are drawn large; every photo is drawn upright
@@ -83,77 +107,131 @@ extension Collage {
     /// metadata (EXIF, GPS, identifiers) reaches the output. A PDF holds the same 300 dpi raster as
     /// the JPEG, filling one page of the print size. The seed fixes the smaller prints' scatter.
     /// `draft` instead renders a small JPEG with no print resolution,
-    /// `CollageSettings.draftPixelSize`, of the same arrangement. Each decoded photo is passed to
-    /// `detectSubjects` (on-device Vision by default) once; crops aim at its subject, and no photo
-    /// above it nor the title card covers its faces. Vision blocks its thread while it works, so call
-    /// this from a thread outside Swift's concurrency pool, such as compose-collage's main thread.
+    /// `CollageSettings.draftPixelSize`, of the same arrangement. Each photo is passed to
+    /// `detectSubjects` (on-device Vision by default) once, at most `detectionLongEdge` pixels on its
+    /// long edge; crops aim at its subject, and no photo above it nor the title card covers its faces.
+    /// Vision blocks its thread while it works, so call this from a thread outside Swift's
+    /// concurrency pool, such as compose-collage's main thread.
+    @available(*, noasync, message: "Vision blocks its thread; call ComposeRequest.run() with await instead.")
     public static func render(_ photos: [CollagePhoto], plan: LayoutPlan, seed: Int = defaultSeed,
                               format: CollageFormat = .jpeg, draft: Bool = false,
-                              detectSubjects: SubjectDetector = VisionSubjects.detect) throws -> CollageRender {
-        guard !photos.isEmpty else { throw CollageError.noPhotos }
-        guard photos.count <= maxPhotos else { throw CollageError.tooManyPhotos(photos.count) }
-        let pixels = draft ? plan.settings.draftPixelSize : plan.settings.pixelSize
-        let size = CGSize(width: pixels.width, height: pixels.height)
-        let featured = Set(plan.featured)
-
+                              detectSubjects: SubjectDetector = { VisionSubjects.detect(in: $0) }) throws -> CollageRender {
+        try checkCount(photos)
+        let canvas = canvasSize(plan, draft: draft)
         var skipped: [CollagePhoto] = []
-        var readable: [(photo: CollagePhoto, size: CGSize)] = []
+        var sources: [Source] = []
         for photo in photos {
-            if let upright = uprightSize(at: URL(fileURLWithPath: photo.file)) {
-                readable.append((photo, upright))
+            let url = URL(fileURLWithPath: photo.file)
+            if let size = uprightSize(at: url), let sample = uprightImage(at: url, maxPixelSize: detectionLongEdge) {
+                sources.append(Source(photo: photo, size: size, sample: sample))
             } else {
                 skipped.append(photo)
             }
         }
-        // Decode each photo only as large as its frame needs, and find its subject in the decoded
-        // image. Subjects can move frames, so arrange again until every photo has its subject and is
-        // decoded large enough. A photo whose header reads but whose pixels do not is left out, and
-        // the rest are arranged again without it.
-        var decoded: [String: CGImage] = [:]
-        var subjects: [String: SubjectBoxes] = [:]
-        while true {
-            guard !readable.isEmpty else { throw CollageError.noPhotosLoaded }
-            let layout = Collage.layout(readable.map {
-                let boxes = subjects[$0.photo.file] ?? .none
-                return LayoutPhoto(aspectRatio: $0.size.width / $0.size.height,
-                                   featured: $0.photo.photoID.map(featured.contains) ?? false,
-                                   faces: boxes.faces, subject: boxes.subject)
-            }, canvas: size, titleCorner: plan.titleCorner, seed: seed)
-            var failed: Int?
-            var found = false
-            for (index, entry) in readable.enumerated() {
-                let file = entry.photo.file
-                let frame = layout.photos[index].imageFrame
-                let scale = max(frame.width / entry.size.width, frame.height / entry.size.height)
-                let longest = max(entry.size.width, entry.size.height)
-                // Never below the detection size, so detection always gets the same input size.
-                let needed = Int(min(longest, max((longest * scale).rounded(.up), CGFloat(detectionLongEdge))))
-                if let image = decoded[file], max(image.width, image.height) >= needed { continue }
-                guard let image = uprightImage(at: URL(fileURLWithPath: file), maxPixelSize: needed) else {
-                    failed = index
-                    break
-                }
-                decoded[file] = image
-                if subjects[file] == nil {
-                    subjects[file] = detectSubjects(scaledForDetection(image))
-                    found = true
-                }
-            }
-            if let failed {
-                skipped.append(readable.remove(at: failed).photo)
-                continue
-            }
-            if found { continue }
-            let images = readable.map { decoded[$0.photo.file]! }
-            let jpeg = try draw(images, layout: layout, size: size, dpi: draft ? nil : PrintSize.dpi,
-                                title: plan.title, subtitle: plan.subtitle)
-            let data = format == .pdf ? try pdf(placing: jpeg, size: size, dpi: PrintSize.dpi) : jpeg
-            // Report skipped photos in the order they were given.
-            let order = photos.map(\.file)
-            skipped.sort { order.firstIndex(of: $0.file)! < order.firstIndex(of: $1.file)! }
-            return CollageRender(data: data, format: format, used: readable.map(\.photo), skipped: skipped,
-                                 seed: seed)
+        guard !sources.isEmpty else { throw CollageError.noPhotosLoaded }
+
+        let requested = Set(plan.featured)
+        let arranged = sources.map { source in
+            let boxes = detectSubjects(source.sample!)
+            return LayoutPhoto(aspectRatio: source.size.width / source.size.height,
+                               featured: requested.contains(source.id), faces: boxes.faces, subject: boxes.subject)
         }
+        let layout = Collage.layout(arranged, canvas: canvas, titleCorner: plan.titleCorner, seed: seed)
+        let featured = Set(featuredIndices(arranged).map { sources[$0].id })
+        return try finish(sources, layout: layout, plan: plan, featured: featured, seed: seed, canvas: canvas,
+                          format: format, draft: draft, given: photos, skipped: skipped)
+    }
+
+    /// Renders photos at the placements recorded in a draft's layout file or a manifest, with no new
+    /// arrangement and no subject detection, so the collage matches the recorded one exactly. Each
+    /// photo is matched to its placement by Photos ID. A photo that cannot be read is left out,
+    /// leaving its place empty.
+    public static func render(_ photos: [CollagePhoto], recorded: RecordedLayout, plan: LayoutPlan,
+                              seed: Int = defaultSeed, format: CollageFormat = .jpeg,
+                              draft: Bool = false) throws -> CollageRender {
+        try checkCount(photos)
+        let canvas = canvasSize(plan, draft: draft)
+        let placements = Dictionary(zip(recorded.ids, recorded.layout(on: canvas).photos),
+                                    uniquingKeysWith: { first, _ in first })
+        var skipped: [CollagePhoto] = []
+        var sources: [Source] = []
+        var drawn: [PhotoPlacement] = []
+        for photo in photos {
+            let id = photo.photoID ?? photo.file
+            if let placement = placements[id], let size = uprightSize(at: URL(fileURLWithPath: photo.file)) {
+                sources.append(Source(photo: photo, size: size, sample: nil))
+                drawn.append(placement)
+            } else {
+                skipped.append(photo)
+            }
+        }
+        let layout = CollageLayout(photos: drawn, titleCard: recorded.titleCard.rect(in: canvas))
+        return try finish(sources, layout: layout, plan: plan, featured: Set(plan.featured), seed: seed,
+                          canvas: canvas, format: format, draft: draft, given: photos, skipped: skipped,
+                          recorded: recorded)
+    }
+
+    /// One photo to draw: its file, its upright size, and the small image detection saw, if any.
+    private struct Source {
+        let photo: CollagePhoto
+        let size: CGSize
+        let sample: CGImage?
+
+        var id: String { photo.photoID ?? photo.file }
+    }
+
+    private static func checkCount(_ photos: [CollagePhoto]) throws {
+        guard !photos.isEmpty else { throw CollageError.noPhotos }
+        guard photos.count <= maxPhotos else { throw CollageError.tooManyPhotos(photos.count) }
+    }
+
+    private static func canvasSize(_ plan: LayoutPlan, draft: Bool) -> CGSize {
+        let pixels = draft ? plan.settings.draftPixelSize : plan.settings.pixelSize
+        return CGSize(width: pixels.width, height: pixels.height)
+    }
+
+    /// Decodes each source only as large as its frame needs and draws the layout. A source whose
+    /// header reads but whose pixels do not is left out, leaving its place empty.
+    private static func finish(_ sources: [Source], layout: CollageLayout, plan: LayoutPlan, featured: Set<String>,
+                               seed: Int, canvas: CGSize, format: CollageFormat, draft: Bool,
+                               given photos: [CollagePhoto], skipped: [CollagePhoto],
+                               recorded: RecordedLayout? = nil) throws -> CollageRender {
+        var skipped = skipped
+        var used: [(source: Source, image: CGImage, placement: PhotoPlacement)] = []
+        for (source, placement) in zip(sources, layout.photos) {
+            if let image = decode(source, for: placement.imageFrame) {
+                used.append((source, image, placement))
+            } else {
+                skipped.append(source.photo)
+            }
+        }
+        guard !used.isEmpty else { throw CollageError.noPhotosLoaded }
+        let drawn = CollageLayout(photos: used.map(\.placement), titleCard: layout.titleCard)
+        var drawnPlan = plan
+        // Keep the plan's order of featured photos, then any the layout chose in their place.
+        let usedIDs = used.map(\.source.id)
+        drawnPlan.featured = plan.featured.filter { featured.contains($0) && usedIDs.contains($0) }
+            + usedIDs.filter { featured.contains($0) && !plan.featured.contains($0) }
+        let jpeg = try draw(used.map(\.image), layout: drawn, size: canvas, dpi: draft ? nil : PrintSize.dpi,
+                            plan: drawnPlan)
+        let data = format == .pdf ? try pdf(placing: jpeg, size: canvas, dpi: PrintSize.dpi) : jpeg
+        // Report skipped photos in the order they were given.
+        let order = photos.map(\.file)
+        skipped.sort { order.firstIndex(of: $0.file)! < order.firstIndex(of: $1.file)! }
+        return CollageRender(data: data, format: format, used: used.map(\.source.photo), skipped: skipped,
+                             plan: drawnPlan, seed: seed,
+                             // Pass a recorded layout on as it was read, so its numbers stay exactly the same.
+                             layout: recorded?.keeping(Set(usedIDs)) ?? RecordedLayout(drawn, ids: usedIDs, canvas: canvas))
+    }
+
+    /// The source decoded at least as large as `frame` needs, reusing the detection sample when it
+    /// is large enough; nil when the pixels cannot be read.
+    private static func decode(_ source: Source, for frame: CGRect) -> CGImage? {
+        let scale = max(frame.width / source.size.width, frame.height / source.size.height)
+        let longest = max(source.size.width, source.size.height)
+        let needed = Int(min(longest, (longest * scale).rounded(.up)))
+        if let sample = source.sample, max(sample.width, sample.height) >= needed { return sample }
+        return uprightImage(at: URL(fileURLWithPath: source.photo.file), maxPixelSize: needed) ?? source.sample
     }
 
     /// Wraps a JPEG in a one-page PDF sized to its print dimensions. The JPEG's compressed data is
@@ -176,28 +254,10 @@ extension Collage {
         return output as Data
     }
 
-    /// The long edge, in pixels, of every image subject detection sees.
-    static let detectionLongEdge = 512
 
-    /// The image shrunk to `detectionLongEdge` on its long edge (smaller ones are left alone). A draft
-    /// decodes the 512 px preview and the final the full-size original; detection on such different
-    /// sizes could find different boxes and move the prints, so the final would not match the chosen
-    /// draft. At one fixed size a preview and its original give nearly the same input, and so the
-    /// same boxes.
-    static func scaledForDetection(_ image: CGImage) -> CGImage {
-        let longest = max(image.width, image.height)
-        guard longest > detectionLongEdge,
-              let space = CGColorSpace(name: CGColorSpace.sRGB) else { return image }
-        let width = max(1, (image.width * detectionLongEdge + longest / 2) / longest)
-        let height = max(1, (image.height * detectionLongEdge + longest / 2) / longest)
-        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
-            return image
-        }
-        context.interpolationQuality = .high
-        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-        return context.makeImage() ?? image
-    }
+    /// The long edge, in pixels, of every image subject detection sees, so detection gets the same
+    /// size of input whether it is given a preview or an original.
+    static let detectionLongEdge = 512
 
     /// The photo's pixel size once its EXIF orientation is applied, read from its header.
     static func uprightSize(at url: URL) -> CGSize? {
@@ -224,14 +284,14 @@ extension Collage {
     /// the photo cropped to fill the frame inside it, turned by its rotation; then the title card
     /// above them, carrying the title and subtitle.
     static func draw(_ images: [CGImage], layout: CollageLayout, size: CGSize, dpi: Int?,
-                     title: String = "", subtitle: String = "") throws -> Data {
+                     plan: LayoutPlan) throws -> Data {
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(data: nil, width: Int(size.width), height: Int(size.height),
                                       bitsPerComponent: 8, bytesPerRow: 0, space: space,
                                       bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
             throw RenderError.cannotDraw
         }
-        context.setFillColor(red: paper.red, green: paper.green, blue: paper.blue, alpha: 1)
+        context.setFillColor(paper.cgColor)
         context.fill(CGRect(origin: .zero, size: size))
         context.interpolationQuality = .high
         for (image, placement) in zip(images, layout.photos).sorted(by: { $0.1.zIndex < $1.1.zIndex }) {
@@ -241,7 +301,7 @@ extension Collage {
             context.rotate(by: placement.rotation)
             let print = CGRect(x: -frame.width / 2, y: -frame.height / 2, width: frame.width, height: frame.height)
             if placement.border > 0 {
-                context.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+                context.setFillColor(RGBColor.white.cgColor)
                 context.fill(print)
             }
             let local = print.insetBy(dx: placement.border, dy: placement.border)
@@ -252,9 +312,9 @@ extension Collage {
                                            width: drawn.width, height: drawn.height))
             context.restoreGState()
         }
-        context.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+        context.setFillColor(RGBColor.white.cgColor)
         context.fill(layout.titleCard)
-        drawTitleText(title: title, subtitle: subtitle, in: layout.titleCard, context: context)
+        drawTitleText(for: plan, in: layout.titleCard, context: context)
         guard let raster = context.makeImage() else { throw RenderError.cannotDraw }
         return try JPEG.encode(raster, dpi: dpi)
     }
