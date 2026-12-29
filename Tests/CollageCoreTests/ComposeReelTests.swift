@@ -45,11 +45,14 @@ private final class ReelWork {
         try ReelInvocation(line.split(separator: " ").map(String.init), workingDirectory: folder)
     }
 
-    func request(_ line: String) throws -> ReelRequest {
-        guard case .compose(let request) = try parse(line) else {
+    /// The request a command line parses to, finding subjects with `detectSubjects` (none by default,
+    /// so crops stay centred and Vision never runs in tests).
+    func request(_ line: String, detectSubjects: @escaping SubjectDetector = noSubjects) throws -> ReelRequest {
+        guard case .compose(var request) = try parse(line) else {
             Issue.record("expected a compose request for \(line)")
             throw CancellationError()
         }
+        request.detectSubjects = detectSubjects
         return request
     }
 }
@@ -142,26 +145,66 @@ private final class ReelWork {
         #expect(json.contains(#""duration":1"#))
     }
 
-    @Test func eachClipIsScaledAndCroppedToFillTheCanvasAroundItsCentre() async throws {
+    @Test func aClipCloseToTheCanvasShapeIsCroppedToFillItAroundItsSubject() async throws {
+        let work = try ReelWork()
+        // A 3:4 clip, close to the portrait canvas, in quarters: red, green, green, blue.
+        try await work.clip("a.mov", width: 240, height: 320, seconds: 1, bands: [.red, .green, .green, .blue])
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"}]"#)
+        try work.edit([("A", 0, 1)])
+        let line = "--output reel.mp4 --edit-from edit.json --inputs clips.json"
+        func reel(subject: CGRect?) async throws -> ReelReader {
+            ReelReader(try await work.request(line, detectSubjects: { _ in SubjectBoxes(subject: subject) }).run().output)
+        }
+
+        // With nothing found, the crop keeps the centre: three quarters of the width, from 1/8 to 7/8.
+        let centred = try await reel(subject: nil)
+        #expect(try await centred.color(at: 0.5, x: 0.05, y: 0.5).matches(.red))
+        #expect(try await centred.color(at: 0.5, x: 0.95, y: 0.5).matches(.blue))
+        for y in [0.02, 0.98] { #expect(try await centred.color(at: 0.5, x: 0.5, y: y).matches(.green)) }
+
+        // A subject at the left edge moves the crop as far left as the clip allows, dropping the blue.
+        let left = try await reel(subject: CGRect(x: 0, y: 0.4, width: 0.2, height: 0.2))
+        #expect(try await left.color(at: 0.5, x: 0.05, y: 0.5).matches(.red))
+        #expect(try await left.color(at: 0.5, x: 0.95, y: 0.5).matches(.green))
+
+        // One at the right edge drops the red instead.
+        let right = try await reel(subject: CGRect(x: 0.85, y: 0.4, width: 0.15, height: 0.2))
+        #expect(try await right.color(at: 0.5, x: 0.05, y: 0.5).matches(.green))
+        #expect(try await right.color(at: 0.5, x: 0.95, y: 0.5).matches(.blue))
+    }
+
+    @Test func aClipFarFromTheCanvasShapeIsShownWholeOverABlurredFillWithNoBlackBars() async throws {
         let work = try ReelWork()
         // A wide clip in thirds: red, green, blue.
         try await work.clip("a.mov", width: 480, height: 160, seconds: 1, bands: [.red, .green, .blue])
         try work.write("clips.json", #"[{"id":"A","path":"a.mov"}]"#)
         try work.edit([("A", 0, 1)])
+        // A subject is never asked for: nothing is cropped.
+        let line = "--output p.mp4 --edit-from edit.json --inputs clips.json"
+        let portrait = ReelReader(try await work.request(line, detectSubjects: { _ in
+            Issue.record("a clip drawn whole needs no subject")
+            return .none
+        }).run().output)
 
-        // On the portrait canvas only the middle of the clip shows, filling the frame.
-        let portrait = ReelReader(try await work.request("--output p.mp4 --edit-from edit.json --inputs clips.json").run().output)
+        // The whole clip across the middle of the portrait canvas...
+        #expect(try await portrait.color(at: 0.5, x: 0.05, y: 0.5).matches(.red))
+        #expect(try await portrait.color(at: 0.5, x: 0.5, y: 0.5).matches(.green))
+        #expect(try await portrait.color(at: 0.5, x: 0.95, y: 0.5).matches(.blue))
+        // ...over an enlarged copy of its middle above and below it, where bars would be.
         for x in [0.05, 0.5, 0.95] {
-            for y in [0.05, 0.5, 0.95] { #expect(try await portrait.color(at: 0.5, x: x, y: y).matches(.green)) }
+            for y in [0.05, 0.3, 0.7, 0.95] { #expect(try await portrait.color(at: 0.5, x: x, y: y).matches(.green)) }
         }
 
-        // On a landscape canvas, more of the clip shows: still filling it, still centred.
+        // A tall clip on a landscape canvas: whole in the middle, its enlarged copy at the sides.
+        try await work.clip("b.mov", width: 160, height: 480, seconds: 1, bands: [.red, .green, .blue])
+        try work.write("tall.json", #"[{"id":"A","path":"b.mov"}]"#)
         let landscape = ReelReader(try await work.request(
-            "--output l.mp4 --edit-from edit.json --inputs clips.json --canvas landscape").run().output)
-        #expect(try await landscape.size() == CGSize(width: 1920, height: 1080))
-        #expect(try await landscape.color(at: 0.5, x: 0.02, y: 0.05).matches(.red))
-        #expect(try await landscape.color(at: 0.5, x: 0.5, y: 0.95).matches(.green))
-        #expect(try await landscape.color(at: 0.5, x: 0.98, y: 0.5).matches(.blue))
+            "--output l.mp4 --edit-from edit.json --inputs tall.json --canvas landscape").run().output)
+        #expect(try await landscape.color(at: 0.5, x: 0.45, y: 0.5).matches(.red))
+        #expect(try await landscape.color(at: 0.5, x: 0.55, y: 0.5).matches(.blue))
+        for (x, color) in [(0.05, RGB.red), (0.95, RGB.blue)] {
+            for y in [0.05, 0.5, 0.95] { #expect(try await landscape.color(at: 0.5, x: x, y: y).matches(color)) }
+        }
     }
 
     @Test func qualityAndCanvasOptionsOverrideTheEditFile() async throws {

@@ -18,22 +18,70 @@ public struct ReelSegment: Equatable, Sendable {
 }
 
 /// Draws one clip's upright frame onto a canvas of the given size, returning an image whose extent
-/// is the canvas (origin at zero). Replaceable: subject-aware crops and blurred backgrounds go here.
-public typealias ReelFit = @Sendable (_ segment: ReelSegment, _ frame: CIImage, _ canvas: CGSize) -> CIImage
+/// is the canvas (origin at zero). `subject` is the box, in unit coordinates of the upright frame
+/// (origin bottom-left), that a crop should aim at; nil when nothing was found or none was looked for.
+public typealias ReelFit = @Sendable (_ segment: ReelSegment, _ frame: CIImage, _ canvas: CGSize,
+                                      _ subject: CGRect?) -> CIImage
 
 /// Draws over a composed canvas-sized frame, `time` seconds into the reel. The title goes here.
 public typealias ReelOverlay = @Sendable (_ frame: CIImage, _ time: Double) -> CIImage
 
 public enum ReelFitting {
-    /// Scales the frame to cover the canvas and crops what overhangs, keeping the centre.
-    public static let cropToFill: ReelFit = { _, frame, canvas in
+    /// How far a clip's aspect ratio may be from the canvas's, as the larger of the two ratios
+    /// divided by the smaller, and still be cropped to fill it. Cropping such a clip keeps at least
+    /// two thirds of its width or height: a 3:4 or 4:3 clip on a 16:9 or 9:16 canvas (1.33) is
+    /// cropped, while a square clip on either (1.78), a 16:9 clip on a square canvas (1.78) and a
+    /// landscape clip on a portrait canvas or the reverse (3.16) are drawn whole over a blurred fill.
+    public static let cropToFillLimit: CGFloat = 1.5
+
+    /// Whether a clip of the given upright size is cropped to fill the canvas rather than drawn whole.
+    public static func cropsToFill(_ size: CGSize, canvas: CGSize) -> Bool {
+        guard size.width > 0, size.height > 0 else { return true }
+        let clip = size.width / size.height, frame = canvas.width / canvas.height
+        return max(clip, frame) / min(clip, frame) <= cropToFillLimit
+    }
+
+    /// Crops a clip close to the canvas's shape to fill it, centred on its subject; draws any other
+    /// whole, centred, over a blurred, enlarged copy of itself, so the canvas never shows bars.
+    public static let canvasFit: ReelFit = { _, frame, canvas, subject in
+        cropsToFill(frame.extent.size, canvas: canvas)
+            ? cropToFill(frame, canvas: canvas, subject: subject)
+            : wholeOverBlur(frame, canvas: canvas)
+    }
+
+    /// Scales the frame to cover the canvas and crops what overhangs, keeping the subject in view as
+    /// far as the frame's edges allow, the way the collage crops photos, or the centre without one.
+    public static func cropToFill(_ frame: CIImage, canvas: CGSize, subject: CGRect? = nil) -> CIImage {
         let extent = frame.extent
-        let scale = max(canvas.width / extent.width, canvas.height / extent.height)
-        let scaled = frame.transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY)
+        let crop = Collage.fillCrop(aspectRatio: extent.width / extent.height, frame: canvas, subject: subject)
+        let scale = canvas.width / (crop.width * extent.width)
+        let placed = frame.transformed(by: CGAffineTransform(translationX: -extent.minX - crop.minX * extent.width,
+                                                             y: -extent.minY - crop.minY * extent.height)
             .concatenating(CGAffineTransform(scaleX: scale, y: scale)))
-        let offset = CGAffineTransform(translationX: (canvas.width - scaled.extent.width) / 2,
-                                       y: (canvas.height - scaled.extent.height) / 2)
-        return scaled.transformed(by: offset).cropped(to: CGRect(origin: .zero, size: canvas))
+        return placed.cropped(to: CGRect(origin: .zero, size: canvas))
+    }
+
+    /// The blur's radius as a fraction of the canvas's long edge, so drafts and finals look alike.
+    static let blurRadius: CGFloat = 0.03
+
+    /// The whole frame, scaled to fit inside the canvas and centred, over a copy scaled to cover it
+    /// and blurred.
+    public static func wholeOverBlur(_ frame: CIImage, canvas: CGSize) -> CIImage {
+        let extent = frame.extent
+        let origin = frame.transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY))
+        func centred(scale: CGFloat) -> CIImage {
+            let scaled = origin.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+            return scaled.transformed(by: CGAffineTransform(translationX: (canvas.width - scaled.extent.width) / 2,
+                                                            y: (canvas.height - scaled.extent.height) / 2))
+        }
+        let bounds = CGRect(origin: .zero, size: canvas)
+        let cover = max(canvas.width / extent.width, canvas.height / extent.height)
+        let fit = min(canvas.width / extent.width, canvas.height / extent.height)
+        // Clamped before blurring, so the blur draws no dark fringe in from the copy's edges.
+        let background = centred(scale: cover).clampedToExtent()
+            .applyingGaussianBlur(sigma: blurRadius * max(canvas.width, canvas.height))
+            .cropped(to: bounds)
+        return centred(scale: fit).composited(over: background).cropped(to: bounds)
     }
 }
 
@@ -89,8 +137,13 @@ enum ReelRender {
         var duration: Double
     }
 
+    /// Every clip that `ReelFitting.cropsToFill` the canvas has one frame, from the middle of its
+    /// segment, passed to `detectSubjects`, at most `Collage.detectionLongEdge` pixels on its
+    /// long edge; its crop aims at that subject for the whole segment, so the framing holds steady.
+    /// Drafts and finals both render here, so they fit clips alike.
     static func render(_ segments: [ReelSegment], to output: URL, size: PixelSize,
-                       fit: @escaping ReelFit = ReelFitting.cropToFill,
+                       fit: @escaping ReelFit = ReelFitting.canvasFit,
+                       detectSubjects: @escaping SubjectDetector = { VisionSubjects.detect(in: $0) },
                        overlay: ReelOverlay? = nil) async throws -> Outcome {
         let composition = AVMutableComposition()
         guard let video = composition.addMutableTrack(withMediaType: .video,
@@ -111,7 +164,8 @@ enum ReelRender {
             let asset = AVURLAsset(url: segment.file)
             guard let source = try? await asset.loadTracks(withMediaType: .video).first,
                   let length = try? await asset.load(.duration),
-                  let transform = try? await source.load(.preferredTransform) else {
+                  let transform = try? await source.load(.preferredTransform),
+                  let natural = try? await source.load(.naturalSize) else {
                 notUsed.append(.unreadable(segment.id))
                 continue
             }
@@ -138,8 +192,14 @@ enum ReelRender {
                 fades.setVolumeRamp(fromStartVolume: 1, toEndVolume: 0,
                                     timeRange: CMTimeRange(start: placed.end - fade, duration: fade))
             }
+            let upright = natural.applying(transform)
+            var subject: CGRect?
+            if ReelFitting.cropsToFill(CGSize(width: abs(upright.width), height: abs(upright.height)), canvas: canvas) {
+                subject = await self.subject(of: asset, at: (range.start + range.end).seconds / 2, detect: detectSubjects)
+            }
             instructions.append(ReelInstruction(timeRange: placed, trackID: video.trackID, segment: segment,
-                                                transform: transform, canvas: canvas, fit: fit, overlay: overlay))
+                                                transform: transform, canvas: canvas, subject: subject, fit: fit,
+                                                overlay: overlay))
             used.append(segment)
             cursor = placed.end
         }
@@ -173,6 +233,25 @@ enum ReelRender {
         return Outcome(used: used, notUsed: notUsed, duration: cursor.seconds)
     }
 
+    /// The subject box of the clip's upright frame at `seconds`, or nil when the frame cannot be read
+    /// or nothing is found. Detection runs on a queue of its own: Vision blocks its thread while it
+    /// works, and must not hold up a thread of Swift's concurrency pool.
+    private static func subject(of asset: AVURLAsset, at seconds: Double,
+                                detect: @escaping SubjectDetector) async -> CGRect? {
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        let edge = CGFloat(Collage.detectionLongEdge)
+        generator.maximumSize = CGSize(width: edge, height: edge)
+        guard let frame = try? await generator.image(at: CMTime(seconds: seconds, preferredTimescale: 600)).image else {
+            return nil
+        }
+        return await withCheckedContinuation { (done: CheckedContinuation<CGRect?, Never>) in
+            detectionQueue.async { done.resume(returning: detect(frame).subject) }
+        }
+    }
+
+    private static let detectionQueue = DispatchQueue(label: "compose-reel.subjects")
+
     private static func export(_ session: AVAssetExportSession, to output: URL) async throws {
         if #available(macOS 15, *) {
             do {
@@ -205,17 +284,20 @@ final class ReelInstruction: NSObject, AVVideoCompositionInstructionProtocol, @u
     let segment: ReelSegment
     let transform: CGAffineTransform
     let canvas: CGSize
+    /// Where the crop aims, in unit coordinates of the upright frame.
+    let subject: CGRect?
     let fit: ReelFit
     let overlay: ReelOverlay?
 
     init(timeRange: CMTimeRange, trackID: CMPersistentTrackID, segment: ReelSegment, transform: CGAffineTransform,
-         canvas: CGSize, fit: @escaping ReelFit, overlay: ReelOverlay?) {
+         canvas: CGSize, subject: CGRect?, fit: @escaping ReelFit, overlay: ReelOverlay?) {
         self.timeRange = timeRange
         self.trackID = trackID
         requiredSourceTrackIDs = [NSNumber(value: trackID)]
         self.segment = segment
         self.transform = transform
         self.canvas = canvas
+        self.subject = subject
         self.fit = fit
         self.overlay = overlay
     }
@@ -232,7 +314,7 @@ final class ReelInstruction: NSObject, AVVideoCompositionInstructionProtocol, @u
     /// The finished canvas for one source frame at `time` seconds into the reel.
     func draw(_ frame: CIImage, at time: Double) -> CIImage {
         let black = CIImage(color: .black).cropped(to: CGRect(origin: .zero, size: canvas))
-        var image = fit(segment, upright(frame), canvas).composited(over: black)
+        var image = fit(segment, upright(frame), canvas, subject).composited(over: black)
         if let overlay { image = overlay(image, time) }
         return image.cropped(to: CGRect(origin: .zero, size: canvas))
     }
