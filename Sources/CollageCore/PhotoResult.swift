@@ -6,19 +6,23 @@ public enum PhotoDownload: Sendable {
     case preview
     /// The original file `photos export` copies.
     case original
+    /// The edited clip `photos export-clips` writes.
+    case clip
 
     public var idleTimeout: Duration {
         switch self {
         case .preview: return .seconds(30)
-        case .original: return .seconds(60)
+        case .original, .clip: return .seconds(60)
         }
     }
 }
 
-/// Why one photo in a `photos thumbnails` or `photos export` batch got no file.
+/// Why one item in a `photos thumbnails`, `photos export` or `photos export-clips` batch got no file.
 public enum PhotoFailure: Equatable, Sendable {
     case notFound
     case notAPhoto
+    /// A still image given to `photos export-clips`: it has no motion to export.
+    case notAClip
     case noOriginal
     /// Photos could not deliver the data; `detail` is its reason, when it gave one.
     case unavailable(detail: String? = nil)
@@ -30,6 +34,7 @@ public enum PhotoFailure: Equatable, Sendable {
         switch self {
         case .notFound: return "not_found"
         case .notAPhoto: return "not_a_photo"
+        case .notAClip: return "not_a_clip"
         case .noOriginal: return "no_original"
         case .unavailable: return "unavailable"
         case .timedOut: return "timed_out"
@@ -43,6 +48,9 @@ public enum PhotoFailure: Equatable, Sendable {
         case .notFound:
             return "No photo has this ID, or Photo Collage has only limited access to it. Use an ID printed by photos search."
         case .notAPhoto: return "This item is not a photo. Use an ID printed by photos search."
+        case .notAClip:
+            return "This item is a still photo with no motion to export. "
+                + "Use a video or Live Photo ID printed by photos search --media video,live."
         case .noOriginal: return "Photos has no original image file for this photo. Choose another photo."
         case .unavailable(let detail):
             return "The photo could not be loaded\(detail.map { " (\($0))" } ?? ""). "
