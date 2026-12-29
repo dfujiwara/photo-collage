@@ -37,8 +37,11 @@ public struct ReelPlan: Equatable, Sendable {
 /// rendered from.
 public struct ReelDraftRequest: Sendable {
     public static let defaultDuration = 45.0
+    /// The long edge of the preview MP4, in pixels, whatever the quality.
+    public static let previewLongEdge = 640
 
-    /// The draft's output path. The edit file is written beside it, named after the whole file name.
+    /// The draft's output path: the preview MP4. The edit file is written beside it, named after the
+    /// whole file name.
     public var output: URL
     /// The plan as read, with any --canvas and --quality applied.
     public var plan: ReelPlan
@@ -48,6 +51,13 @@ public struct ReelDraftRequest: Sendable {
     public var duration: Double
     /// Scores the moments of each clip whose segment the plan leaves to the draft.
     public var scoreSegments: SegmentScorer = { await VisionSegmentScorer.score($0, length: $1) }
+    /// Finds the subject a clip's crop aims at in the preview; on-device Vision unless replaced.
+    public var detectSubjects: SubjectDetector = { VisionSubjects.detect(in: $0) }
+
+    /// The preview MP4's dimensions: the canvas's shape, `previewLongEdge` pixels on the long edge.
+    public var previewSize: PixelSize {
+        reelPixelSize(canvas: plan.canvas, quality: plan.quality).scaled(toLongEdge: Self.previewLongEdge)
+    }
 
     /// The edit file beside the output: draft.mp4 gets draft.mp4.edit.json.
     public var edit: URL { output.appendingPathExtension("edit.json") }
@@ -119,10 +129,13 @@ public struct ReelDraftRequest: Sendable {
         } catch {
             throw CollageError.cannotWrite(edit.path)
         }
-        // The storyboard and preview MP4 of the draft are written here, from `record`.
+        // The preview renders the way the final reel will: the same fit, subjects and title.
+        let segments = record.clips.map { ReelSegment(id: $0.id, file: files[$0.id]!, start: $0.start, end: $0.end) }
+        _ = try await ReelRender.render(segments, to: output, size: previewSize, detectSubjects: detectSubjects,
+                                        overlay: ReelTitle.overlay(title: record.title, subtitle: record.subtitle))
         let total = choice.clips.reduce(0) { $0 + $1.duration }
-        return ReelDraftResult(edit: edit, duration: total, target: duration, used: choice.clips.count,
-                               notUsed: notUsed)
+        return ReelDraftResult(edit: edit, preview: output, duration: total, target: duration,
+                               used: choice.clips.count, notUsed: notUsed)
     }
 
     private static func length(of file: URL) async -> Double? {
@@ -137,6 +150,8 @@ public struct ReelDraftRequest: Sendable {
 public struct ReelDraftResult: Equatable {
     /// The edit file.
     public let edit: URL
+    /// The low-resolution preview MP4 of the reel the edit file describes, for the user to watch.
+    public let preview: URL
     /// The length of the reel the edit file describes, in seconds.
     public let duration: Double
     /// The --duration asked for.
@@ -149,20 +164,21 @@ public struct ReelDraftResult: Equatable {
     /// How many seconds short of the target the reel is, when there is not enough usable footage.
     public var shortfall: Double { max(0, ((target - duration) * 1000).rounded() / 1000) }
 
-    /// `{status, edit, duration, target, shortfall, used, notUsed}`.
+    /// `{status, edit, preview, duration, target, shortfall, used, notUsed}`.
     public func json() throws -> String {
         struct Result: Encodable {
             let status = "ok"
             let edit: String
+            let preview: String
             let duration: Double
             let target: Double
             let shortfall: Double
             let used: Int
             let notUsed: [ReelClipFailure]
 
-            enum CodingKeys: CodingKey { case status, edit, duration, target, shortfall, used, notUsed }
+            enum CodingKeys: CodingKey { case status, edit, preview, duration, target, shortfall, used, notUsed }
         }
-        return try JSONOutput.string(Result(edit: edit.path, duration: (duration * 1000).rounded() / 1000,
+        return try JSONOutput.string(Result(edit: edit.path, preview: preview.path, duration: (duration * 1000).rounded() / 1000,
                                             target: target, shortfall: shortfall, used: used, notUsed: notUsed))
     }
 

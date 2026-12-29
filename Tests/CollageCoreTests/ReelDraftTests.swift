@@ -33,6 +33,7 @@ extension ReelWork {
             throw CancellationError()
         }
         request.scoreSegments = scorer(scores)
+        request.detectSubjects = noSubjects
         return request
     }
 }
@@ -260,6 +261,28 @@ private func readEdit(_ url: URL) throws -> ReelEdit {
         try work.write("plan.json", plan)
         let line = "--draft --output d.mp4 --plan plan.json --inputs clips.json"
         #expect(message { _ = try work.parse(line) } == "Invalid --plan file plan.json: \(expected)")
+    }
+
+    @Test func aDraftWritesALowResolutionPreviewMP4OfTheEditFileAtItsOutput() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 6, bands: [.red], tone: false)
+        try await work.clip("b.mov", seconds: 6, bands: [.blue], tone: false)
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"}]"#)
+        try work.plan([("B", 1, 3.5), ("A", nil, nil)], quality: 2160)
+
+        let result = try await work.draft("--draft --output draft.mp4 --plan plan.json --inputs clips.json --duration 5",
+                                          scores: ["a.mov": everywhere(0.5)]).run()
+
+        #expect(result.preview == work.file("draft.mp4"))
+        let preview = ReelReader(result.preview)
+        // Portrait, small whatever the quality: 640 pixels on the long edge.
+        #expect(try await preview.size() == CGSize(width: 360, height: 640))
+        #expect(abs(try await preview.duration - result.duration) < 0.1 && abs(result.duration - 5) < 0.01)
+        // The edit file's order: B, then A.
+        #expect(try await preview.color(at: 1, y: 0.1).matches(.blue))
+        #expect(try await preview.color(at: 4, y: 0.1).matches(.red))
+        let json = try result.json()
+        #expect(json.contains(#""preview":"\#(work.file("draft.mp4").path)""#), "\(json)")
     }
 
     @Test func helpDescribesTheDraft() {
