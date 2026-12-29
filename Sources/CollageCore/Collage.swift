@@ -130,7 +130,7 @@ public enum Collage {
     /// tilted and tucked over its neighbours and the featured photos, scattered around a strip beside
     /// the large area on the title card's side; the title card sits in the chosen corner and no print
     /// covers it. Overlap eases off as the count grows. With 1-3 photos every photo is featured; when
-    /// none is, the first one is. The seed fixes the tilts, overlap and offsets: the same photos and
+    /// none is, the first one is. No photos give a layout holding only the title card. The seed fixes the tilts, overlap and offsets: the same photos and
     /// seed always give the same placements.
     public static func layout(_ photos: [LayoutPhoto], canvas: CGSize, titleCorner: TitleCorner,
                               seed: Int = defaultSeed) -> CollageLayout {
@@ -176,7 +176,7 @@ public enum Collage {
         var random = SeededRandom(seed: seed)
         let scatter = Scatter(canvas: CGRect(origin: .zero, size: canvas), clearance: gap / 2, titleCard: titleCard,
                               overlap: overlap(forPrints: small.count), towardMain: stripEdge,
-                              largestArea: 0.9 * featured.map { frames[$0].width * frames[$0].height }.min()!)
+                              largestArea: 0.9 * (featured.map { frames[$0].width * frames[$0].height }.min() ?? 0))
         for (position, (index, cell)) in zip(small, cells).enumerated() {
             // A later print may fall back to its own cell, so no face may be placed there.
             let later = cells[(position + 1)...]

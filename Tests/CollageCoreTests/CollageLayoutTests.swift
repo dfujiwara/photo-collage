@@ -290,4 +290,11 @@ private func inside(_ point: CGPoint, _ placement: PhotoPlacement) -> Bool {
         let frames = layout.photos.map(\.frame) + [layout.titleCard]
         for i in frames.indices { for j in frames.indices where j > i { #expect(!frames[i].intersects(frames[j])) } }
     }
+
+    @Test(arguments: canvases)
+    func noPhotosGiveAnEmptyLayoutWithItsTitleCardOnTheCanvas(canvas: CGSize) {
+        let layout = Collage.layout([], canvas: canvas, titleCorner: .bottomLeft)
+        #expect(layout.photos.isEmpty)
+        #expect(CGRect(origin: .zero, size: canvas).contains(layout.titleCard) && !layout.titleCard.isEmpty)
+    }
 }
