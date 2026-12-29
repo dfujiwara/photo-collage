@@ -71,9 +71,10 @@ struct PhotosCommand {
             guard let members = photos.members(ofAlbum: album) else { fail(Album.unknown(album).message) }
             albumMembers = members
         }
-        let results = request.results(photos.fetch(in: request.window).candidates, albumMembers: albumMembers)
+        let results = request.results(photos.fetch(in: request.window, media: request.media),
+                                      albumMembers: albumMembers)
         do {
-            print(try SearchRequest.json(results))
+            print(try SearchRequest.json(results, media: request.media))
         } catch {
             fail("Could not format the search results as JSON.")
         }

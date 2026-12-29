@@ -18,23 +18,54 @@ struct PhotosSource {
         }
     }
 
-    /// Images captured in the window, excluding hidden photos and screenshots. Read-only.
-    func fetch(in window: DateWindow) -> (candidates: [Candidate], assets: [String: PHAsset]) {
+    /// The items of the given kinds captured in the window, never hidden ones: images other than
+    /// screenshots as photos, videos, and Live Photos' motion. A Live Photo is listed once per kind
+    /// asked for. Read-only.
+    func fetch(in window: DateWindow, media: Set<MediaKind>) -> [Candidate] {
         let options = PHFetchOptions()
         options.includeHiddenAssets = false
         options.predicate = NSPredicate(format: "creationDate >= %@ AND creationDate < %@",
                                         window.start as NSDate, window.endExclusive as NSDate)
-        let result = PHAsset.fetchAssets(with: .image, options: options)
+        // Photos alone are fetched as before --media existed.
+        let result = media == [.photo] ? PHAsset.fetchAssets(with: .image, options: options)
+            : PHAsset.fetchAssets(with: options)
         var candidates: [Candidate] = []
-        var assets: [String: PHAsset] = [:]
         result.enumerateObjects { asset, _, _ in
-            guard !asset.mediaSubtypes.contains(.photoScreenshot), let date = asset.creationDate else { return }
-            let id = asset.localIdentifier
-            candidates.append(Candidate(id: id, date: date, favorite: asset.isFavorite,
-                                        width: asset.pixelWidth, height: asset.pixelHeight))
-            assets[id] = asset
+            guard let date = asset.creationDate else { return }
+            for kind in Self.kinds(of: asset) where media.contains(kind) {
+                candidates.append(Candidate(id: asset.localIdentifier, date: date, favorite: asset.isFavorite,
+                                            width: asset.pixelWidth, height: asset.pixelHeight,
+                                            kind: kind, duration: Self.duration(of: asset, as: kind)))
+            }
         }
-        return (candidates, assets)
+        return candidates
+    }
+
+    /// What `photos search` can list this asset as: a photo for an image other than a screenshot,
+    /// a video, and also a live clip for a Live Photo.
+    static func kinds(of asset: PHAsset) -> [MediaKind] {
+        switch asset.mediaType {
+        case .image:
+            guard !asset.mediaSubtypes.contains(.photoScreenshot) else { return [] }
+            return asset.mediaSubtypes.contains(.photoLive) ? [.photo, .live] : [.photo]
+        case .video:
+            return [.video]
+        default:
+            return []
+        }
+    }
+
+    /// A Live Photo's motion lasts about this long. PhotoKit reports no length for it without
+    /// loading the motion itself, which would be too slow for a search.
+    static let liveMotionSeconds = 3.0
+
+    /// The clip's length in seconds, or nil for a photo.
+    static func duration(of asset: PHAsset, as kind: MediaKind) -> Double? {
+        switch kind {
+        case .photo: return nil
+        case .video: return asset.duration
+        case .live: return asset.duration > 0 ? asset.duration : liveMotionSeconds
+        }
     }
 
     /// The user's albums (not smart albums), including those inside folders. Read-only.
@@ -51,12 +82,15 @@ struct PhotosSource {
         return (0..<albums.count).map { transform(albums.object(at: $0)) }
     }
 
-    /// The IDs of the searchable photos in the album with this local identifier, or nil if there is no such album.
+    /// The IDs of the items, other than hidden ones, in the album with this local identifier, or nil
+    /// if there is no such album. Search narrows them to the kinds asked for.
     func members(ofAlbum id: String) -> Set<String>? {
         guard let collection = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [id], options: nil)
             .firstObject else { return nil }
+        let options = PHFetchOptions()
+        options.includeHiddenAssets = false
         var ids: Set<String> = []
-        PHAsset.fetchAssets(in: collection, options: Self.searchable()).enumerateObjects { asset, _, _ in
+        PHAsset.fetchAssets(in: collection, options: options).enumerateObjects { asset, _, _ in
             ids.insert(asset.localIdentifier)
         }
         return ids

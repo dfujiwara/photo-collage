@@ -164,47 +164,59 @@ public struct SearchRequest {
     public let limit: Int?
     /// When set, only photos in the album with this local identifier.
     public let album: String?
+    /// Which kinds of item to list: still photos, clips, or both.
+    public let media: Set<MediaKind>
 
-    public init(window: DateWindow, favoritesOnly: Bool = false, limit: Int? = nil, album: String? = nil) {
+    public init(window: DateWindow, favoritesOnly: Bool = false, limit: Int? = nil, album: String? = nil,
+                media: Set<MediaKind> = [.photo]) {
         self.window = window
         self.favoritesOnly = favoritesOnly
         self.limit = limit
         self.album = album
+        self.media = media
     }
 
     /// The matching photos in date order. `albumMembers` holds the IDs of the photos in `album`, when set.
     public func results(_ candidates: [Candidate], albumMembers: Set<String>? = nil) -> [Candidate] {
         let matches = candidates.filter {
-            window.contains($0.date) && (!favoritesOnly || $0.favorite) && albumMembers?.contains($0.id) != false
+            media.contains($0.kind) && window.contains($0.date) && (!favoritesOnly || $0.favorite)
+                && albumMembers?.contains($0.id) != false
         }
         guard let limit else { return matches.sorted(by: Candidate.byDate) }
         return CandidatePool.sample(matches, in: window, limit: limit)
     }
 
     /// The results as printed by `photos search`: `[{id, date, width, height, favorite}]`,
-    /// with `date` as YYYY-MM-DD in the given (local) calendar.
-    public static func json(_ results: [Candidate], timeZone: TimeZone = .current) throws -> String {
+    /// with `date` as YYYY-MM-DD in the given (local) calendar. When `media` is anything but photos
+    /// alone, every result also has `kind`, and each clip its `duration` in seconds.
+    public static func json(_ results: [Candidate], media: Set<MediaKind> = [.photo],
+                            timeZone: TimeZone = .current) throws -> String {
         struct Result: Encodable {
             let id: String
             let date: String
             let width: Int
             let height: Int
             let favorite: Bool
+            let kind: MediaKind?
+            let duration: Double?
         }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.calendar = Calendar(identifier: .gregorian)
         formatter.timeZone = timeZone
         formatter.dateFormat = "yyyy-MM-dd"
+        // Photos alone print exactly as before --media existed, which the collage skill relies on.
+        let showKind = media != [.photo]
         return try JSONOutput.string(results.map {
             Result(id: $0.id, date: formatter.string(from: $0.date), width: $0.width, height: $0.height,
-                   favorite: $0.favorite)
+                   favorite: $0.favorite, kind: showKind ? $0.kind : nil,
+                   duration: showKind && $0.kind.isClip ? $0.duration : nil)
         })
     }
 
     init(_ tokens: [String], timeZone: TimeZone) throws {
         let options = try Options(tokens, command: "search", flags: ["--favorites"],
-                                  values: ["--from", "--to", "--year", "--limit", "--album"])
+                                  values: ["--from", "--to", "--year", "--limit", "--album", "--media"])
         let from = options.values["--from"], to = options.values["--to"], year = options.values["--year"]
         let window: DateWindow
         switch (year, from, to) {
@@ -224,7 +236,16 @@ public struct SearchRequest {
             }
             limit = value
         }
+        var media: Set<MediaKind> = [.photo]
+        if let list = options.values["--media"] {
+            media = try Set(list.split(separator: ",", omittingEmptySubsequences: false).map { name in
+                guard let kind = MediaKind(rawValue: String(name)) else {
+                    throw UsageError("Use photo, video or live, separated by commas, for --media.")
+                }
+                return kind
+            })
+        }
         self.init(window: window, favoritesOnly: options.flags.contains("--favorites"), limit: limit,
-                  album: options.values["--album"])
+                  album: options.values["--album"], media: media)
     }
 }

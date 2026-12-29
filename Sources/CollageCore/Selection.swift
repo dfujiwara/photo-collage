@@ -44,23 +44,45 @@ public struct DateWindow {
     public func contains(_ date: Date) -> Bool { date >= start && date < endExclusive }
 }
 
+/// What a library item is used as: a still photo, or a clip (a video, or a Live Photo's motion).
+/// A Live Photo is both a `photo` (its still) and a `live` clip (its motion).
+public enum MediaKind: String, CaseIterable, Encodable, Sendable {
+    case photo
+    case video
+    case live
+
+    public var isClip: Bool { self != .photo }
+
+    var order: Int { Self.allCases.firstIndex(of: self)! }
+}
+
 public struct Candidate: Encodable {
     public let id: String
     public let date: Date
     public let favorite: Bool
     public let width: Int
     public let height: Int
+    public let kind: MediaKind
+    /// A clip's length in seconds; nil for a photo.
+    public let duration: Double?
 
-    public init(id: String, date: Date, favorite: Bool = false, width: Int = 0, height: Int = 0) {
+    public init(id: String, date: Date, favorite: Bool = false, width: Int = 0, height: Int = 0,
+                kind: MediaKind = .photo, duration: Double? = nil) {
         self.id = id
         self.date = date
         self.favorite = favorite
         self.width = width
         self.height = height
+        self.kind = kind
+        self.duration = duration
     }
 
+    /// A Live Photo's still and its motion share an ID, so an ID and a kind together name one candidate.
+    var key: String { "\(kind.rawValue):\(id)" }
+
     public static func byDate(_ lhs: Candidate, _ rhs: Candidate) -> Bool {
-        lhs.date != rhs.date ? lhs.date < rhs.date : lhs.id < rhs.id
+        if lhs.date != rhs.date { return lhs.date < rhs.date }
+        return lhs.id != rhs.id ? lhs.id < rhs.id : lhs.kind.order < rhs.kind.order
     }
 }
 
@@ -75,7 +97,7 @@ public enum CandidatePool {
         var buckets = Array(repeating: [Candidate](), count: limit)
         var seen = Set<String>()
         for candidate in candidates where window.contains(candidate.date) {
-            guard seen.insert(candidate.id).inserted else { continue }
+            guard seen.insert(candidate.key).inserted else { continue }
             let offset = candidate.date.timeIntervalSince(window.start)
             buckets[min(limit - 1, Int(offset / width))].append(candidate)
         }
