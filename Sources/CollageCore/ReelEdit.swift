@@ -1,14 +1,11 @@
 import Foundation
 
-/// The output resolution of a reel, named by its short edge in pixels.
-public enum ReelQuality: Int, CaseIterable, Codable, Sendable {
-    case hd = 1080
-    case uhd = 2160
-}
+/// Written as its number, 1080 or 2160, in edit files and manifests.
+extension ClipQuality: Codable {}
 
 /// A reel's frame size in pixels: portrait 1080×1920, landscape 1920×1080 and square 1080×1080 at
 /// quality 1080, doubled at 2160.
-public func reelPixelSize(canvas: CollageCanvas, quality: ReelQuality) -> PixelSize {
+public func reelPixelSize(canvas: CollageCanvas, quality: ClipQuality) -> PixelSize {
     let short = quality.rawValue, long = quality.rawValue * 16 / 9
     switch canvas {
     case .portrait: return PixelSize(width: short, height: long)
@@ -41,11 +38,11 @@ public struct ReelEdit: Codable, Equatable, Sendable {
     public var title: String
     public var subtitle: String
     public var canvas: CollageCanvas
-    public var quality: ReelQuality
+    public var quality: ClipQuality
     public var clips: [Clip]
 
     public init(title: String, subtitle: String = "", canvas: CollageCanvas = .portrait,
-                quality: ReelQuality = .hd, clips: [Clip]) {
+                quality: ClipQuality = .hd1080, clips: [Clip]) {
         self.title = title
         self.subtitle = subtitle
         self.canvas = canvas
@@ -104,13 +101,13 @@ public struct ReelEdit: Codable, Equatable, Sendable {
         }
         self.init(title: title, subtitle: fields.subtitle ?? "",
                   canvas: try LayoutPlan.choice(fields.canvas, default: .portrait, for: "canvas"),
-                  quality: try Self.quality(fields.quality.map(String.init), default: .hd, for: "quality"),
+                  quality: try Self.quality(fields.quality.map(String.init), default: .hd1080, for: "quality"),
                   clips: clips)
     }
 
-    static func quality(_ value: String?, default fallback: ReelQuality, for name: String) throws -> ReelQuality {
+    static func quality(_ value: String?, default fallback: ClipQuality, for name: String) throws -> ClipQuality {
         guard let value else { return fallback }
-        guard let number = Int(value), let quality = ReelQuality(rawValue: number) else {
+        guard let number = Int(value), let quality = ClipQuality(rawValue: number) else {
             throw UsageError("\(name) must be one of: 1080, 2160.")
         }
         return quality
@@ -134,7 +131,7 @@ public struct ReelManifest: Codable, Equatable, Sendable {
     public var title: String
     public var subtitle: String
     public var canvas: CollageCanvas
-    public var quality: ReelQuality
+    public var quality: ClipQuality
     public var clips: [Clip]
 
     public static func read(from file: URL) throws -> ReelManifest {

@@ -127,7 +127,7 @@ private final class ReelWork {
         let manifest = try ReelManifest.read(from: result.manifest)
         #expect(manifest.version == 1)
         #expect(manifest.title == "Spring" && manifest.subtitle == "April 2026")
-        #expect(manifest.canvas == .square && manifest.quality == .hd)
+        #expect(manifest.canvas == .square && manifest.quality == .hd1080)
         #expect(text.contains(#""quality" : 1080"#) && text.contains(#""canvas" : "square""#))
         #expect(manifest.clips.map(\.id) == ["B", "A"])
         #expect(manifest.clips.map(\.start) == [0.25, 0] && manifest.clips.map(\.end) == [0.75, 0.5])
@@ -170,11 +170,11 @@ private final class ReelWork {
         try work.write("clips.json", #"[{"id":"A","path":"a.mov"}]"#)
         try work.edit([("A", 0, 0.5)], canvas: "landscape", quality: 1080)
         let request = try work.request("--output r.mp4 --edit-from edit.json --inputs clips.json --canvas square --quality 2160")
-        #expect(request.edit.canvas == .square && request.edit.quality == .uhd)
+        #expect(request.edit.canvas == .square && request.edit.quality == .uhd2160)
         let result = try await request.run()
         #expect(result.width == 2160 && result.height == 2160)
         #expect(try await ReelReader(result.output).size() == CGSize(width: 2160, height: 2160))
-        #expect(try ReelManifest.read(from: result.manifest).quality == .uhd)
+        #expect(try ReelManifest.read(from: result.manifest).quality == .uhd2160)
 
         // An edit file at 2160 doubles the portrait canvas; leaving out canvas and quality gives 1080 portrait.
         try work.edit([("A", 0, 0.5)], canvas: "portrait", quality: 2160, name: "uhd.json")

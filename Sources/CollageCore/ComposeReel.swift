@@ -25,7 +25,7 @@ public enum ReelInvocation {
 
         Options:
           --edit-from <edit.json>             the edit file
-          --inputs <clips.json>               the JSON printed when the clips were exported
+          --inputs <clips.json>               the JSON printed by `photos export-clips`
                                               ([{id, path} | {id, error}]), or an array of
                                               {"file": "...", "photoID": "..."}. Its files must be for
                                               exactly the edit file's clip IDs
