@@ -96,13 +96,13 @@ extension Collage {
                               largestArea: 0.9 * (featured.map { frames[$0].width * frames[$0].height }.min() ?? 0))
         for (position, (index, cell)) in zip(small, cells).enumerated() {
             // A later print may fall back to its own cell, so no face may be placed there.
-            let later = cells[(position + 1)...]
+            let laterCells = cells[(position + 1)...]
             placements[index] = scatter.place(cell, random: &random) { frame, rotation in
                 let candidate = placement(index, frame: frame, rotation: rotation)
                 let outline = Self.outline(of: candidate)
                 guard !covered.contains(where: outline.intersects) else { return nil }
                 let faces = faceBoxes(photos[index].faces, in: candidate)
-                guard !faces.contains(where: { face in later.contains(where: face.intersects) }) else { return nil }
+                guard !faces.contains(where: { face in laterCells.contains(where: face.intersects) }) else { return nil }
                 return candidate
             } ?? placement(index, frame: cell, rotation: 0)
             covered += faceBoxes(photos[index].faces, in: placements[index])
@@ -131,9 +131,7 @@ extension Collage {
         return faces.compactMap { face in
             let visible = face.intersection(crop)
             guard !visible.isNull, !visible.isEmpty else { return nil }
-            let corners = [CGPoint(x: visible.minX, y: visible.minY), CGPoint(x: visible.maxX, y: visible.minY),
-                           CGPoint(x: visible.minX, y: visible.maxY), CGPoint(x: visible.maxX, y: visible.maxY)]
-            return boundingBox(corners.map { point in
+            return boundingBox(corners(of: visible).map { point in
                 CGPoint(x: image.minX + (point.x - crop.minX) / crop.width * image.width,
                         y: image.minY + (point.y - crop.minY) / crop.height * image.height)
             }, turnedBy: placement.rotation, about: CGPoint(x: frame.midX, y: frame.midY))
@@ -142,17 +140,21 @@ extension Collage {
 
     /// The axis-aligned box around a placement's turned frame.
     static func outline(of placement: PhotoPlacement) -> CGRect {
-        let f = placement.frame
-        return boundingBox([CGPoint(x: f.minX, y: f.minY), CGPoint(x: f.maxX, y: f.minY),
-                            CGPoint(x: f.minX, y: f.maxY), CGPoint(x: f.maxX, y: f.maxY)],
-                           turnedBy: placement.rotation, about: CGPoint(x: f.midX, y: f.midY))
+        let frame = placement.frame
+        return boundingBox(corners(of: frame), turnedBy: placement.rotation,
+                           about: CGPoint(x: frame.midX, y: frame.midY))
+    }
+
+    private static func corners(of rect: CGRect) -> [CGPoint] {
+        [CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.minY),
+         CGPoint(x: rect.minX, y: rect.maxY), CGPoint(x: rect.maxX, y: rect.maxY)]
     }
 
     private static func boundingBox(_ points: [CGPoint], turnedBy angle: CGFloat, about centre: CGPoint) -> CGRect {
-        let (c, s) = (cos(angle), sin(angle))
+        let (cosine, sine) = (cos(angle), sin(angle))
         let turned = points.map { p in
-            CGPoint(x: centre.x + (p.x - centre.x) * c - (p.y - centre.y) * s,
-                    y: centre.y + (p.x - centre.x) * s + (p.y - centre.y) * c)
+            CGPoint(x: centre.x + (p.x - centre.x) * cosine - (p.y - centre.y) * sine,
+                    y: centre.y + (p.x - centre.x) * sine + (p.y - centre.y) * cosine)
         }
         let xs = turned.map(\.x), ys = turned.map(\.y)
         return CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
@@ -255,8 +257,8 @@ private struct Scatter {
         let shift = overlap * 0.5 * random.unit()
         let jitter = CGVector(dx: (random.unit() * 2 - 1) * 0.05, dy: (random.unit() * 2 - 1) * 0.05)
 
-        let cap = (largestArea / (cell.width * cell.height)).squareRoot()
-        var scale = max(1, min(1 + growth, cap))
+        let maxScale = (largestArea / (cell.width * cell.height)).squareRoot()
+        var scale = max(1, min(1 + growth, maxScale))
         var centre = CGPoint(x: cell.midX + jitter.dx * cell.width, y: cell.midY + jitter.dy * cell.height)
         switch towardMain {
         case .minXEdge: centre.x += shift * cell.width
@@ -283,27 +285,27 @@ private struct Scatter {
                            height: size.width * abs(sin(rotation)) + size.height * abs(cos(rotation)))
         let room = canvas.insetBy(dx: clearance, dy: clearance)
         guard reach.width <= room.width, reach.height <= room.height else { return nil }
-        func clamp(_ c: CGPoint) -> CGPoint {
-            CGPoint(x: min(max(c.x, room.minX + reach.width / 2), room.maxX - reach.width / 2),
-                    y: min(max(c.y, room.minY + reach.height / 2), room.maxY - reach.height / 2))
+        func clamp(_ middle: CGPoint) -> CGPoint {
+            CGPoint(x: min(max(middle.x, room.minX + reach.width / 2), room.maxX - reach.width / 2),
+                    y: min(max(middle.y, room.minY + reach.height / 2), room.maxY - reach.height / 2))
         }
-        func outline(_ c: CGPoint) -> CGRect {
-            CGRect(x: c.x - reach.width / 2, y: c.y - reach.height / 2, width: reach.width, height: reach.height)
+        func outline(_ middle: CGPoint) -> CGRect {
+            CGRect(x: middle.x - reach.width / 2, y: middle.y - reach.height / 2, width: reach.width, height: reach.height)
         }
-        var c = clamp(centre)
+        var middle = clamp(centre)
         let card = titleCard.insetBy(dx: -clearance, dy: -clearance)
-        let box = outline(c)
+        let box = outline(middle)
         if box.intersects(card) {
             // Move off the card the shorter way, horizontally or vertically.
             let dx = box.midX > card.midX ? card.maxX - box.minX : card.minX - box.maxX
             let dy = box.midY > card.midY ? card.maxY - box.minY : card.minY - box.maxY
-            if abs(dx) < abs(dy) { c.x += dx } else { c.y += dy }
-            c = clamp(c)
+            if abs(dx) < abs(dy) { middle.x += dx } else { middle.y += dy }
+            middle = clamp(middle)
             // A print pushed flush against the card's clearance counts as clear, at every canvas size.
             let slack = clearance / 100
-            if outline(c).intersects(card.insetBy(dx: slack, dy: slack)) { return nil }
+            if outline(middle).intersects(card.insetBy(dx: slack, dy: slack)) { return nil }
         }
-        return CGRect(x: c.x - size.width / 2, y: c.y - size.height / 2, width: size.width, height: size.height)
+        return CGRect(x: middle.x - size.width / 2, y: middle.y - size.height / 2, width: size.width, height: size.height)
     }
 }
 

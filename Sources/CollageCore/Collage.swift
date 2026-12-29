@@ -25,6 +25,13 @@ public enum PrintSize: String, CaseIterable, Codable, Sendable {
 public struct PixelSize: Equatable, Sendable {
     public let width: Int
     public let height: Int
+
+    /// The same shape with its long edge `longEdge` pixels, each edge rounded to the nearest pixel.
+    func scaled(toLongEdge longEdge: Int) -> PixelSize {
+        let long = max(width, height)
+        func scaled(_ edge: Int) -> Int { max(1, (edge * longEdge + long / 2) / long) }
+        return PixelSize(width: scaled(width), height: scaled(height))
+    }
 }
 
 /// The page a collage is drawn on: its shape and its physical print size.
@@ -52,12 +59,7 @@ public struct CollageSettings: Codable, Equatable, Sendable {
     public static let draftLongEdge = 1024
 
     /// A draft's dimensions: the canvas's shape, 1024 pixels on the long edge.
-    public var draftPixelSize: PixelSize {
-        let full = pixelSize
-        let long = max(full.width, full.height)
-        func scaled(_ edge: Int) -> Int { (edge * Self.draftLongEdge + long / 2) / long }
-        return PixelSize(width: scaled(full.width), height: scaled(full.height))
-    }
+    public var draftPixelSize: PixelSize { pixelSize.scaled(toLongEdge: Self.draftLongEdge) }
 }
 
 /// The canvas corner that holds the title card.

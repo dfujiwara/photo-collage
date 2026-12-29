@@ -31,7 +31,7 @@ public struct LayoutPlan: Codable, Equatable, Sendable {
     /// Parses and checks a plan file. Every problem is a `UsageError` saying what to fix.
     /// `subtitle`, `canvas` and `printSize` may be left out (empty, landscape, 12x8).
     public init(json data: Data) throws {
-        struct Loose: Decodable {
+        struct Fields: Decodable {
             let title: String?
             let subtitle: String?
             let canvas: String?
@@ -40,19 +40,19 @@ public struct LayoutPlan: Codable, Equatable, Sendable {
             let featured: [String]?
             let titleCorner: String?
         }
-        guard let loose = try? JSONDecoder().decode(Loose.self, from: data) else {
+        guard let fields = try? JSONDecoder().decode(Fields.self, from: data) else {
             throw UsageError("The plan must be a JSON object: {title, subtitle, canvas, printSize, order, featured, "
                              + "titleCorner}, with order and featured as arrays of Photos IDs.")
         }
-        guard let title = loose.title else { throw UsageError("The plan needs a title.") }
-        guard let order = loose.order else { throw UsageError("The plan needs an order: the photo IDs in reading order.") }
-        guard let featured = loose.featured else { throw UsageError("The plan needs featured: 1 to 3 IDs from its order.") }
-        guard let corner = loose.titleCorner else {
+        guard let title = fields.title else { throw UsageError("The plan needs a title.") }
+        guard let order = fields.order else { throw UsageError("The plan needs an order: the photo IDs in reading order.") }
+        guard let featured = fields.featured else { throw UsageError("The plan needs featured: 1 to 3 IDs from its order.") }
+        guard let corner = fields.titleCorner else {
             throw UsageError("The plan needs a titleCorner: \(Self.choices(TitleCorner.self)).")
         }
-        self.init(title: title, subtitle: loose.subtitle ?? "",
-                  canvas: try Self.choice(loose.canvas, default: .landscape, for: "canvas"),
-                  printSize: try Self.choice(loose.printSize, default: .size12x8, for: "printSize"),
+        self.init(title: title, subtitle: fields.subtitle ?? "",
+                  canvas: try Self.choice(fields.canvas, default: .landscape, for: "canvas"),
+                  printSize: try Self.choice(fields.printSize, default: .size12x8, for: "printSize"),
                   order: order, featured: featured,
                   titleCorner: try Self.choice(corner, default: .topLeft, for: "titleCorner"))
         try validate()
