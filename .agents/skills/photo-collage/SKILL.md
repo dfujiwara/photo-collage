@@ -3,24 +3,25 @@ name: photo-collage
 description: Create a high-resolution JPEG or printable PDF collage from the user's Apple Photos or iCloud Photos library. Use when asked to make a collage from photos taken during a date, date range, year, weekend, or other time period, optionally from an album or favorites.
 ---
 
-You pick the photos and `compose-collage` renders them. Run every command in a **local Mac session** from the `photo_collage` project. If `./scripts/photos` or `./scripts/compose-collage` says it is not built, run `./scripts/build` once. Use normal tool approvals. If a command cannot run, tell the user what is blocking it.
+You pick the photos and arrange the story; `compose-collage` decides the geometry and renders them. Run every command in a **local Mac session** from the `photo_collage` project. If `./scripts/photos` or `./scripts/compose-collage` says it is not built, run `./scripts/build` once. Use normal tool approvals. If a command cannot run, tell the user what is blocking it.
 
 ## Privacy boundary
 
 Tell the user this before the first preview:
 
-- **Thumbnails go to the model.** You look at small previews (512 px) to choose photos. Viewing a preview sends it to the AI service, so it may leave the Mac. Running locally doesn't make the AI local.
-- **Originals never go to the model.** Treat exported originals, the collage and its manifest as file paths only. Don't open, view, attach, upload or publish them. The user can open the result on their Mac.
-- Keep every file in one working folder for this run: `WORK=~/Pictures/Collages/<YYYY-MM-DD>-<short-slug>` (for example `~/Pictures/Collages/2026-12-28-year-2026`). Make it with `mkdir -p`, and if the name is already taken, add `-2`, `-3` and so on. Previews go in `$WORK/previews` and originals in `$WORK/selected`. Read the `albums`, `search`, `thumbnails` and `metadata` output directly instead of saving it to files; only the export lists in step 6 are written to `$WORK`. Step 8 deletes everything except the collage and its manifests once the collage is written. Pass absolute paths.
+- **Previews and drafts go to the model.** You look at small previews (512 px) to choose photos, and at low-resolution drafts made only from those previews to pick an arrangement. Viewing them sends them to the AI service, so they may leave the Mac. Running locally doesn't make the AI local.
+- **Originals and the full-resolution collage never go to the model.** Treat exported originals, the final collage (JPEG and PDF) and its manifests as file paths only. Don't open, view, attach, upload or publish them. The user can open the result on their Mac.
+- **The title carries no private details.** It is written from the dates and general themes only (step 6).
+- Keep every file in one working folder for this run: `WORK=~/Pictures/Collages/<YYYY-MM-DD>-<short-slug>` (for example `~/Pictures/Collages/2026-12-28-year-2026`). Make it with `mkdir -p`, and if the name is already taken, add `-2`, `-3` and so on. Previews go in `$WORK/previews` and originals in `$WORK/selected`. Read the `albums`, `search` and `metadata` output directly instead of saving it to files. Only these working files are written to `$WORK`: the preview lists (step 4), the layout plan and drafts (steps 6–7) and the export lists (step 8). Step 10 deletes everything except the collage and its manifests once the collage is written. Pass absolute paths.
 
 Every command prints JSON on stdout. When a command fails, it exits nonzero and puts an actionable message on stderr. The exit status tells you what to do:
 
 | Status | Meaning | What to do |
 |---|---|---|
 | 1 | The command failed (not built, folder not writable, app stopped) | Relay the message; retry once only if it says to try again. |
-| 2 | Invalid command line | Fix your arguments; don't ask the user. |
+| 2 | Invalid command line or layout plan | Fix your arguments or `plan.json`; don't ask the user. |
 | 3 | Photos access is not allowed | Stop and relay the message: only the user can grant access. |
-| 4 | Some photos failed, but the command finished | The JSON is still complete; read each `error` and carry on (steps 4 and 6). From `compose-collage`, the collage was written without some photos: report them (step 9). |
+| 4 | Some photos failed, but the command finished | The JSON is still complete; read each `error` and carry on (steps 4 and 8). From `compose-collage`, the collage was written without some photos: report them (step 11). |
 
 iCloud downloads stop on their own after a period with no progress, so a command never hangs on an offline photo; that photo gets an error saying the download stalled. If most photos in a batch fail that way, iCloud or the network is down: tell the user instead of retrying.
 
@@ -62,67 +63,106 @@ This prints `[{"id","date","width","height","favorite"}]` in date order. Screens
 
 ### 4. Preview the candidates in batches
 
+Number the batches 1, 2, 3 and so on, and save each batch's output:
+
 ```
-./scripts/photos thumbnails --ids ID1,ID2,... --size 512 --output "$WORK/previews"
+./scripts/photos thumbnails --ids ID1,ID2,... --size 512 --output "$WORK/previews" > "$WORK/previews-1.json"
 ```
 
 Send about 24 IDs per batch. Each batch prints `[{"id","path"} | {"id","error","message"}]`. The command exits 4 only if no preview in the batch was written. Skip any ID that has an `error` (`not_found`, `not_a_photo`, `unavailable`, `timed_out` or `output_failed`); `message` says why. View only the files listed under `path`.
+
+After the last batch, combine the lists for the drafts in step 7:
+
+```
+jq -s add "$WORK"/previews-*.json > "$WORK/previews.json"
+```
 
 Previews show each photo's original, as `photos export` copies it. Edits made in Photos, such as crops, rotations and filters, are not applied to the previews or to the collage. If the user mentions an edited version, tell them the collage uses the unedited original.
 
 ### 5. Choose the photos
 
-Review the previews and pick exactly the count.
+Review the previews and pick exactly the count, from IDs that have a preview.
 
 - **Variety:** cover different dates, events and scenes across the range.
 - **No near-duplicates:** keep the best of any burst or repeated shot.
 - **Quality:** prefer sharp, well-exposed photos with clear subjects. Favorites can break ties.
-- **Lead photo:** if you use `--layout hero`, put the strongest photo first.
 
-The order of your IDs becomes the tile order. Optionally, run `./scripts/photos metadata --id ID` to get one photo's exact capture time and location.
+Optionally, run `./scripts/photos metadata --id ID` to get one photo's exact capture time.
 
-### 6. Export only the chosen originals
+### 6. Write the layout plan
+
+Write `$WORK/plan.json` with your file tool (not a shell command, since it holds text you wrote):
+
+```json
+{"title": "Paint, Pumpkins & Christmas", "subtitle": "January – December 2026",
+ "canvas": "landscape", "printSize": "12x8",
+ "order": ["ID1", "ID2", "..."], "featured": ["ID1"], "titleCorner": "top-left"}
+```
+
+- **order:** every chosen ID, in reading order. For a year, a season or any span of weeks, go chronological by the `date` from step 3. For a single event, such as a party, a trip day or a weekend, put the best photo first.
+- **featured:** the 1–3 strongest photos, drawn large; each must also be in `order`. With 1–3 photos, every photo is featured, so list them all.
+- **title:** a short title from the dates plus themes you saw in the previews, for example "Paint, Pumpkins & Christmas" or "A Summer of Lakes". Use only dates and general themes. Never use names, places, schools, teams or any text read from the photos (signs, shirts, cakes, documents).
+- **subtitle:** the date range, for example "January – December 2026" or "October 10–11, 2026".
+- **canvas:** the shape the user named, if any. Otherwise choose it from the chosen photos' `width` and `height`: `portrait` when most are taller than wide, `landscape` when most are wider than tall, `square` for an even mix.
+- **printSize:** `6x4`, `12x8` or `18x12`, from the request; default `12x8`.
+- **titleCorner:** `top-left`, `top-right`, `bottom-left` or `bottom-right`. Start with `top-left`; the renderer keeps the card off faces.
+
+If `compose-collage` exits 2 in the next step, its message names the plan error: fix `plan.json` and run it again.
+
+### 7. Render three drafts and pick one
+
+```
+./scripts/compose-collage --output "$WORK/draft1.jpg" --plan "$WORK/plan.json" --inputs "$WORK/previews.json" --draft --seed 1
+./scripts/compose-collage --output "$WORK/draft2.jpg" --plan "$WORK/plan.json" --inputs "$WORK/previews.json" --draft --seed 2
+./scripts/compose-collage --output "$WORK/draft3.jpg" --plan "$WORK/plan.json" --inputs "$WORK/previews.json" --draft --seed 3
+```
+
+Each draft is a JPEG about 1024 px on the long edge, made only from the previews, and writes no manifest (`"manifest": null`). The seed sets the tilts, overlaps and offsets of the smaller photos.
+
+View the three drafts and pick the best seed: the featured photos read clearly, the smaller photos are spread evenly instead of piled up, no important subject is hidden, and the title card sits well. If all three look poor because of the plan (a weak featured photo, the title card in an awkward corner), change `plan.json` once and render the three drafts again.
+
+### 8. Export only the chosen originals
 
 ```
 ./scripts/photos export --ids ID1,ID2,... --output "$WORK/selected" > "$WORK/exported.json"
 cp "$WORK/exported.json" "$WORK/inputs.json"
 ```
 
-This downloads from iCloud if needed and copies the original files. It never overwrites a file and never changes the library. The output is `[{"id","path"} | {"id","error","message"}]` in your order, with the same `error` codes as step 4 plus `no_original`.
+Pass the IDs in `order`. This downloads from iCloud if needed and copies the original files. It never overwrites a file and never changes the library. The output is `[{"id","path"} | {"id","error","message"}]` in your order, with the same `error` codes as step 4 plus `no_original`.
 
-`$WORK/inputs.json` is what step 7 composes from. If some photos fail, the command exits 4 but still writes the full `exported.json`. Make up the shortfall once:
+`$WORK/inputs.json` is what step 9 composes from. If some photos fail, the command exits 4 but still writes the full `exported.json`. Make up the shortfall once:
 
 1. For each failed ID, pick a replacement from the candidates whose previews you already reviewed, using the same rules as step 5. Don't look at the originals.
-2. Export only the replacements, then combine the two lists in tile order, failures included (they are recorded as `notExported`):
+2. In `plan.json`, put each replacement in place of its failed ID in `order`, and in `featured` if the failed photo was featured. The replacements were already reviewed as previews, so don't render new drafts.
+3. Export only the replacements, then combine the two lists, failures included:
 
    ```
    ./scripts/photos export --ids R1,R2 --output "$WORK/selected" > "$WORK/replacements.json"
    jq -s add "$WORK/exported.json" "$WORK/replacements.json" > "$WORK/inputs.json"
    ```
 
-   This replaces `$WORK/inputs.json`, so step 7 includes the replacements.
+   This replaces `$WORK/inputs.json`, so step 9 includes the replacements.
 
-If there are no suitable candidates left, or replacements fail too, don't retry again: compose with the photos that did export and report the shortfall in step 9. Duplicate file names are handled for you: a second `IMG_0001.HEIC` is saved as `IMG_0001-2.HEIC`.
+If there are no suitable candidates left, or replacements fail too, don't retry again: leave the failed IDs in the plan, compose with the photos that did export, and report the shortfall in step 11. Duplicate file names are handled for you: a second `IMG_0001.HEIC` is saved as `IMG_0001-2.HEIC`.
 
-### 7. Compose the collage
+### 9. Compose the collage
+
+Use the seed you picked in step 7:
 
 ```
-./scripts/compose-collage --output "$WORK/collage.jpg" --inputs "$WORK/inputs.json" \
-    [--layout grid|hero] [--canvas landscape|portrait|square] [--print-size 6x4|12x8|18x12] [--background white|charcoal]
+./scripts/compose-collage --output "$WORK/collage.jpg" --plan "$WORK/plan.json" --inputs "$WORK/inputs.json" --seed N
 ```
 
-`--inputs` takes the `photos export` output as it is, so Photos IDs get recorded in the manifest. The command applies orientation and fits each whole photo inside its tile, without cropping. It renders at 300 dpi and writes `$WORK/collage.jpg.manifest.json` beside the collage. That manifest records the chosen asset IDs, the files and the layout settings.
+The same plan and seed reproduce the chosen draft at full size from the originals. Every photo is cropped to fill its frame, aimed at faces and the main subject. It renders at 300 dpi and writes `$WORK/collage.jpg.manifest.json` beside the collage, recording the Photos IDs, the files, the plan and the seed.
 
 It prints `{"status":"ok","output","format","manifest","width","height","used","skipped","notExported"}`:
 
 - `skipped` lists files that could not be read as images.
-- `notExported` lists IDs that the export reported as failed.
+- `notExported` lists plan IDs that have no file in `inputs.json`, such as failed exports.
 
-If either list is not empty, the command exits 4 after writing the collage. That is not a failure to retry: report the missing photos in step 9, saying which ones you already replaced in step 6.
+If either list is not empty, the command exits 4 after writing the collage. That is not a failure to retry: report the missing photos in step 11, saying which ones you already replaced in step 8.
 
-Defaults are grid, landscape, 12x8 and white. Pick the options from the request, for example "minimalist" means grid and white.
-
-For **printable**, also write a PDF of the same collage from the manifest:
+For **printable**, also write a PDF of the same collage from the manifest, which reuses the plan and seed:
 
 ```
 ./scripts/compose-collage --output "$WORK/collage.pdf" --manifest "$WORK/collage.jpg.manifest.json"
@@ -130,24 +170,26 @@ For **printable**, also write a PDF of the same collage from the manifest:
 
 This writes its own manifest, `$WORK/collage.pdf.manifest.json`, and leaves the JPEG's in place.
 
-### 8. Clean up
+### 10. Clean up
 
-Once every requested output is written (status 0 or 4 from `compose-collage`, including the PDF if you made one), delete the previews, the exported originals and the export lists:
+Once every requested output is written (status 0 or 4 from `compose-collage`, including the PDF if you made one), delete the previews, the exported originals, the plan, the drafts and the working lists:
 
 ```
 rm -rf -- "${WORK:?}/previews" "${WORK:?}/selected"
-rm -f -- "${WORK:?}/exported.json" "${WORK:?}/replacements.json" "${WORK:?}/inputs.json"
+rm -f -- "${WORK:?}"/previews*.json "${WORK:?}"/draft*.jpg "${WORK:?}/plan.json" \
+    "${WORK:?}/exported.json" "${WORK:?}/replacements.json" "${WORK:?}/inputs.json"
 ```
 
-The originals stay in the Photos library. If `compose-collage` exited 1, don't clean up yet: fix the problem and compose again from the same files. Keep only the collage and its manifests (`collage.jpg.manifest.json`, and `collage.pdf.manifest.json` if you made a PDF). The manifests still record the Photos IDs, but they can't re-render the collage, because their files are gone.
+The originals stay in the Photos library. If `compose-collage` exited 1, don't clean up yet: fix the problem and compose again from the same files. Keep only the collage and its manifests (`collage.jpg.manifest.json`, and `collage.pdf.manifest.json` if you made a PDF). The manifests still record the Photos IDs, plan and seed, but they can't re-render the collage, because their files are gone.
 
-### 9. Report
+### 11. Report
 
 Tell the user:
 
 - the output path or paths
 - the manifest path or paths
-- that the previews, exported copies and working lists were deleted, while the originals stay in Photos
+- the title and subtitle on the collage
+- that the previews, drafts, exported copies and working files were deleted, while the originals stay in Photos
 - how many photos were used, out of how many requested
 - which photos couldn't be loaded, from export errors, `notExported` and `skipped`, and which you replaced
 - any limitation from step 1, such as an unsupported filter or fewer candidates than requested
