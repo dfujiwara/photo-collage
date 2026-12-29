@@ -77,6 +77,8 @@ public struct ComposeRequest {
     public var draft = false
     /// Plan IDs with no file in the --inputs list, in the plan's order.
     public var notExported: [String] = []
+    /// Finds faces and subjects in each decoded photo; on-device Vision unless replaced.
+    public var detectSubjects: SubjectDetector = VisionSubjects.detect
 
     public var settings: CollageSettings { plan.settings }
 
@@ -172,7 +174,8 @@ public struct ComposeRequest {
 
     /// Renders the collage and writes it and its manifest.
     public func run() throws -> ComposeResult {
-        let render = try Collage.render(photos, plan: plan, seed: seed, format: format, draft: draft)
+        let render = try Collage.render(photos, plan: plan, seed: seed, format: format, draft: draft,
+                                        detectSubjects: detectSubjects)
         do {
             try render.data.write(to: output, options: .atomic)
         } catch {

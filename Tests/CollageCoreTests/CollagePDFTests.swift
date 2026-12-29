@@ -106,7 +106,7 @@ private func imageSizes(on page: CGPDFPage) -> [CGSize] {
         defer { try? FileManager.default.removeItem(at: folder) }
         let photos = [try fixturePhoto(in: folder)]
 
-        let render = try Collage.render(photos, plan: plan(photos, canvas: canvas, printSize: printSize), format: .pdf)
+        let render = try Collage.render(photos, plan: plan(photos, canvas: canvas, printSize: printSize), format: .pdf, detectSubjects: noSubjects)
 
         #expect(render.format == .pdf)
         #expect(try onlyPage(of: render.data).getBoxRect(.mediaBox).size == points)
@@ -118,8 +118,8 @@ private func imageSizes(on page: CGPDFPage) -> [CGSize] {
         let photos = try [6, 1, 3, 8, 1].map { try fixturePhoto(in: folder, orientation: $0) }
         let plan = plan(photos, featured: 2)
 
-        let jpeg = try raster(ofJPEG: Collage.render(photos, plan: plan).data)
-        let pdf = rasterize(try onlyPage(of: Collage.render(photos, plan: plan, format: .pdf).data))
+        let jpeg = try raster(ofJPEG: Collage.render(photos, plan: plan, detectSubjects: noSubjects).data)
+        let pdf = rasterize(try onlyPage(of: Collage.render(photos, plan: plan, format: .pdf, detectSubjects: noSubjects).data))
 
         #expect(pdf.width == jpeg.width && pdf.height == jpeg.height)
         // Compare on a coarse lattice; every sample must agree within JPEG round-off.
@@ -146,7 +146,7 @@ private func imageSizes(on page: CGPDFPage) -> [CGSize] {
         defer { try? FileManager.default.removeItem(at: folder) }
         let photos = [try fixturePhoto(in: folder)]
 
-        let pdf = try Collage.render(photos, plan: plan(photos, canvas: .portrait), format: .pdf).data
+        let pdf = try Collage.render(photos, plan: plan(photos, canvas: .portrait), format: .pdf, detectSubjects: noSubjects).data
 
         #expect(imageSizes(on: try onlyPage(of: pdf)) == [CGSize(width: 1200, height: 1800)])
     }
@@ -156,7 +156,7 @@ private func imageSizes(on page: CGPDFPage) -> [CGSize] {
         defer { try? FileManager.default.removeItem(at: folder) }
         let photos = [try fixturePhoto(in: folder, orientation: 6)]
 
-        let pdf = try Collage.render(photos, plan: plan(photos), format: .pdf).data
+        let pdf = try Collage.render(photos, plan: plan(photos), format: .pdf, detectSubjects: noSubjects).data
 
         let text = String(decoding: pdf, as: UTF8.self)
         #expect(!text.contains("FixtureCam"))
@@ -169,7 +169,7 @@ private func imageSizes(on page: CGPDFPage) -> [CGSize] {
         defer { try? FileManager.default.removeItem(at: folder) }
         let photos = [try fixturePhoto(in: folder)]
         let plan = plan(photos)
-        let render = try Collage.render(photos, plan: plan, format: .pdf)
+        let render = try Collage.render(photos, plan: plan, format: .pdf, detectSubjects: noSubjects)
         let file = folder.appendingPathComponent("collage.manifest.json")
 
         try render.manifest(plan: plan).write(to: file)

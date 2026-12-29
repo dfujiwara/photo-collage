@@ -47,10 +47,11 @@ private final class Work {
     }
 
     func request(_ line: String) throws -> ComposeRequest {
-        guard case .compose(let request) = try parse(line) else {
+        guard case .compose(var request) = try parse(line) else {
             Issue.record("expected a compose request for \(line)")
             throw CancellationError()
         }
+        request.detectSubjects = noSubjects
         return request
     }
 }

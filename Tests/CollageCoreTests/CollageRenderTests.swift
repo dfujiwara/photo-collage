@@ -166,7 +166,7 @@ private func visibleSamples(of index: Int, in layout: CollageLayout, pixels: Pix
         // Orientation 6 means "rotate 90° clockwise to view": the stored left (red) half is the top.
         let photo = CollagePhoto(file: try fixtures.photo("rotated.jpg", orientation: 6).path, photoID: "A")
 
-        let result = try Collage.render([photo], plan: portrait6x4)
+        let result = try Collage.render([photo], plan: portrait6x4, detectSubjects: noSubjects)
         let pixels = try Pixels(jpeg: result.data)
 
         #expect(pixels.width == 1200 && pixels.height == 1800)
@@ -186,7 +186,7 @@ private func visibleSamples(of index: Int, in layout: CollageLayout, pixels: Pix
                               featured: ["P0", "P1"], titleCorner: .topRight)
 
         // Nothing detected, so every crop is centred and shows both halves.
-        let pixels = try Pixels(jpeg: Collage.render(photos, plan: plan) { _ in .none }.data)
+        let pixels = try Pixels(jpeg: Collage.render(photos, plan: plan, detectSubjects: noSubjects).data)
 
         let arrangement = layout([2, 0.5, 2, 0.5, 2], featured: 2, plan: plan)
         for (index, placement) in arrangement.photos.enumerated() {
@@ -246,7 +246,7 @@ private func visibleSamples(of index: Int, in layout: CollageLayout, pixels: Pix
         let fixtures = try Fixtures()
         let (photos, plan) = try titled("Paint, Pumpkins & Christmas", subtitle: "October – December 2026", in: fixtures)
 
-        let pixels = try Pixels(jpeg: Collage.render(photos, plan: plan).data)
+        let pixels = try Pixels(jpeg: Collage.render(photos, plan: plan, detectSubjects: noSubjects).data)
 
         let card = layout([2, 0.5, 2, 0.5, 2], featured: 2, plan: plan).titleCard
         let ink = try #require(inkBounds(pixels), "no text was drawn")
@@ -261,7 +261,7 @@ private func visibleSamples(of index: Int, in layout: CollageLayout, pixels: Pix
         let relative = try [PrintSize.size6x4, .size12x8, .size18x12].map { size in
             let (photos, plan) = try titled("Paint, Pumpkins & Christmas", subtitle: "October – December 2026",
                                             printSize: size, in: fixtures)
-            let pixels = try Pixels(jpeg: Collage.render(photos, plan: plan).data)
+            let pixels = try Pixels(jpeg: Collage.render(photos, plan: plan, detectSubjects: noSubjects).data)
             let card = layout([2, 0.5, 2, 0.5, 2], featured: 2, plan: plan).titleCard
             let ink = try #require(inkBounds(pixels, in: card.insetBy(dx: -20, dy: -20)))
             return CGRect(x: (ink.minX - card.minX) / card.width, y: (ink.minY - card.minY) / card.height,
@@ -281,7 +281,7 @@ private func visibleSamples(of index: Int, in layout: CollageLayout, pixels: Pix
             "Paint, Pumpkins, Christmas Lights, Snow Days, Birthday Cake, Sandcastles, Fireworks & Autumn Leaves",
             subtitle: "January – December 2026", in: fixtures)
 
-        let pixels = try Pixels(jpeg: Collage.render(photos, plan: plan).data)
+        let pixels = try Pixels(jpeg: Collage.render(photos, plan: plan, detectSubjects: noSubjects).data)
 
         let card = layout([2, 0.5, 2, 0.5, 2], featured: 2, plan: plan).titleCard
         let ink = try #require(inkBounds(pixels), "no text was drawn")
@@ -292,7 +292,7 @@ private func visibleSamples(of index: Int, in layout: CollageLayout, pixels: Pix
         let fixtures = try Fixtures()
         let (photos, plan) = try titled("Spring", subtitle: "", in: fixtures)
 
-        let pixels = try Pixels(jpeg: Collage.render(photos, plan: plan).data)
+        let pixels = try Pixels(jpeg: Collage.render(photos, plan: plan, detectSubjects: noSubjects).data)
 
         let card = layout([2, 0.5, 2, 0.5, 2], featured: 2, plan: plan).titleCard
         let ink = try #require(inkBounds(pixels), "no text was drawn")
@@ -309,7 +309,7 @@ private func visibleSamples(of index: Int, in layout: CollageLayout, pixels: Pix
         let tagged = CGImageSourceCopyPropertiesAtIndex(input, 0, nil) as? [CFString: Any]
         #expect(tagged?[kCGImagePropertyGPSDictionary] != nil, "the fixture itself must carry GPS")
 
-        let jpeg = try Collage.render([photo], plan: portrait6x4).data
+        let jpeg = try Collage.render([photo], plan: portrait6x4, detectSubjects: noSubjects).data
 
         let source = try #require(CGImageSourceCreateWithData(jpeg as CFData, nil))
         let properties = try #require(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
@@ -340,7 +340,7 @@ private func visibleSamples(of index: Int, in layout: CollageLayout, pixels: Pix
 
         let plan = LayoutPlan(title: "T", canvas: .portrait, printSize: .size6x4, order: ["B/L0/001", "A/L0/001"],
                               featured: ["A/L0/001"], titleCorner: .bottomLeft)
-        let result = try Collage.render([unreadable, heic, missing], plan: plan)
+        let result = try Collage.render([unreadable, heic, missing], plan: plan, detectSubjects: noSubjects)
 
         #expect(result.used == [heic])
         #expect(result.skipped == [unreadable, missing])
@@ -354,7 +354,7 @@ private func visibleSamples(of index: Int, in layout: CollageLayout, pixels: Pix
     @Test func failsWhenNoPhotoCanBeRead() throws {
         let fixtures = try Fixtures()
         let missing = CollagePhoto(file: fixtures.folder.appendingPathComponent("missing.jpg").path)
-        #expect(message { _ = try Collage.render([missing], plan: portrait6x4) }
+        #expect(message { _ = try Collage.render([missing], plan: portrait6x4, detectSubjects: noSubjects) }
             == "None of the input photos could be read as an image. Check that the files still exist and are "
             + "HEIC or JPEG, or export the photos again.")
     }

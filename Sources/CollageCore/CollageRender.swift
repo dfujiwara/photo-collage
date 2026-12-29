@@ -85,7 +85,8 @@ extension Collage {
     /// `draft` instead renders a small JPEG with no print resolution,
     /// `CollageSettings.draftPixelSize`, of the same arrangement. Each decoded photo is passed to
     /// `detectSubjects` (on-device Vision by default) once; crops aim at its subject, and no photo
-    /// above it nor the title card covers its faces.
+    /// above it nor the title card covers its faces. Vision blocks its thread while it works, so call
+    /// this from a thread outside Swift's concurrency pool, such as compose-collage's main thread.
     public static func render(_ photos: [CollagePhoto], plan: LayoutPlan, seed: Int = defaultSeed,
                               format: CollageFormat = .jpeg, draft: Bool = false,
                               detectSubjects: SubjectDetector = VisionSubjects.detect) throws -> CollageRender {
@@ -125,7 +126,8 @@ extension Collage {
                 let frame = layout.photos[index].imageFrame
                 let scale = max(frame.width / entry.size.width, frame.height / entry.size.height)
                 let longest = max(entry.size.width, entry.size.height)
-                let needed = Int(min(longest, (longest * scale).rounded(.up)))
+                // Never below the detection size, so detection always gets the same input size.
+                let needed = Int(min(longest, max((longest * scale).rounded(.up), CGFloat(detectionLongEdge))))
                 if let image = decoded[file], max(image.width, image.height) >= needed { continue }
                 guard let image = uprightImage(at: URL(fileURLWithPath: file), maxPixelSize: needed) else {
                     failed = index
@@ -133,7 +135,7 @@ extension Collage {
                 }
                 decoded[file] = image
                 if subjects[file] == nil {
-                    subjects[file] = detectSubjects(image)
+                    subjects[file] = detectSubjects(scaledForDetection(image))
                     found = true
                 }
             }
@@ -172,6 +174,29 @@ extension Collage {
         context.endPDFPage()
         context.closePDF()
         return output as Data
+    }
+
+    /// The long edge, in pixels, of every image subject detection sees.
+    static let detectionLongEdge = 512
+
+    /// The image shrunk to `detectionLongEdge` on its long edge (smaller ones are left alone). A draft
+    /// decodes the 512 px preview and the final the full-size original; detection on such different
+    /// sizes could find different boxes and move the prints, so the final would not match the chosen
+    /// draft. At one fixed size a preview and its original give nearly the same input, and so the
+    /// same boxes.
+    static func scaledForDetection(_ image: CGImage) -> CGImage {
+        let longest = max(image.width, image.height)
+        guard longest > detectionLongEdge,
+              let space = CGColorSpace(name: CGColorSpace.sRGB) else { return image }
+        let width = max(1, (image.width * detectionLongEdge + longest / 2) / longest)
+        let height = max(1, (image.height * detectionLongEdge + longest / 2) / longest)
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
+            return image
+        }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return context.makeImage() ?? image
     }
 
     /// The photo's pixel size once its EXIF orientation is applied, read from its header.
