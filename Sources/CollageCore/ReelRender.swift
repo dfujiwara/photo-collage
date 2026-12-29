@@ -43,6 +43,12 @@ public struct ReelClipFailure: Codable, Equatable, Sendable {
     public var reason: String
     public var message: String
 
+    public init(id: String, reason: String, message: String) {
+        self.id = id
+        self.reason = reason
+        self.message = message
+    }
+
     static func unreadable(_ id: String) -> ReelClipFailure {
         ReelClipFailure(id: id, reason: "unreadable",
                         message: "The clip's file could not be read as a video. Export the clip again.")
@@ -56,14 +62,15 @@ public struct ReelClipFailure: Codable, Equatable, Sendable {
 }
 
 public enum ReelError: LocalizedError, Equatable {
-    case noClipsUsable
+    /// Every clip was left out; the reasons, since no JSON result is printed.
+    case noClipsUsable([ReelClipFailure])
     case exportFailed(String)
 
     public var errorDescription: String? {
         switch self {
-        case .noClipsUsable:
-            return "None of the edit file's clips could be used; see notUsed in the JSON output. Export the clips "
-                + "again or choose others."
+        case .noClipsUsable(let failures):
+            let reasons = failures.map { "\($0.id) (\($0.reason))" }.joined(separator: ", ")
+            return "None of the edit file's clips could be used: \(reasons). Export the clips again or choose others."
         case .exportFailed(let reason): return "Could not write the reel: \(reason)"
         }
     }
@@ -136,7 +143,7 @@ enum ReelRender {
             used.append(segment)
             cursor = placed.end
         }
-        guard !used.isEmpty else { throw ReelError.noClipsUsable }
+        guard !used.isEmpty else { throw ReelError.noClipsUsable(notUsed) }
         if !hasAudio { composition.removeTrack(audio) }
 
         let videoComposition = AVMutableVideoComposition()

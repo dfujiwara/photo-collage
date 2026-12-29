@@ -48,31 +48,52 @@ enum SyntheticClip {
         guard writer.startWriting() else { throw writer.error ?? CancellationError() }
         writer.startSession(atSourceTime: .zero)
 
-        // Interleave the two, a frame of video then the sound up to its end, or the writer stalls
-        // whichever runs ahead.
+        // Feed each input from its own queue whenever it is ready, so neither stalls the other.
         let frames = Int((seconds * Double(fps)).rounded())
         let pixels = try frame(width: width, height: height, bands: bands)
         let totalSamples = Int(seconds * sampleRate)
-        var written = 0
-        for index in 0..<frames {
-            while !video.isReadyForMoreMediaData { try await Task.sleep(nanoseconds: 1_000_000) }
-            guard adaptor.append(pixels, withPresentationTime: CMTime(value: CMTimeValue(index), timescale: fps)) else {
-                throw writer.error ?? CancellationError()
-            }
-            guard let audio else { continue }
-            let until = index == frames - 1 ? totalSamples
-                : min(totalSamples, Int(Double(index + 1) / Double(fps) * sampleRate))
-            while written < until {
-                let count = min(4096, until - written)
-                while !audio.isReadyForMoreMediaData { try await Task.sleep(nanoseconds: 1_000_000) }
-                guard audio.append(try toneBuffer(start: written, count: count, sampleRate: sampleRate)) else {
-                    throw writer.error ?? CancellationError()
+        let group = DispatchGroup()
+        nonisolated(unsafe) var failed = false
+
+        group.enter()
+        nonisolated(unsafe) var index = 0
+        video.requestMediaDataWhenReady(on: DispatchQueue(label: "synthetic.video")) {
+            while video.isReadyForMoreMediaData && index < frames {
+                if !adaptor.append(pixels, withPresentationTime: CMTime(value: CMTimeValue(index), timescale: fps)) {
+                    failed = true
+                    index = frames
                 }
-                written += count
+                index += 1
+            }
+            if index >= frames {
+                video.markAsFinished()
+                group.leave()
             }
         }
-        video.markAsFinished()
-        audio?.markAsFinished()
+        if let audio {
+            group.enter()
+            nonisolated(unsafe) var written = 0
+            audio.requestMediaDataWhenReady(on: DispatchQueue(label: "synthetic.audio")) {
+                while audio.isReadyForMoreMediaData && written < totalSamples {
+                    let count = min(4096, totalSamples - written)
+                    guard let buffer = try? toneBuffer(start: written, count: count, sampleRate: sampleRate),
+                          audio.append(buffer) else {
+                        failed = true
+                        written = totalSamples
+                        break
+                    }
+                    written += count
+                }
+                if written >= totalSamples {
+                    audio.markAsFinished()
+                    group.leave()
+                }
+            }
+        }
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            group.notify(queue: .global()) { done.resume() }
+        }
+        if failed { throw writer.error ?? CancellationError() }
         await writer.finishWriting()
         if writer.status != .completed { throw writer.error ?? CancellationError() }
     }

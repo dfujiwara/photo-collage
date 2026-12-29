@@ -54,7 +54,9 @@ private final class ReelWork {
     }
 }
 
-@Suite struct ComposeReelTests {
+/// Serialized: each test encodes video, and running them all at once starves the timing-sensitive
+/// suites that run alongside.
+@Suite(.serialized) struct ComposeReelTests {
     @Test func anEditFileRendersItsSegmentsInOrderAsA30fpsH264Reel() async throws {
         let work = try ReelWork()
         try await work.clip("a.mov", seconds: 1.5, bands: [.red])
@@ -182,5 +184,134 @@ private final class ReelWork {
         let plain = try work.request("--output r.mp4 --edit-from plain.json --inputs clips.json")
         #expect(plain.edit == ReelEdit(title: "T", clips: [ReelEdit.Clip(id: "A", start: 0, end: 0.5)]))
         #expect(plain.pixelSize.width == 1080 && plain.pixelSize.height == 1920)
+    }
+
+    @Test func anEditFileWhoseClipsDoNotMatchTheInputsIsAUsageErrorSayingHowToFixIt() throws {
+        let work = try ReelWork()
+        try work.edit([("A", 0, 1), ("B", 0, 1), ("C", 0, 1)])
+        // B failed to export, C is not listed at all, and X is not in the edit file.
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","error":"timed_out","message":"..."},"#
+                       + #"{"id":"X","path":"x.mov"}]"#)
+        let line = "--output reel.mp4 --edit-from edit.json --inputs clips.json"
+        #expect(message { _ = try work.parse(line) }
+            == "The --inputs clips do not match the edit file edit.json. Missing: B, C. Not in the edit file: X. "
+            + "Export exactly the edit file's clips, or take the missing ones out of the edit file.")
+        #expect(throws: UsageError.self) { _ = try work.parse(line) }
+    }
+
+    @Test(arguments: [
+        ("[]", "The edit file must be a JSON object: {\"title\": \"...\", \"subtitle\": \"...\", \"canvas\": "
+            + "\"portrait\", \"quality\": 1080, \"clips\": [{\"id\": \"ID1\", \"start\": 0.0, \"end\": 3.0}, ...]}"),
+        (#"{"clips": [{"id": "A", "start": 0, "end": 1}]}"#, "The edit file needs a title."),
+        (#"{"title": "T", "clips": []}"#,
+         "The edit file's clips must list at least one clip: {\"id\", \"start\", \"end\"}."),
+        (#"{"title": "T", "clips": [{"start": 0, "end": 1}]}"#, "Clip 1 in the edit file needs an id: its Photos ID."),
+        (#"{"title": "T", "clips": [{"id": "A", "start": 0}]}"#,
+         "Clip A in the edit file needs a start and an end, in seconds."),
+        (#"{"title": "T", "clips": [{"id": "A", "start": 2, "end": 1}]}"#,
+         "Clip A in the edit file must start at 0 s or later and end after it starts; it runs from 2.0 to 1.0."),
+        (#"{"title": "T", "clips": [{"id": "A", "start": 0, "end": 1}, {"id": "A", "start": 1, "end": 2}]}"#,
+         "The edit file lists clip A more than once; a reel plays each clip once."),
+        (#"{"title": "T", "canvas": "round", "clips": [{"id": "A", "start": 0, "end": 1}]}"#,
+         "canvas must be one of: landscape, portrait, square."),
+        (#"{"title": "T", "quality": 720, "clips": [{"id": "A", "start": 0, "end": 1}]}"#,
+         "quality must be one of: 1080, 2160."),
+        (#"{"version": 2, "title": "T", "clips": [{"id": "A", "start": 0, "end": 1}]}"#,
+         "The edit file is version 2; this compose-reel reads version 1. Draft the reel again."),
+    ])
+    func invalidEditFilesAreUsageErrors(edit: String, expected: String) throws {
+        let work = try ReelWork()
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"}]"#)
+        try work.write("edit.json", edit)
+        let line = "--output reel.mp4 --edit-from edit.json --inputs clips.json"
+        #expect(message { _ = try work.parse(line) } == "Invalid --edit-from file edit.json: \(expected)")
+        #expect(throws: UsageError.self) { _ = try work.parse(line) }
+    }
+
+    @Test(arguments: [
+        ("--output reel.mp4 --edit-from edit.json --inputs clips.json --music song.mp3",
+         "Unknown option --music for compose-reel. Run compose-reel --help for usage."),
+        ("--edit-from edit.json --inputs clips.json", "Give an --output path ending in .mp4."),
+        ("--output reel.mov --edit-from edit.json --inputs clips.json", "The --output path must end in .mp4."),
+        ("--output reel.mp4 --edit-from", "Give a value after --edit-from."),
+        ("--output reel.mp4 --output r.mp4", "Give --output only once."),
+        ("--output reel.mp4 a.mov", "compose-reel takes its clips from --edit-from and --inputs, not as arguments: a.mov."),
+        ("--output reel.mp4 --inputs clips.json", "Give an --edit-from file and the --inputs list of files for its clips."),
+        ("--output reel.mp4 --edit-from edit.json", "Give an --edit-from file and the --inputs list of files for its clips."),
+        ("--output reel.mp4 --edit-from missing.json --inputs clips.json", "Could not read the --edit-from file missing.json."),
+        ("--output reel.mp4 --edit-from edit.json --inputs missing.json", "Could not read the --inputs file missing.json."),
+        ("--output reel.mp4 --edit-from edit.json --inputs edit.json",
+         "Invalid --inputs file edit.json: " + (CollageError.notAnInputList.errorDescription ?? "")),
+        ("--output reel.mp4 --edit-from edit.json --inputs clips.json --canvas round",
+         "--canvas must be one of: landscape, portrait, square."),
+        ("--output reel.mp4 --edit-from edit.json --inputs clips.json --quality 4k",
+         "--quality must be one of: 1080, 2160."),
+    ])
+    func rejectsInvalidCommandLines(line: String, expected: String) throws {
+        let work = try ReelWork()
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"}]"#)
+        try work.edit([("A", 0, 1)])
+        #expect(message { _ = try work.parse(line) } == expected)
+        #expect(throws: UsageError.self) { _ = try work.parse(line) }
+    }
+
+    @Test func helpAndVersion() throws {
+        let work = try ReelWork()
+        guard case .help = try work.parse("--help") else { Issue.record("expected help"); return }
+        guard case .help = try work.parse("-h") else { Issue.record("expected help"); return }
+        guard case .version = try work.parse("--version") else { Issue.record("expected version"); return }
+        #expect(ReelInvocation.versionText == "compose-reel \(PhotoCollage.version)")
+        for option in ["--output", "--edit-from <edit.json>", "--inputs <clips.json>", "--canvas", "--quality 1080|2160",
+                       "Exit status"] {
+            #expect(ReelInvocation.usage.contains(option))
+        }
+    }
+
+    @Test func unreadableClipsAndSegmentsPastTheirClipAreLeftOutAndExitWithFour() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 1, bands: [.red])
+        try await work.clip("c.mov", seconds: 1, bands: [.blue])
+        try work.write("broken.mov", "not a video")
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"broken.mov"},"#
+                       + #"{"id":"C","path":"c.mov"},{"id":"D","path":"gone.mov"}]"#)
+        try work.edit([("A", 0, 1), ("B", 0, 1), ("C", 0.5, 3), ("D", 0, 1)])
+        let result = try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json").run()
+
+        #expect(result.used == 1)
+        #expect(result.notUsed.map(\.id) == ["B", "C", "D"])
+        #expect(result.notUsed.map(\.reason) == ["unreadable", "segment_out_of_range", "unreadable"])
+        #expect(result.notUsed[1].message
+            == "The segment ends at 3.00 s but the clip is only 1.00 s long. Give an end within the clip.")
+        #expect(result.failure == PhotosFailure(
+            "3 of 4 clips were left out of the reel; see notUsed in the JSON output.", exitCode: 4))
+        #expect(try result.json().contains(#""notUsed":[{"id":"B","message":"The clip's file could not be read as a "#
+            + #"video. Export the clip again.","reason":"unreadable"}"#))
+        // The reel is still written, with what could be used.
+        #expect(abs(try await ReelReader(result.output).duration - 1) < 0.1)
+        #expect(try ReelManifest.read(from: result.manifest).clips.map(\.id) == ["A"])
+    }
+
+    @Test func aReelWithNoUsableClipFails() async throws {
+        let work = try ReelWork()
+        try work.write("broken.mov", "not a video")
+        try work.write("clips.json", #"[{"id":"B","path":"broken.mov"}]"#)
+        try work.edit([("B", 0, 1)])
+        let request = try work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
+        await #expect(throws: ReelError.noClipsUsable([.init(id: "B", reason: "unreadable",
+            message: "The clip's file could not be read as a video. Export the clip again.")])) {
+            _ = try await request.run()
+        }
+        #expect(ReelError.noClipsUsable([.init(id: "B", reason: "unreadable", message: "")]).localizedDescription
+            == "None of the edit file's clips could be used: B (unreadable). Export the clips again or choose others.")
+        #expect(!FileManager.default.fileExists(atPath: work.file("reel.mp4.manifest.json").path))
+    }
+
+    @Test func anOutputFolderThatDoesNotExistFails() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 0.5, bands: [.red])
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"}]"#)
+        try work.edit([("A", 0, 0.5)])
+        let request = try work.request("--output nowhere/reel.mp4 --edit-from edit.json --inputs clips.json")
+        await #expect(throws: CollageError.cannotWrite(work.file("nowhere/reel.mp4").path)) { _ = try await request.run() }
     }
 }
