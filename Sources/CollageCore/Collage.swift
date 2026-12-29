@@ -47,6 +47,17 @@ public struct CollageSettings: Codable, Equatable, Sendable {
         case .square: return PixelSize(width: short, height: short)
         }
     }
+
+    /// The long edge of a draft, in pixels.
+    public static let draftLongEdge = 1024
+
+    /// A draft's dimensions: the canvas's shape, 1024 pixels on the long edge.
+    public var draftPixelSize: PixelSize {
+        let full = pixelSize
+        let long = max(full.width, full.height)
+        func scaled(_ edge: Int) -> Int { (edge * Self.draftLongEdge + long / 2) / long }
+        return PixelSize(width: scaled(full.width), height: scaled(full.height))
+    }
 }
 
 /// The canvas corner that holds the title card.

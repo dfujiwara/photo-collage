@@ -1,6 +1,7 @@
 import CollageCore
 import CoreGraphics
 import Foundation
+import ImageIO
 import Testing
 
 /// A temporary working folder holding a readable JPEG `a.jpg` and an unreadable `broken.jpg`.
@@ -143,6 +144,10 @@ private let exportList = #"[{"id":"A","path":"a.jpg"},{"id":"B","error":"timed_o
          "--canvas must be one of: landscape, portrait, square."),
         ("--output collage.pdf --manifest m.json --plan plan.json",
          "--manifest already records the photos and plan; give only --output with it."),
+        ("--output draft.jpg --manifest m.json --draft",
+         "--draft renders from a --plan and --inputs; it cannot re-render a --manifest."),
+        ("--output draft.pdf --plan plan.json --inputs inputs.json --draft",
+         "A --draft is a JPEG; give an --output path ending in .jpg or .jpeg."),
     ])
     func rejectsInvalidCommandLines(line: String, expected: String) throws {
         let work = try Work()
@@ -169,7 +174,7 @@ private let exportList = #"[{"id":"A","path":"a.jpg"},{"id":"B","error":"timed_o
         let jpeg = try work.request("--output collage.jpg --plan plan.json --inputs inputs.json").run()
         #expect(jpeg.manifest == work.file("collage.jpg.manifest.json").standardizedFileURL)
 
-        let recorded = try CollageManifest.read(from: jpeg.manifest)
+        let recorded = try CollageManifest.read(from: try #require(jpeg.manifest))
         #expect(recorded.version == 2)
         #expect(recorded.format == .jpeg)
         #expect(recorded.photos == [CollagePhoto(file: work.file("a.jpg").standardizedFileURL.path, photoID: "A")])
@@ -181,7 +186,7 @@ private let exportList = #"[{"id":"A","path":"a.jpg"},{"id":"B","error":"timed_o
         #expect(pdf.manifest == work.file("collage.pdf.manifest.json").standardizedFileURL)
         // Re-rendering lays out only the photos the first render used, so nothing is missing.
         #expect(pdf.failure == nil)
-        let reread = try CollageManifest.read(from: pdf.manifest)
+        let reread = try CollageManifest.read(from: try #require(pdf.manifest))
         #expect(reread.format == .pdf)
         #expect(reread.photos == recorded.photos && reread.plan == recorded.plan)
     }
@@ -221,5 +226,63 @@ private let exportList = #"[{"id":"A","path":"a.jpg"},{"id":"B","error":"timed_o
         let json = try result.json()
         #expect(json.contains(#""notExported":["B","C"]"#))
         #expect(json.contains(#""status":"ok""#))
+    }
+
+    @Test func aDraftFromTheThumbnailsListIsASmallJPEGWithNoManifest() throws {
+        let work = try Work()
+        // `photos thumbnails` output: previews, and an error entry for one that could not be made.
+        try work.write("previews.json", #"[{"id":"A","path":"a.jpg"},{"id":"B","error":"timed_out","message":"..."}]"#)
+        try work.write("plan.json", #"{"title": "T", "canvas": "portrait", "printSize": "12x8", "order": ["A", "B"], "featured": ["A"], "titleCorner": "top-left"}"#)
+        let result = try work.request("--output draft.jpg --plan plan.json --inputs previews.json --draft").run()
+        // 1024 on the long edge, keeping the 8x12 portrait canvas's 2:3 shape.
+        #expect(result.width == 683 && result.height == 1024)
+        let source = try #require(CGImageSourceCreateWithURL(result.output as CFURL, nil))
+        let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        #expect(image.width == 683 && image.height == 1024)
+        #expect(result.manifest == nil)
+        #expect(!FileManager.default.fileExists(atPath: work.file("draft.jpg.manifest.json").path))
+        #expect(try result.json().contains(#""manifest":null"#))
+        #expect(result.used == 1 && result.notExported == ["B"])
+    }
+
+    @Test func aDraftPlacesThePhotosWhereTheFullRenderDoes() throws {
+        let work = try Work()
+        let context = CGContext(data: nil, width: 30, height: 30, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        context.setFillColor(red: 0, green: 0, blue: 1, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 30, height: 30))
+        try JPEG.encode(context.makeImage()!).write(to: work.file("b.jpg"))
+        try work.write("inputs.json", #"[{"id":"A","path":"a.jpg"},{"id":"B","path":"b.jpg"}]"#)
+        try work.plan(["A", "B"], featured: ["A"])
+        let full = try work.request("--output full.jpg --plan plan.json --inputs inputs.json").run()
+        let draft = try work.request("--output draft.jpg --plan plan.json --inputs inputs.json --draft").run()
+        #expect(full.width == 1800 && draft.width == 1024)
+
+        // Classifies each pixel of a 16x12 lattice, at the same fractions of the width and height.
+        func lattice(_ url: URL) throws -> [String] {
+            let source = try #require(CGImageSourceCreateWithURL(url as CFURL, nil))
+            let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+            var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
+            bytes.withUnsafeMutableBytes { raw in
+                CGContext(data: raw.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8,
+                          bytesPerRow: image.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                          bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+                    .draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            }
+            var colors: [String] = []
+            for row in 0..<12 {
+                for column in 0..<16 {
+                    let x = (2 * column + 1) * image.width / 32, y = (2 * row + 1) * image.height / 24
+                    let i = (y * image.width + x) * 4
+                    let (r, g, b) = (bytes[i], bytes[i + 1], bytes[i + 2])
+                    colors.append(r > 200 && g < 60 && b < 60 ? "red" : b > 200 && r < 60 && g < 60 ? "blue" : "other")
+                }
+            }
+            return colors
+        }
+        let drafted = try lattice(draft.output)
+        #expect(drafted.contains("red") && drafted.contains("blue") && drafted.contains("other"))
+        #expect(drafted == (try lattice(full.output)))
     }
 }

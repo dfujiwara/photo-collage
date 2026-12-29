@@ -8,6 +8,7 @@ public enum ComposeInvocation {
 
     public static let usage = """
         Usage: compose-collage --output <collage.jpg|collage.pdf> --plan <plan.json> --inputs <photos.json> [options]
+               compose-collage --output <draft.jpg> --plan <plan.json> --inputs <previews.json> --draft
                compose-collage --output <collage.jpg|collage.pdf> --manifest <manifest.json>
 
         Renders the photos a layout plan names into one collage at 300 dpi and writes a manifest beside
@@ -34,10 +35,13 @@ public enum ComposeInvocation {
                                               each plan ID is drawn from its file in this list
           --canvas landscape|portrait|square  overrides the plan's canvas
           --print-size 6x4|12x8|18x12         overrides the plan's print size
+          --draft                             render a small JPEG (1024 px on the long edge) of the same
+                                              arrangement and write no manifest; give it the
+                                              `photos thumbnails` list as --inputs. Not with --manifest
           --manifest <file>                   re-render the photos and plan recorded in an earlier manifest
 
         Prints a JSON result once the collage is written: {status, output, format, manifest, width,
-        height, used, skipped, notExported}, where skipped lists files that could not be read and
+        height, used, skipped, notExported}, where manifest is null for a draft, skipped lists files that could not be read and
         notExported lists the plan IDs that have no file in the --inputs list.
 
         Exit status: 0 success; 1 the command failed; 2 invalid command line or plan; 4 the collage was
@@ -63,13 +67,18 @@ public struct ComposeRequest {
     /// The plan's photos that have a file, in the plan's order.
     public var photos: [CollagePhoto]
     public var plan: LayoutPlan
+    /// Render a small JPEG of the same arrangement, and write no manifest.
+    public var draft = false
     /// Plan IDs with no file in the --inputs list, in the plan's order.
     public var notExported: [String] = []
 
     public var settings: CollageSettings { plan.settings }
 
-    /// The manifest written beside the collage, named after the whole output file name.
-    public var manifest: URL { output.appendingPathExtension("manifest.json") }
+    /// The collage's dimensions in pixels: the print size at 300 dpi, or a draft's.
+    public var pixelSize: PixelSize { draft ? settings.draftPixelSize : settings.pixelSize }
+
+    /// The manifest written beside the collage, named after the whole output file name; none for a draft.
+    public var manifest: URL? { draft ? nil : output.appendingPathExtension("manifest.json") }
 
     static let removedOptions = [
         "--layout": "--layout was removed: compose-collage has one layout, arranged by the --plan file.",
@@ -78,7 +87,7 @@ public struct ComposeRequest {
 
     init(_ tokens: [String], workingDirectory: URL) throws {
         if let removed = tokens.compactMap({ Self.removedOptions[$0] }).first { throw UsageError(removed) }
-        let options = try Options(tokens, command: nil, tool: "compose-collage", flags: [],
+        let options = try Options(tokens, command: nil, tool: "compose-collage", flags: ["--draft"],
                                   values: ["--output", "--plan", "--inputs", "--manifest", "--canvas", "--print-size"],
                                   acceptsArguments: true)
         func resolve(_ path: String) -> URL { Options.file(path, in: workingDirectory) }
@@ -99,6 +108,15 @@ public struct ComposeRequest {
         default: throw UsageError("The --output path must end in .jpg, .jpeg, or .pdf.")
         }
         self.output = resolve(output)
+        draft = options.flags.contains("--draft")
+        if draft {
+            guard options.values["--manifest"] == nil else {
+                throw UsageError("--draft renders from a --plan and --inputs; it cannot re-render a --manifest.")
+            }
+            guard format == .jpeg else {
+                throw UsageError("A --draft is a JPEG; give an --output path ending in .jpg or .jpeg.")
+            }
+        }
         guard options.arguments.isEmpty else {
             throw UsageError("compose-collage takes its photos from --plan and --inputs, not as arguments: "
                              + "\(options.arguments[0]).")
@@ -142,14 +160,14 @@ public struct ComposeRequest {
 
     /// Renders the collage and writes it and its manifest.
     public func run() throws -> ComposeResult {
-        let render = try Collage.render(photos, plan: plan, format: format)
+        let render = try Collage.render(photos, plan: plan, format: format, draft: draft)
         do {
             try render.data.write(to: output, options: .atomic)
         } catch {
             throw CollageError.cannotWrite(output.path)
         }
-        try render.manifest(plan: plan).write(to: manifest)
-        let pixels = settings.pixelSize
+        if let manifest { try render.manifest(plan: plan).write(to: manifest) }
+        let pixels = pixelSize
         return ComposeResult(output: output, format: render.format, manifest: manifest, width: pixels.width,
                              height: pixels.height, used: render.used.count, skipped: render.skipped.map(\.file),
                              notExported: notExported)
@@ -160,7 +178,8 @@ public struct ComposeRequest {
 public struct ComposeResult: Equatable {
     public let output: URL
     public let format: CollageFormat
-    public let manifest: URL
+    /// Nil for a draft, which writes no manifest.
+    public let manifest: URL?
     public let width: Int
     public let height: Int
     /// How many photos the collage holds.
@@ -176,14 +195,32 @@ public struct ComposeResult: Equatable {
             let status = "ok"
             let output: String
             let format: CollageFormat
-            let manifest: String
+            let manifest: String?
             let width: Int
             let height: Int
             let used: Int
             let skipped: [String]
             let notExported: [String]
+
+            enum CodingKeys: CodingKey {
+                case status, output, format, manifest, width, height, used, skipped, notExported
+            }
+
+            // Write "manifest": null for a draft rather than leaving the key out.
+            func encode(to encoder: Encoder) throws {
+                var container = encoder.container(keyedBy: CodingKeys.self)
+                try container.encode(status, forKey: .status)
+                try container.encode(output, forKey: .output)
+                try container.encode(format, forKey: .format)
+                try container.encode(manifest, forKey: .manifest)
+                try container.encode(width, forKey: .width)
+                try container.encode(height, forKey: .height)
+                try container.encode(used, forKey: .used)
+                try container.encode(skipped, forKey: .skipped)
+                try container.encode(notExported, forKey: .notExported)
+            }
         }
-        return try JSONOutput.string(Result(output: output.path, format: format, manifest: manifest.path,
+        return try JSONOutput.string(Result(output: output.path, format: format, manifest: manifest?.path,
                                             width: width, height: height, used: used, skipped: skipped,
                                             notExported: notExported))
     }

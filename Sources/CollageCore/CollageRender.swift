@@ -80,12 +80,13 @@ extension Collage {
     /// resolution. Photos whose ID the plan features are drawn large; every photo is drawn upright
     /// (EXIF orientation applied) and cropped to fill its frame. Only pixels are encoded: no source
     /// metadata (EXIF, GPS, identifiers) reaches the output. A PDF holds the same 300 dpi raster as
-    /// the JPEG, filling one page of the print size.
-    public static func render(_ photos: [CollagePhoto], plan: LayoutPlan,
-                              format: CollageFormat = .jpeg) throws -> CollageRender {
+    /// the JPEG, filling one page of the print size. `draft` instead renders a small JPEG with no
+    /// print resolution, `CollageSettings.draftPixelSize`, of the same arrangement.
+    public static func render(_ photos: [CollagePhoto], plan: LayoutPlan, format: CollageFormat = .jpeg,
+                              draft: Bool = false) throws -> CollageRender {
         guard !photos.isEmpty else { throw CollageError.noPhotos }
         guard photos.count <= maxPhotos else { throw CollageError.tooManyPhotos(photos.count) }
-        let pixels = plan.settings.pixelSize
+        let pixels = draft ? plan.settings.draftPixelSize : plan.settings.pixelSize
         let size = CGSize(width: pixels.width, height: pixels.height)
         let featured = Set(plan.featured)
 
@@ -123,7 +124,7 @@ extension Collage {
                 skipped.append(readable.remove(at: failed).photo)
                 continue
             }
-            let jpeg = try draw(images, layout: layout, size: size, dpi: PrintSize.dpi)
+            let jpeg = try draw(images, layout: layout, size: size, dpi: draft ? nil : PrintSize.dpi)
             let data = format == .pdf ? try pdf(placing: jpeg, size: size, dpi: PrintSize.dpi) : jpeg
             // Report skipped photos in the order they were given.
             let order = photos.map(\.file)
