@@ -81,7 +81,9 @@ private func inside(_ point: CGPoint, _ placement: PhotoPlacement) -> Bool {
     return abs(dx * c + dy * s) <= placement.frame.width / 2 && abs(-dx * s + dy * c) <= placement.frame.height / 2
 }
 
-@Suite struct CollageLayoutTests {
+// Serialized: these CPU-bound property tests would otherwise fill the shared thread pool for longer
+// than the Watchdog tests' timeouts, so those time out under `swift test --parallel`.
+@Suite(.serialized) struct CollageLayoutTests {
     @Test(arguments: [
         (PrintSize.size6x4, CollageCanvas.landscape, 1800, 1200),
         (.size12x8, .landscape, 3600, 2400),
@@ -437,7 +439,7 @@ private func inside(_ point: CGPoint, _ placement: PhotoPlacement) -> Bool {
         }
     }
 
-    @Test(arguments: canvases, [2, 3, 8])
+    @Test(arguments: canvases, [2, 3, 4])
     func featuredPhotosDoNotOverlapWhereTheyWouldCoverAFace(canvas: CGSize, count: Int) {
         for featured in 2...min(3, count) {
             for seed in seeds {

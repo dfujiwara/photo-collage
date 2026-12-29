@@ -49,8 +49,9 @@ extension Collage {
     /// Arranges photos on a canvas of any size: the geometry is proportional to the canvas, so a
     /// small draft and the full-size collage have the same arrangement. Every photo is a print with a
     /// white border. Featured photos form a cluster, barely tilted, thinly bordered and tucked a little
-    /// over each other where no face is. The others, each tilted 3-8 degrees, are laid in one ring around two or three sides of the cluster and tucked over its edges and over
-    /// each other; the title card is a piece of that ring in the chosen corner, no print covers it,
+    /// over each other where no face is. The others, each tilted 3-8 degrees, are laid in one ring
+    /// around two or three sides of the cluster and tucked over its edges and over each other; the
+    /// title card is a piece of that ring in the chosen corner, no print covers it,
     /// and the prints follow the ring clockwise from it. The more prints, the smaller they get and the
     /// more they overlap. With 1-3 photos every photo is featured; when none is, the first one is. No
     /// photos give a layout holding only the title card. The seed fixes the structure (which sides
