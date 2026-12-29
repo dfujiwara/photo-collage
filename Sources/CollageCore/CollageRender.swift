@@ -124,7 +124,8 @@ extension Collage {
                 skipped.append(readable.remove(at: failed).photo)
                 continue
             }
-            let jpeg = try draw(images, layout: layout, size: size, dpi: draft ? nil : PrintSize.dpi)
+            let jpeg = try draw(images, layout: layout, size: size, dpi: draft ? nil : PrintSize.dpi,
+                                title: plan.title, subtitle: plan.subtitle)
             let data = format == .pdf ? try pdf(placing: jpeg, size: size, dpi: PrintSize.dpi) : jpeg
             // Report skipped photos in the order they were given.
             let order = photos.map(\.file)
@@ -175,8 +176,9 @@ extension Collage {
     }
 
     /// Draws the photos on the paper in z-order, each cropped to fill its rotated frame, then the
-    /// title card above them.
-    static func draw(_ images: [CGImage], layout: CollageLayout, size: CGSize, dpi: Int?) throws -> Data {
+    /// title card above them, carrying the title and subtitle.
+    static func draw(_ images: [CGImage], layout: CollageLayout, size: CGSize, dpi: Int?,
+                     title: String = "", subtitle: String = "") throws -> Data {
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(data: nil, width: Int(size.width), height: Int(size.height),
                                       bitsPerComponent: 8, bytesPerRow: 0, space: space,
@@ -201,6 +203,7 @@ extension Collage {
         }
         context.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
         context.fill(layout.titleCard)
+        drawTitleText(title: title, subtitle: subtitle, in: layout.titleCard, context: context)
         guard let raster = context.makeImage() else { throw RenderError.cannotDraw }
         return try JPEG.encode(raster, dpi: dpi)
     }

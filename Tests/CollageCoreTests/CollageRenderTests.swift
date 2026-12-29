@@ -60,7 +60,7 @@ private struct Pixels {
         bytes = buffer
     }
 
-    enum Color { case red, blue, white, paper, other }
+    enum Color { case red, blue, white, paper, ink, other }
 
     func color(x: Int, y: Int) -> Color {
         let i = (y * width + x) * 4
@@ -68,6 +68,8 @@ private struct Pixels {
         if r > 200 && g < 60 && b < 60 { return .red }
         if b > 200 && r < 60 && g < 60 { return .blue }
         if r > 250 && g > 250 && b > 250 { return .white }
+        // Dark, nearly neutral text: not a red/blue blend, which has little green.
+        if max(r, g, b) < 110 && max(r, g, b) - min(r, g, b) < 40 { return .ink }
         // The warm off-white background: light, with less blue than red.
         if r > 235 && g > 225 && b > 210 && r - b > 10 { return .paper }
         return .other
@@ -82,6 +84,32 @@ private func layout(_ aspects: [CGFloat], featured: Int, plan: LayoutPlan) -> Co
     let pixels = plan.settings.pixelSize
     return Collage.layout(aspects.enumerated().map { LayoutPhoto(aspectRatio: $1, featured: $0 < featured) },
                           canvas: CGSize(width: pixels.width, height: pixels.height), titleCorner: plan.titleCorner)
+}
+
+/// The bounding box (Core Graphics coordinates) of every ink pixel in the image, or in `area` of
+/// it, or nil if none.
+private func inkBounds(_ pixels: Pixels, in area: CGRect? = nil) -> CGRect? {
+    let rows = area.map { max(0, pixels.height - Int($0.maxY))..<min(pixels.height, pixels.height - Int($0.minY)) }
+    let columns = area.map { max(0, Int($0.minX))..<min(pixels.width, Int($0.maxX)) }
+    var box: CGRect?
+    for y in rows ?? 0..<pixels.height {
+        for x in columns ?? 0..<pixels.width where pixels.color(x: x, y: y) == .ink {
+            let point = CGRect(x: x, y: pixels.height - 1 - y, width: 1, height: 1)
+            box = box.map { $0.union(point) } ?? point
+        }
+    }
+    return box
+}
+
+/// Five 2:1 and 1:2 photos, the first two featured, on a plan with the given title card text.
+private func titled(_ title: String, subtitle: String, printSize: PrintSize = .size6x4,
+                    in fixtures: Fixtures) throws -> (photos: [CollagePhoto], plan: LayoutPlan) {
+    let photos = try (0..<5).map {
+        CollagePhoto(file: try fixtures.photo("t\($0).jpg", orientation: $0 % 2 == 0 ? 1 : 6).path, photoID: "P\($0)")
+    }
+    let plan = LayoutPlan(title: title, subtitle: subtitle, canvas: .landscape, printSize: printSize,
+                          order: photos.map { $0.photoID! }, featured: ["P0", "P1"], titleCorner: .topRight)
+    return (photos, plan)
 }
 
 /// Samples a rectangle (Core Graphics coordinates) on a lattice, inset from its edges.
@@ -133,10 +161,71 @@ private func samples(_ rect: CGRect, in pixels: Pixels, inset: CGFloat = 6, step
         // Featured frames are visibly larger than the others.
         let areas = arrangement.photos.map { $0.frame.width * $0.frame.height }
         #expect(areas[0] > 2 * areas[2] && areas[1] > 2 * areas[4])
-        // The margin is warm off-white paper and the title card is an empty white card.
+        // The margin is warm off-white paper and the title card is a white card.
         #expect(pixels.color(x: 5, y: 5) == .paper)
         #expect(pixels.color(x: pixels.width - 5, y: pixels.height - 5) == .paper)
-        #expect(samples(arrangement.titleCard, in: pixels).allSatisfy { $0 == .white })
+        let card = samples(arrangement.titleCard, in: pixels)
+        #expect(card.contains(.white) && !card.contains(.paper) && !card.contains(.red) && !card.contains(.blue))
+    }
+
+    @Test func titleAndSubtitleAreDrawnInsideTheTitleCard() throws {
+        let fixtures = try Fixtures()
+        let (photos, plan) = try titled("Paint, Pumpkins & Christmas", subtitle: "October – December 2026", in: fixtures)
+
+        let pixels = try Pixels(jpeg: Collage.render(photos, plan: plan).data)
+
+        let card = layout([2, 0.5, 2, 0.5, 2], featured: 2, plan: plan).titleCard
+        let ink = try #require(inkBounds(pixels), "no text was drawn")
+        #expect(card.insetBy(dx: -1, dy: -1).contains(ink), "text \(ink) spills outside the card \(card)")
+        // Both lines are there: the text spans much of the card's height.
+        #expect(ink.height > card.height * 0.3)
+    }
+
+    @Test func textScalesWithPrintSize() throws {
+        let fixtures = try Fixtures()
+        // The text's position and size as fractions of the card, at each print size.
+        let relative = try [PrintSize.size6x4, .size12x8, .size18x12].map { size in
+            let (photos, plan) = try titled("Paint, Pumpkins & Christmas", subtitle: "October – December 2026",
+                                            printSize: size, in: fixtures)
+            let pixels = try Pixels(jpeg: Collage.render(photos, plan: plan).data)
+            let card = layout([2, 0.5, 2, 0.5, 2], featured: 2, plan: plan).titleCard
+            let ink = try #require(inkBounds(pixels, in: card.insetBy(dx: -20, dy: -20)))
+            return CGRect(x: (ink.minX - card.minX) / card.width, y: (ink.minY - card.minY) / card.height,
+                          width: ink.width / card.width, height: ink.height / card.height)
+        }
+        for other in relative.dropFirst() {
+            for (a, b) in [(other.minX, relative[0].minX), (other.minY, relative[0].minY),
+                           (other.width, relative[0].width), (other.height, relative[0].height)] {
+                #expect(abs(a - b) < 0.02, "text at \(other) differs from 6x4's \(relative[0])")
+            }
+        }
+    }
+
+    @Test func longTitleStaysWithinTheCard() throws {
+        let fixtures = try Fixtures()
+        let (photos, plan) = try titled(
+            "Paint, Pumpkins, Christmas Lights, Snow Days, Birthday Cake, Sandcastles, Fireworks & Autumn Leaves",
+            subtitle: "January – December 2026", in: fixtures)
+
+        let pixels = try Pixels(jpeg: Collage.render(photos, plan: plan).data)
+
+        let card = layout([2, 0.5, 2, 0.5, 2], featured: 2, plan: plan).titleCard
+        let ink = try #require(inkBounds(pixels), "no text was drawn")
+        #expect(card.insetBy(dx: -1, dy: -1).contains(ink), "text \(ink) spills outside the card \(card)")
+    }
+
+    @Test func titleAloneIsCentredOnTheCard() throws {
+        let fixtures = try Fixtures()
+        let (photos, plan) = try titled("Spring", subtitle: "", in: fixtures)
+
+        let pixels = try Pixels(jpeg: Collage.render(photos, plan: plan).data)
+
+        let card = layout([2, 0.5, 2, 0.5, 2], featured: 2, plan: plan).titleCard
+        let ink = try #require(inkBounds(pixels), "no text was drawn")
+        #expect(card.contains(ink))
+        // Glyph shapes sit a little off their line box, so allow a few percent of the card.
+        #expect(abs(ink.midX - card.midX) < card.width * 0.03)
+        #expect(abs(ink.midY - card.midY) < card.height * 0.06)
     }
 
     @Test func outputCarriesNoSourceMetadata() throws {
