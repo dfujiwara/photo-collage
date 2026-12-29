@@ -23,6 +23,13 @@ private func search(_ line: String) throws -> SearchRequest {
         #expect(request.window.endExclusive == date("2027-01-01T00:00:00Z"))
         #expect(request.favoritesOnly == false)
         #expect(request.limit == nil)
+        #expect(request.media == [.photo])
+    }
+
+    @Test func mediaTakesCommaSeparatedKindsInAnyOrder() throws {
+        #expect(try search("search --year 2026 --media video,live").media == [.video, .live])
+        #expect(try search("search --media live,photo,video --year 2026").media == [.photo, .video, .live])
+        #expect(try search("search --year 2026 --media video").media == [.video])
     }
 
     @Test func yearCoversTheWholeCalendarYear() throws {
@@ -52,6 +59,11 @@ private func search(_ line: String) throws -> SearchRequest {
         ("search --year 2026 --year 2025", "Give --year only once."),
         ("search --year 2026 --bogus", "Unknown option --bogus for photos search. Run photos --help for usage."),
         ("search 2026", "Unknown option 2026 for photos search. Run photos --help for usage."),
+        ("search --year 2026 --media movie", "Use photo, video or live, separated by commas, for --media."),
+        ("search --year 2026 --media video,,live", "Use photo, video or live, separated by commas, for --media."),
+        ("search --year 2026 --media video,", "Use photo, video or live, separated by commas, for --media."),
+        ("search --year 2026 --media Video", "Use photo, video or live, separated by commas, for --media."),
+        ("search --year 2026 --media", "Give a value after --media."),
         ("frobnicate --year 2026", "Unknown command frobnicate. Run photos --help for usage."),
     ])
     func rejectsInvalidArguments(line: String, expected: String) {
@@ -61,6 +73,14 @@ private func search(_ line: String) throws -> SearchRequest {
 
     @Test(arguments: ["--help", "help", "search --help"]) func help(line: String) throws {
         guard case .help = try parse(line) else { Issue.record("expected help for \(line)"); return }
+    }
+
+    @Test func usageDocumentsClips() {
+        let usage = PhotosInvocation.usage
+        #expect(usage.contains("[--media photo|video|live]"))
+        #expect(usage.contains("{id, date, width, height, favorite, kind, duration}"))
+        #expect(usage.contains("frame from the middle of each clip"))
+        #expect(usage.contains("A clip also has kind and duration"))
     }
 
     @Test func version() throws {
