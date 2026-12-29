@@ -39,10 +39,16 @@ private final class Flag: @unchecked Sendable {
     }
 
     @Test func progressKeepsASlowRequestAlive() async {
-        let result = await Watchdog.run(idleTimeout: .milliseconds(300)) { (request: Watchdog.Request<Int>) in
-            DispatchQueue.global().async {
-                for _ in 0..<6 {
-                    Thread.sleep(forTimeInterval: 0.1)
+        // The request runs for three idle timeouts in all, reporting progress in small steps.
+        // It runs on its own thread rather than a shared GCD queue, so a busy test process
+        // (parallel suites saturating the pool) can't delay it from starting or progressing
+        // long enough to look idle; the step is a twentieth of the timeout for the same reason.
+        let idleTimeout = Duration.milliseconds(500)
+        let started = ContinuousClock.now
+        let result = await Watchdog.run(idleTimeout: idleTimeout) { (request: Watchdog.Request<Int>) in
+            Thread.detachNewThread {
+                while ContinuousClock.now - started < idleTimeout * 3 {
+                    Thread.sleep(forTimeInterval: 0.025)
                     request.progress()
                 }
                 request.finish(7)
@@ -50,6 +56,7 @@ private final class Flag: @unchecked Sendable {
             return {}
         }
         #expect(result == .finished(7))
+        #expect(ContinuousClock.now - started >= idleTimeout * 3)
     }
 
     @Test func aLateOrRepeatedFinishIsIgnored() async {
