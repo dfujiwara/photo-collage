@@ -8,11 +8,24 @@ public enum ReelInvocation {
     case draft(ReelDraftRequest)
 
     public static let usage = """
-        Usage: compose-reel --output <reel.mp4> --edit-from <edit.json> --inputs <clips.json> [options]
+        Usage: compose-reel --draft --output <draft.mp4> --plan <plan.json> --inputs <clips.json>
+                            [--duration <seconds>] [options]
+               compose-reel --output <reel.mp4> --edit-from <draft.mp4.edit.json> --inputs <clips.json> [options]
 
-        Renders the clips an edit file names, in its order, into one reel: hard cuts at 30 fps, as an SDR
-        H.264 MP4, with each clip's own sound fading in and out at every cut. Writes a manifest beside it,
-        named after the whole output file: reel.mp4 gets reel.mp4.manifest.json.
+        A --draft chooses which seconds of each of the plan's clips to play and writes them as an edit file
+        beside the output, named after the whole output file: draft.mp4 gets draft.mp4.edit.json. It
+        divides --duration among the clips, about 2 to 5 s each and longer for better clips, and plays the
+        best-scoring stretch of each: sharp, steady, and with faces, scored on this Mac. A clip is never
+        stretched past its own length; when footage runs short the shares grow to about 5 s, and then the
+        edit file describes a shorter reel. The plan is the edit file's shape, except that a clip's start
+        and end may be left out for the draft to choose; any given are kept as written:
+          {"title": "...", "subtitle": "...", "canvas": "portrait", "quality": 1080,
+           "clips": [{"id": "ID1"}, {"id": "ID2", "start": 1.0, "end": 4.0}, ...]}
+
+        The final run renders the clips an edit file names, in its order, into one reel: hard cuts at
+        30 fps, as an SDR H.264 MP4, with each clip's own sound fading in and out at every cut. It scores
+        nothing: it plays the edit file's segments as written. Writes a manifest beside it, named after
+        the whole output file: reel.mp4 gets reel.mp4.manifest.json.
 
         The edit file is a JSON object:
           {"title": "...", "subtitle": "...", "canvas": "portrait", "quality": 1080,
@@ -25,20 +38,29 @@ public enum ReelInvocation {
         Every clip is scaled to cover the canvas and cropped to fill it, keeping its centre.
 
         Options:
-          --edit-from <edit.json>             the edit file
+          --draft                             choose the segments and write the edit file
+          --plan <plan.json>                  the plan to draft from
+          --duration <seconds>                the draft's target length (default 45)
+          --edit-from <edit.json>             the edit file to render the final reel from
           --inputs <clips.json>               the JSON printed by `photos export-clips`
                                               ([{id, path} | {id, error}]), or an array of
                                               {"file": "...", "photoID": "..."}. Its files must be for
-                                              exactly the edit file's clip IDs
-          --canvas portrait|landscape|square  overrides the edit file's canvas
-          --quality 1080|2160                 overrides the edit file's quality
+                                              exactly the plan's or edit file's clip IDs
+          --canvas portrait|landscape|square  overrides the plan's or edit file's canvas
+          --quality 1080|2160                 overrides the plan's or edit file's quality
 
         Prints a JSON result once the reel is written: {status, output, manifest, width, height,
         duration, used, notUsed}. duration is in seconds; notUsed lists the clips left out, each as
         {id, reason, message}, with reason unreadable or segment_out_of_range.
 
-        Exit status: 0 success; 1 the command failed; 2 invalid command line, edit file or --inputs list;
-        4 the reel was written without some clips (notUsed). On failure prints a message to stderr.
+        A draft prints {status, edit, duration, target, shortfall, used, notUsed}: duration is the edit
+        file's length and shortfall how many seconds short of --duration it is. notUsed lists the plan's
+        clips left out, with reason unreadable, segment_out_of_range (a plan's end past the clip),
+        too_short or no_usable_segment.
+
+        Exit status: 0 success; 1 the command failed; 2 invalid command line, plan, edit file or --inputs
+        list; 4 the reel or edit file was written without some clips (notUsed). On failure prints a
+        message to stderr.
         """
     public static let versionText = "compose-reel \(PhotoCollage.version)"
 

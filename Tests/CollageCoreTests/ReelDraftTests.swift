@@ -65,4 +65,207 @@ private func readEdit(_ url: URL) throws -> ReelEdit {
         #expect(abs(result.duration - 9) < 0.01 && result.target == 9 && result.shortfall == 0)
         #expect(result.used == 3 && result.notUsed.isEmpty && result.failure == nil)
     }
+
+    @Test func betterScoringClipsGetLongerSharesOfAboutTwoToFiveSeconds() async throws {
+        let work = try ReelWork()
+        for name in ["a", "b", "c"] { try await work.clip("\(name).mov", seconds: 8, bands: [.red], tone: false) }
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"},{"id":"C","path":"c.mov"}]"#)
+        try work.plan([("A", nil, nil), ("B", nil, nil), ("C", nil, nil)])
+
+        let result = try await work.draft("--draft --output d.mp4 --plan plan.json --inputs clips.json --duration 9",
+                                          scores: ["a.mov": everywhere(0.9), "b.mov": everywhere(0.5),
+                                                   "c.mov": everywhere(0.2)]).run()
+        let shares = try readEdit(result.edit).clips.map(\.duration)
+        #expect(shares[0] > shares[1] && shares[1] > shares[2], "\(shares)")
+        #expect(shares.allSatisfy { $0 >= 2 - 0.01 && $0 <= 5 + 0.01 }, "\(shares)")
+        #expect(abs(shares.reduce(0, +) - 9) < 0.01)
+    }
+
+    @Test func eachSegmentIsTheBestScoringStretchOfItsClip() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 10, bands: [.red], tone: false)
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"}]"#)
+        try work.plan([("A", nil, nil)])
+
+        // Shaky and blurred except from 6 s to 9 s.
+        let result = try await work.draft("--draft --output d.mp4 --plan plan.json --inputs clips.json --duration 3",
+                                          scores: ["a.mov": { (6..<9).contains($0) ? 0.9 : 0.2 }]).run()
+        let clip = try #require(try readEdit(result.edit).clips.first)
+        #expect(clip.start >= 5.75 && clip.end <= 9.25 && abs(clip.duration - 3) < 0.01, "\(clip)")
+    }
+
+    @Test func aPlansOwnStartAndEndAreKeptAsWritten() async throws {
+        let work = try ReelWork()
+        for name in ["a", "b", "c"] { try await work.clip("\(name).mov", seconds: 8, bands: [.red], tone: false) }
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"},{"id":"C","path":"c.mov"}]"#)
+        // Scoring would put A's segment late; the plan wants its opening second and a half.
+        try work.plan([("A", 0.25, 1.75), ("B", nil, nil), ("C", nil, nil)])
+        let result = try await work.draft("--draft --output d.mp4 --plan plan.json --inputs clips.json --duration 9",
+                                          scores: ["a.mov": { $0 > 5 ? 1 : 0.2 }, "b.mov": everywhere(0.5),
+                                                   "c.mov": everywhere(0.5)]).run()
+        let clips = try readEdit(result.edit).clips
+        #expect(clips[0] == ReelEdit.Clip(id: "A", start: 0.25, end: 1.75))
+        // The rest of the target is shared among the others.
+        #expect(abs(clips[1].duration - 3.75) < 0.01 && abs(clips[2].duration - 3.75) < 0.01, "\(clips)")
+        #expect(abs(result.duration - 9) < 0.01)
+    }
+
+    @Test func shortFootageStretchesSharesToAboutFiveSecondsButNeverPastAClipAndThenTheReelIsShorter() async throws {
+        let work = try ReelWork()
+        // Two Live Photo-length clips and one longer video.
+        try await work.clip("a.mov", seconds: 3, bands: [.red], tone: false)
+        try await work.clip("b.mov", seconds: 3, bands: [.green], tone: false)
+        try await work.clip("c.mov", seconds: 12, bands: [.blue], tone: false)
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"},{"id":"C","path":"c.mov"}]"#)
+        try work.plan([("A", nil, nil), ("B", nil, nil), ("C", nil, nil)])
+
+        let result = try await work.draft("--draft --output d.mp4 --plan plan.json --inputs clips.json --duration 20",
+                                          scores: ["a.mov": everywhere(0.5), "b.mov": everywhere(0.5),
+                                                   "c.mov": everywhere(0.5)]).run()
+        let clips = try readEdit(result.edit).clips
+        // The Live Photos play whole and no longer; the video stops at five seconds.
+        #expect(clips[0].start == 0 && abs(clips[0].end - 3) < 0.05, "\(clips[0])")
+        #expect(clips[1].start == 0 && abs(clips[1].end - 3) < 0.05, "\(clips[1])")
+        #expect(abs(clips[2].duration - 5) < 0.01, "\(clips[2])")
+        #expect(abs(result.duration - 11) < 0.1 && abs(result.shortfall - 9) < 0.1)
+        #expect(result.failure == nil)
+        let json = try result.json()
+        #expect(json.contains(#""target":20"#) && json.contains(#""shortfall":9"#), "\(json)")
+    }
+
+    @Test func clipsTooShortWithNoUsableSegmentOrUnreadableAreReportedByIDAndExitWithFour() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 6, bands: [.red], tone: false)
+        try await work.clip("b.mov", seconds: 0.5, bands: [.green], tone: false)
+        try await work.clip("c.mov", seconds: 6, bands: [.blue], tone: false)
+        try work.write("d.mov", "not a video")
+        try await work.clip("e.mov", seconds: 2, bands: [.red], tone: false)
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"},{"id":"C","path":"c.mov"},"#
+                       + #"{"id":"D","path":"d.mov"},{"id":"E","path":"e.mov"}]"#)
+        // E asks for a segment past its end.
+        try work.plan([("A", nil, nil), ("B", nil, nil), ("C", nil, nil), ("D", nil, nil), ("E", 1, 4)])
+
+        let result = try await work.draft("--draft --output d.mp4 --plan plan.json --inputs clips.json --duration 4",
+                                          scores: ["a.mov": everywhere(0.5), "b.mov": everywhere(0.5),
+                                                   "c.mov": everywhere(0)]).run()
+        #expect(result.notUsed.map(\.id) == ["B", "C", "D", "E"])
+        #expect(result.notUsed.map(\.reason) == ["too_short", "no_usable_segment", "unreadable", "segment_out_of_range"])
+        #expect(result.notUsed[0].message
+            == "The clip is only 0.50 s long; a reel needs at least 1 s of it. Choose another clip.")
+        #expect(result.notUsed[1].message
+            == "No part of the clip is sharp and steady enough to use. Choose another clip.")
+        #expect(result.failure == PhotosFailure(
+            "4 of 5 clips were left out of the draft; see notUsed in the JSON output.", exitCode: 4))
+        #expect(try result.json().contains(#""reason":"too_short""#))
+        // The edit file plays what could be used.
+        let edit = try readEdit(result.edit)
+        #expect(edit.ids == ["A"] && abs(edit.clips[0].duration - 4) < 0.01)
+    }
+
+    @Test func aDraftWithNoUsableClipFailsWithTheReasons() async throws {
+        let work = try ReelWork()
+        try work.write("d.mov", "not a video")
+        try work.write("clips.json", #"[{"id":"D","path":"d.mov"}]"#)
+        try work.plan([("D", nil, nil)])
+        let request = try work.draft("--draft --output d.mp4 --plan plan.json --inputs clips.json", scores: [:])
+        await #expect(throws: ReelDraftError.noClipsUsable([.init(id: "D", reason: "unreadable",
+            message: "The clip's file could not be read as a video. Export the clip again.")])) {
+            _ = try await request.run()
+        }
+        #expect(ReelDraftError.noClipsUsable([.init(id: "D", reason: "unreadable", message: "")]).localizedDescription
+            == "None of the plan's clips could be used: D (unreadable). Choose other clips and draft again.")
+        #expect(!FileManager.default.fileExists(atPath: work.file("d.mp4.edit.json").path))
+    }
+
+    @Test func theFinalReelRenderedFromTheDraftsEditFilePlaysItsSegmentsExactly() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 6, bands: [.red], tone: false)
+        try await work.clip("b.mov", seconds: 6, bands: [.blue], tone: false)
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"}]"#)
+        try work.plan([("B", nil, nil), ("A", nil, nil)], canvas: "landscape")
+        let draft = try await work.draft("--draft --output d.mp4 --plan plan.json --inputs clips.json --duration 5",
+                                         scores: ["a.mov": { $0 < 3 ? 0.9 : 0.2 }, "b.mov": { $0 > 3 ? 0.9 : 0.2 }]).run()
+        let edit = try readEdit(draft.edit)
+
+        // The final run takes no scorer: it plays the edit file as written.
+        let final = try await work.request("--output reel.mp4 --edit-from d.mp4.edit.json --inputs clips.json").run()
+        let manifest = try ReelManifest.read(from: final.manifest)
+        #expect(manifest.clips.map(\.id) == edit.ids)
+        #expect(manifest.clips.map(\.start) == edit.clips.map(\.start))
+        #expect(manifest.clips.map(\.end) == edit.clips.map(\.end))
+        #expect(manifest.canvas == .landscape && final.width == 1920)
+        #expect(abs(try await ReelReader(final.output).duration - draft.duration) < 0.1)
+        #expect(try await ReelReader(final.output).color(at: 0.5).matches(.blue))
+    }
+
+    @Test func theTargetLengthIsFortyFiveSecondsUnlessGiven() throws {
+        let work = try ReelWork()
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"}]"#)
+        try work.plan([("A", nil, nil)])
+        #expect(try work.draft("--draft --output d.mp4 --plan plan.json --inputs clips.json", scores: [:]).duration == 45)
+        #expect(try work.draft("--draft --output d.mp4 --plan plan.json --inputs clips.json --duration 30.5",
+                               scores: [:]).duration == 30.5)
+    }
+
+    @Test(arguments: [
+        ("--draft --output d.mp4 --inputs clips.json", "Give a --plan file and the --inputs list of files for its clips."),
+        ("--draft --output d.mp4 --plan plan.json", "Give a --plan file and the --inputs list of files for its clips."),
+        ("--draft --output d.mp4 --plan plan.json --edit-from edit.json --inputs clips.json",
+         "--draft chooses the segments from a --plan; give --edit-from only for the final reel."),
+        ("--output r.mp4 --plan plan.json --inputs clips.json",
+         "--plan is for a --draft. Render the final reel from the draft's edit file with --edit-from."),
+        ("--output r.mp4 --edit-from edit.json --inputs clips.json --duration 30",
+         "--duration is for a --draft. Render the final reel from the draft's edit file with --edit-from."),
+        ("--draft --output d.mp4 --plan plan.json --inputs clips.json --duration soon",
+         "--duration must be the reel's length in seconds, such as 45."),
+        ("--draft --output d.mp4 --plan plan.json --inputs clips.json --duration 0",
+         "--duration must be the reel's length in seconds, such as 45."),
+        ("--draft --output d.mp4 --plan plan.json --inputs clips.json --canvas round",
+         "--canvas must be one of: landscape, portrait, square."),
+        ("--draft --output d.mp4 --plan plan.json a.mov",
+         "compose-reel takes its clips from --plan and --inputs, not as arguments: a.mov."),
+        ("--draft --output d.mp4 --plan missing.json --inputs clips.json", "Could not read the --plan file missing.json."),
+        ("--draft --output d.mp4 --plan plan.json --inputs other.json",
+         "The --inputs clips do not match the plan plan.json. Missing: A. Not in the plan: X. "
+            + "Export exactly the plan's clips, or take the missing ones out of the plan."),
+    ])
+    func rejectsInvalidDraftCommandLines(line: String, expected: String) throws {
+        let work = try ReelWork()
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"}]"#)
+        try work.write("other.json", #"[{"id":"X","path":"x.mov"}]"#)
+        try work.plan([("A", nil, nil)])
+        try work.edit([("A", 0, 1)])
+        #expect(message { _ = try work.parse(line) } == expected)
+        #expect(throws: UsageError.self) { _ = try work.parse(line) }
+    }
+
+    @Test(arguments: [
+        ("[]", "The plan must be a JSON object: {\"title\": \"...\", \"subtitle\": \"...\", \"canvas\": "
+            + "\"portrait\", \"quality\": 1080, \"clips\": [{\"id\": \"ID1\"}, {\"id\": \"ID2\", \"start\": 1.0, "
+            + "\"end\": 4.0}, ...]}"),
+        (#"{"clips": [{"id": "A"}]}"#, "The plan needs a title."),
+        (#"{"title": "T", "clips": []}"#,
+         "The plan's clips must list at least one clip: {\"id\"}, with an optional \"start\" and \"end\"."),
+        (#"{"title": "T", "clips": [{}]}"#, "Clip 1 in the plan needs an id: its Photos ID."),
+        (#"{"title": "T", "clips": [{"id": "A", "start": 1}]}"#,
+         "Clip A in the plan needs both a start and an end, in seconds, or neither."),
+        (#"{"title": "T", "clips": [{"id": "A", "start": 3, "end": 1}]}"#,
+         "Clip A in the plan must start at 0 s or later and end after it starts; it runs from 3.0 to 1.0."),
+        (#"{"title": "T", "clips": [{"id": "A"}, {"id": "A"}]}"#,
+         "The plan lists clip A more than once; a reel plays each clip once."),
+    ])
+    func invalidPlansAreUsageErrors(plan: String, expected: String) throws {
+        let work = try ReelWork()
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"}]"#)
+        try work.write("plan.json", plan)
+        let line = "--draft --output d.mp4 --plan plan.json --inputs clips.json"
+        #expect(message { _ = try work.parse(line) } == "Invalid --plan file plan.json: \(expected)")
+    }
+
+    @Test func helpDescribesTheDraft() {
+        for text in ["--draft", "--plan <plan.json>", "--duration <seconds>", "edit.json", "too_short", "no_usable_segment",
+                     "shortfall"] {
+            #expect(ReelInvocation.usage.contains(text), "\(text)")
+        }
+    }
 }
