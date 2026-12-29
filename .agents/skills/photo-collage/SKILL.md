@@ -11,7 +11,7 @@ Tell the user this before the first preview:
 
 - **Thumbnails go to the model.** You look at small previews (512 px) to choose photos. Viewing a preview sends it to the AI service, so it may leave the Mac. Running locally doesn't make the AI local.
 - **Originals never go to the model.** Treat exported originals, the collage and its manifest as file paths only. Don't open, view, attach, upload or publish them. The user can open the result on their Mac.
-- Keep every file in one working folder for this run: `WORK=~/Pictures/Collages/<YYYY-MM-DD>-<short-slug>` (for example `~/Pictures/Collages/2026-12-28-year-2026`). Make it with `mkdir -p`, and if the name is already taken, add `-2`, `-3` and so on. Previews go in `$WORK/previews` and originals in `$WORK/selected`. Pass absolute paths.
+- Keep every file in one working folder for this run: `WORK=~/Pictures/Collages/<YYYY-MM-DD>-<short-slug>` (for example `~/Pictures/Collages/2026-12-28-year-2026`). Make it with `mkdir -p`, and if the name is already taken, add `-2`, `-3` and so on. Previews go in `$WORK/previews` and originals in `$WORK/selected`; step 8 deletes both once the collage is written. Pass absolute paths.
 
 Every command prints JSON on stdout. When a command fails, it exits nonzero and puts an actionable message on stderr. The exit status tells you what to do:
 
@@ -20,7 +20,7 @@ Every command prints JSON on stdout. When a command fails, it exits nonzero and 
 | 1 | The command failed (not built, folder not writable, app stopped) | Relay the message; retry once only if it says to try again. |
 | 2 | Invalid command line | Fix your arguments; don't ask the user. |
 | 3 | Photos access is not allowed | Stop and relay the message: only the user can grant access. |
-| 4 | Some photos failed, but the command finished | The JSON is still complete; read each `error` and carry on (steps 4 and 6). From `compose-collage`, the collage was written without some photos: report them (step 8). |
+| 4 | Some photos failed, but the command finished | The JSON is still complete; read each `error` and carry on (steps 4 and 6). From `compose-collage`, the collage was written without some photos: report them (step 9). |
 
 iCloud downloads stop on their own after a period with no progress, so a command never hangs on an offline photo; that photo gets an error saying the download stalled. If most photos in a batch fail that way, iCloud or the network is down: tell the user instead of retrying.
 
@@ -102,7 +102,7 @@ This downloads from iCloud if needed and copies the original files. It never ove
 
    This replaces `$WORK/inputs.json`, so step 7 includes the replacements.
 
-If there are no suitable candidates left, or replacements fail too, don't retry again: compose with the photos that did export and report the shortfall in step 8. Duplicate file names are handled for you: a second `IMG_0001.HEIC` is saved as `IMG_0001-2.HEIC`.
+If there are no suitable candidates left, or replacements fail too, don't retry again: compose with the photos that did export and report the shortfall in step 9. Duplicate file names are handled for you: a second `IMG_0001.HEIC` is saved as `IMG_0001-2.HEIC`.
 
 ### 7. Compose the collage
 
@@ -118,7 +118,7 @@ It prints `{"status":"ok","output","format","manifest","width","height","used","
 - `skipped` lists files that could not be read as images.
 - `notExported` lists IDs that the export reported as failed.
 
-If either list is not empty, the command exits 4 after writing the collage. That is not a failure to retry: report the missing photos in step 8, saying which ones you already replaced in step 6.
+If either list is not empty, the command exits 4 after writing the collage. That is not a failure to retry: report the missing photos in step 9, saying which ones you already replaced in step 6.
 
 Defaults are grid, landscape, 12x8 and white. Pick the options from the request, for example "minimalist" means grid and white.
 
@@ -130,12 +130,23 @@ For **printable**, also write a PDF of the same collage from the manifest:
 
 This writes its own manifest, `$WORK/collage.pdf.manifest.json`, and leaves the JPEG's in place.
 
-### 8. Report
+### 8. Clean up
+
+Once every requested output is written (status 0 or 4 from `compose-collage`, including the PDF if you made one), delete the previews and the exported originals:
+
+```
+rm -rf -- "${WORK:?}/previews" "${WORK:?}/selected"
+```
+
+The originals stay in the Photos library. If `compose-collage` exited 1, don't clean up yet: fix the problem and compose again from the same files. Keep the collage, its manifests and the JSON lists. The manifests still record the Photos IDs, but they can't re-render the collage, because their files are gone.
+
+### 9. Report
 
 Tell the user:
 
 - the output path or paths
 - the manifest path or paths
+- that the previews and exported copies were deleted, while the originals stay in Photos
 - how many photos were used, out of how many requested
 - which photos couldn't be loaded, from export errors, `notExported` and `skipped`, and which you replaced
 - any limitation from step 1, such as an unsupported filter or fewer candidates than requested
