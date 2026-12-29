@@ -106,14 +106,22 @@ struct PhotosSource {
         return options
     }
 
-    /// The photo with this local identifier, or nil when there is none (or it isn't an image). Read-only.
+    /// The photo or clip with this local identifier, or nil when there is none (or it is neither an
+    /// image nor a video). A Live Photo is described as a live clip. Read-only.
     func metadata(id: String) -> PhotoMetadata? {
         guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject,
-              asset.mediaType == .image, let date = asset.creationDate else { return nil }
+              let date = asset.creationDate else { return nil }
+        let kind: MediaKind
+        switch asset.mediaType {
+        case .image: kind = asset.mediaSubtypes.contains(.photoLive) ? .live : .photo
+        case .video: kind = .video
+        default: return nil
+        }
         let coordinate = asset.location?.coordinate
         return PhotoMetadata(id: asset.localIdentifier, date: date, width: asset.pixelWidth,
                              height: asset.pixelHeight, favorite: asset.isFavorite,
-                             latitude: coordinate?.latitude, longitude: coordinate?.longitude)
+                             latitude: coordinate?.latitude, longitude: coordinate?.longitude,
+                             kind: kind, duration: Self.duration(of: asset, as: kind))
     }
 
     /// The assets with these local identifiers, keyed by identifier; unknown IDs are absent. Read-only.
