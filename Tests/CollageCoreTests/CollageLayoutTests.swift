@@ -270,6 +270,56 @@ private func inside(_ point: CGPoint, _ placement: PhotoPlacement) -> Bool {
         }
     }
 
+    @Test(arguments: canvases, 4...20)
+    func printsStillOverlapFeaturedPhotosFullOfFacesAndKeepTheirTilt(canvas: CGSize, count: Int) {
+        for featured in 1...3 {
+            for seed in seeds {
+                for corner in TitleCorner.allCases {
+                    // Featured photos packed with faces, leaving only a band around the edges free. Each
+                    // featured photo takes its frame's shape, so the crop shows it whole, free band included
+                    // (featured frames depend on the canvas and counts, not on the photos' shapes).
+                    var input = photos(count, featured: featured)
+                    let first = Collage.layout(input, canvas: canvas, titleCorner: corner, seed: seed)
+                    for index in 0..<featured {
+                        let image = first.photos[index].imageFrame
+                        input[index].aspectRatio = image.width / image.height
+                        input[index].faces = [CGRect(x: 0.15, y: 0.15, width: 0.7, height: 0.7)]
+                    }
+                    let layout = Collage.layout(input, canvas: canvas, titleCorner: corner, seed: seed)
+                    let featuredFrames = layout.photos.prefix(featured).map(\.frame)
+                    let prints = layout.photos.dropFirst(featured)
+                    #expect(prints.allSatisfy { $0.rotation != 0 },
+                            "an untilted print among \(count), featured \(featured), seed \(seed), \(corner)")
+                    // Most prints still reach over a featured photo: at least 2% of the print.
+                    let reaching = prints.filter { print in
+                        featuredFrames.contains { area(print.frame.intersection($0)) > 0.02 * area(print.frame) }
+                    }.count
+                    #expect(2 * reaching >= prints.count,
+                            "\(reaching) of \(prints.count) reach over, featured \(featured), seed \(seed), \(corner)")
+                }
+            }
+        }
+    }
+
+    @Test(arguments: canvases, 4...20)
+    func noPrintCoversMoreThanAQuarterOfAFeaturedPhoto(canvas: CGSize, count: Int) {
+        for featured in 1...3 {
+            for seed in seeds {
+                for corner in TitleCorner.allCases {
+                    let layout = Collage.layout(photos(count, featured: featured), canvas: canvas, titleCorner: corner,
+                                                seed: seed)
+                    for anchor in layout.photos.prefix(featured).map(\.frame) {
+                        for (index, print) in layout.photos.enumerated().dropFirst(featured) {
+                            let shared = print.frame.intersection(anchor)
+                            #expect(shared.isNull || area(shared) <= 0.25 * area(anchor),
+                                    "print \(index) of \(count), featured \(featured), seed \(seed), \(corner)")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     @Test(arguments: canvases)
     func printsShrinkAsThePhotoCountGrows(canvas: CGSize) {
         for seed in seeds {

@@ -89,8 +89,8 @@ extension Collage {
         // Faces already on the canvas, which no print placed after them may cover.
         var covered = featured.flatMap { faceBoxes(photos[$0].faces, in: placements[$0]) }
         let scatter = Scatter(canvas: CGRect(origin: .zero, size: canvas), clearance: gap / 2, titleCard: ring.titleCard,
-                              cluster: ring.cluster, overlap: overlap(forPrints: small.count),
-                              largestArea: 0.9 * smallestFeatured)
+                              cluster: ring.cluster, featured: featured.map { frames[$0] },
+                              overlap: overlap(forPrints: small.count), largestArea: 0.9 * smallestFeatured)
         for (position, (index, cell)) in zip(small, cells).enumerated() {
             let tilt = printTilt(at: position, random: &random)
             // A later print may fall back to its own cell, so no face may be placed there.
@@ -206,17 +206,27 @@ extension Collage {
 }
 
 /// Places one print from its ring cell: grown and pushed over the featured cluster's nearest edge or
-/// corner by seeded amounts, then kept inside the canvas and off the title card, and shrunk until the
-/// caller accepts it (it must keep faces clear); nil when no size is accepted.
+/// corner by seeded amounts, then kept inside the canvas and off the title card. The caller accepts
+/// or refuses each try (it must keep faces clear). The search tries shallower reaches and spots slid
+/// along the cluster's edges and round its corners before shrinking the print, settles for a spot
+/// that reaches over no featured photo only after that, and straightens the print last; nil when
+/// nothing is accepted.
 private struct Scatter {
     let canvas: CGRect
     let clearance: CGFloat
     let titleCard: CGRect
     /// The area holding the featured photos, which every print reaches over.
     let cluster: CGRect
+    /// The featured photos' frames: a print reaches over them but covers at most a quarter of each.
+    let featured: [CGRect]
     let overlap: CGFloat
     /// No print grows past this area, so featured photos stay the largest.
     let largestArea: CGFloat
+
+    /// The most of one featured photo's area a single print may cover, so they stay the anchors.
+    private static let largestCover: CGFloat = 0.25
+    /// The least of its own area a print must lay over a featured photo to count as reaching over it.
+    private static let leastReach: CGFloat = 0.03
 
     func place(_ cell: CGRect, tilt: CGFloat, random: inout SeededRandom,
                accept: (_ frame: CGRect, _ rotation: CGFloat) -> PhotoPlacement?) -> PhotoPlacement? {
@@ -226,18 +236,51 @@ private struct Scatter {
         let jitter = CGVector(dx: (random.unit() * 2 - 1) * 0.04, dy: (random.unit() * 2 - 1) * 0.04)
 
         let maxScale = (largestArea / (cell.width * cell.height)).squareRoot()
-        var scale = max(1, min(1 + growth, maxScale))
-        let centre = reachingOver(cell, depth: depth, jitter: jitter)
-        for _ in 0..<12 {
-            let size = CGSize(width: cell.width * scale, height: cell.height * scale)
-            if let frame = fit(size, around: centre, rotation: tilt), let placement = accept(frame, tilt) {
-                return placement
+        let startScale = max(1, min(1 + growth, maxScale))
+        // The seeded spot first, then shallower reaches, then spots slid along the edges and round
+        // the corners, nearest first.
+        let depths = [depth, depth * 0.6, depth * 0.3]
+        let slides: [CGVector] = [CGVector(dx: 0, dy: 0)] + [0.3, 0.6, 0.9, 1.2].flatMap { k in
+            [CGVector(dx: -k, dy: 0), CGVector(dx: k, dy: 0), CGVector(dx: 0, dy: -k), CGVector(dx: 0, dy: k)]
+        }
+        let centres = slides.flatMap { slide in
+            depths.map { reach in
+                let centre = reachingOver(cell, depth: reach, jitter: jitter)
+                return CGPoint(x: centre.x + slide.dx * cell.width, y: centre.y + slide.dy * cell.height)
             }
-            scale *= 0.92
+        }
+        for (rotation, mustReach) in [(tilt, true), (tilt, false), (0, false)] {
+            var scale = startScale
+            for _ in 0..<12 {
+                let size = CGSize(width: cell.width * scale, height: cell.height * scale)
+                for centre in centres {
+                    guard let frame = fit(size, around: centre, rotation: rotation),
+                          coversLittle(frame), !mustReach || reachesOver(frame),
+                          let placement = accept(frame, rotation) else { continue }
+                    return placement
+                }
+                scale *= 0.92
+            }
         }
         // The caller falls back to the cell itself, untilted: it lies inside the margins, a gap from
         // the card, the cluster and every other cell.
         return nil
+    }
+
+    /// Whether the frame covers at most a quarter of every featured photo.
+    private func coversLittle(_ frame: CGRect) -> Bool {
+        featured.allSatisfy { photo in
+            let shared = frame.intersection(photo)
+            return shared.isNull || shared.width * shared.height <= Self.largestCover * photo.width * photo.height
+        }
+    }
+
+    /// Whether the frame lays a real part of itself over a featured photo.
+    private func reachesOver(_ frame: CGRect) -> Bool {
+        featured.contains { photo in
+            let shared = frame.intersection(photo)
+            return !shared.isNull && shared.width * shared.height > Self.leastReach * frame.width * frame.height
+        }
     }
 
     /// The centre that moves the cell over the cluster: on each axis, far enough that the cell

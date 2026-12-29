@@ -4,7 +4,7 @@ import Vision
 /// Where the people and the main subject are in one photo, in unit coordinates of the upright photo
 /// (0...1 on both axes, origin bottom-left).
 public struct SubjectBoxes: Equatable, Sendable {
-    /// Faces, each grown a little to take in the head around it.
+    /// Faces, each grown 5% on every side so a print stops just short of them.
     public var faces: [CGRect]
     /// The box a crop is aimed at; nil when nothing was found, which centres the crop.
     public var subject: CGRect?
@@ -34,7 +34,7 @@ public enum VisionSubjects {
         let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
         let faces = (faceRequest.results ?? []).map { face in
             let box = face.boundingBox
-            return box.insetBy(dx: -box.width * 0.2, dy: -box.height * 0.2).intersection(unit)
+            return box.insetBy(dx: -box.width * 0.05, dy: -box.height * 0.05).intersection(unit)
         }.filter { !$0.isNull && !$0.isEmpty }
         if let first = faces.first {
             return SubjectBoxes(faces: faces, subject: faces.dropFirst().reduce(first) { $0.union($1) })
