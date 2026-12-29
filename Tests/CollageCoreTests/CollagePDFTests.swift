@@ -137,7 +137,8 @@ private func imageSizes(on page: CGPDFPage) -> [CGSize] {
         let aspects: [CGFloat] = [0.5, 2, 2, 0.5, 2]
         let tile = Collage.layout(aspects.enumerated().map { LayoutPhoto(aspectRatio: $1, featured: $0 < 2) },
                                   canvas: CGSize(width: 1800, height: 1200), titleCorner: .topLeft).photos[0].frame
-        let top = ((jpeg.height - Int(tile.maxY - 20)) * jpeg.width + Int(tile.midX)) * 4
+        // Sampled in its upper half, inward of the edges the prints reach over.
+        let top = ((jpeg.height - Int(tile.midY + tile.height * 0.2)) * jpeg.width + Int(tile.midX)) * 4
         #expect(pdf.bytes[top] > 200 && pdf.bytes[top + 2] < 60)
     }
 

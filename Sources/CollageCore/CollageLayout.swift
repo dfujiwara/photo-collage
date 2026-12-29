@@ -47,13 +47,15 @@ public struct CollageLayout: Equatable, Sendable {
 
 extension Collage {
     /// Arranges photos on a canvas of any size: the geometry is proportional to the canvas, so a
-    /// small draft and the full-size collage have the same arrangement. Featured photos share the
-    /// large area, untilted and borderless. The others are white-bordered prints, each slightly
-    /// tilted and tucked over its neighbours and the featured photos, scattered around a strip beside
-    /// the large area on the title card's side; the title card sits in the chosen corner and no print
-    /// covers it. Overlap eases off as the count grows. With 1-3 photos every photo is featured; when
-    /// none is, the first one is. No photos give a layout holding only the title card. The seed fixes the tilts, overlap and offsets: the same photos and
-    /// seed always give the same placements.
+    /// small draft and the full-size collage have the same arrangement. Featured photos form a
+    /// cluster, untilted and borderless. The others are white-bordered prints, each slightly tilted,
+    /// laid in one ring around two or three sides of the cluster and tucked over its edges and over
+    /// each other; the title card is a piece of that ring in the chosen corner, no print covers it,
+    /// and the prints follow the ring clockwise from it. The more prints, the smaller they get and the
+    /// more they overlap. With 1-3 photos every photo is featured; when none is, the first one is. No
+    /// photos give a layout holding only the title card. The seed fixes the structure (which sides
+    /// the ring wraps, where the cluster sits, how the ring is spaced) and each print's tilt, overlap
+    /// and offset: the same photos and seed always give the same placements.
     public static func layout(_ photos: [LayoutPhoto], canvas: CGSize, titleCorner: TitleCorner,
                               seed: Int = defaultSeed) -> CollageLayout {
         let featured = featuredIndices(photos)
@@ -63,20 +65,16 @@ extension Collage {
         let unit = min(canvas.width, canvas.height) / 1600
         let gap = unit * 28
         let bounds = CGRect(origin: .zero, size: canvas).insetBy(dx: gap, dy: gap)
-        // The strip runs along the long side, so it is a column on a landscape or square canvas.
-        let vertical = canvas.width >= canvas.height
-        let fraction: CGFloat = small.isEmpty ? 0.28 : 0.30 + 0.15 * CGFloat(min(small.count, 17)) / 17
-        let stripEdge: CGRectEdge = vertical ? (titleCorner.isLeft ? .minXEdge : .maxXEdge)
-            : (titleCorner.isTop ? .maxYEdge : .minYEdge)
-        let length = (vertical ? bounds.width : bounds.height) * fraction
-        let (strip, rest) = bounds.divided(atDistance: length, from: stripEdge)
-        let main = rest.divided(atDistance: gap, from: stripEdge).remainder
+        var random = SeededRandom(seed: seed)
+        let ring = Ring(prints: small.count, in: bounds, gap: gap, corner: titleCorner, seed: seed, random: &random)
 
         var frames = [CGRect](repeating: .zero, count: photos.count)
-        for (index, frame) in zip(featured, featuredFrames(featured.count, in: main, gap: gap)) {
+        for (index, frame) in zip(featured, featuredFrames(featured.count, in: ring.cluster, gap: gap)) {
             frames[index] = frame
         }
-        let (titleCard, cells) = stripCells(small.count, in: strip, gap: gap, corner: titleCorner)
+        let smallestFeatured = featured.map { frames[$0].width * frames[$0].height }.min() ?? 0
+        // Each print's own cell, kept well under the featured frames' size.
+        let cells = ring.cells.map { $0.shrunk(toArea: 0.8 * smallestFeatured) }
 
         let border = unit * 22
         func placement(_ index: Int, frame: CGRect, rotation: CGFloat) -> PhotoPlacement {
@@ -90,14 +88,14 @@ extension Collage {
         var placements = photos.indices.map { placement($0, frame: frames[$0], rotation: 0) }
         // Faces already on the canvas, which no print placed after them may cover.
         var covered = featured.flatMap { faceBoxes(photos[$0].faces, in: placements[$0]) }
-        var random = SeededRandom(seed: seed)
-        let scatter = Scatter(canvas: CGRect(origin: .zero, size: canvas), clearance: gap / 2, titleCard: titleCard,
-                              overlap: overlap(forPrints: small.count), towardMain: stripEdge,
-                              largestArea: 0.9 * (featured.map { frames[$0].width * frames[$0].height }.min() ?? 0))
+        let scatter = Scatter(canvas: CGRect(origin: .zero, size: canvas), clearance: gap / 2, titleCard: ring.titleCard,
+                              cluster: ring.cluster, overlap: overlap(forPrints: small.count),
+                              largestArea: 0.9 * smallestFeatured)
         for (position, (index, cell)) in zip(small, cells).enumerated() {
+            let tilt = printTilt(at: position, random: &random)
             // A later print may fall back to its own cell, so no face may be placed there.
             let laterCells = cells[(position + 1)...]
-            placements[index] = scatter.place(cell, random: &random) { frame, rotation in
+            placements[index] = scatter.place(cell, tilt: tilt, random: &random) { frame, rotation in
                 let candidate = placement(index, frame: frame, rotation: rotation)
                 let outline = Self.outline(of: candidate)
                 guard !covered.contains(where: outline.intersects) else { return nil }
@@ -109,7 +107,13 @@ extension Collage {
         }
 
         for (z, index) in (featured + small).enumerated() { placements[index].zIndex = z }
-        return CollageLayout(photos: placements, titleCard: titleCard)
+        return CollageLayout(photos: placements, titleCard: ring.titleCard)
+    }
+
+    /// The tilt of the print at this position around the ring, clockwise from the title card.
+    private static func printTilt(at position: Int, random: inout SeededRandom) -> CGFloat {
+        let minTilt: CGFloat = 1.5 * .pi / 180, maxTilt: CGFloat = 4.5 * .pi / 180
+        return (minTilt + (maxTilt - minTilt) * random.unit()) * (random.unit() < 0.5 ? -1 : 1)
     }
 
     /// The photos drawn large: those flagged featured, or the first when none is; with 1-3 photos,
@@ -160,11 +164,11 @@ extension Collage {
         return CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
     }
 
-    /// How much each print grows past its cell, as a fraction of the cell: a lot for a few prints,
-    /// easing off as the count grows so that many photos don't turn into a pile.
+    /// How much each print grows past its cell, as a fraction of the cell: the more prints share the
+    /// ring, the smaller their cells and the more they overlap each other.
     private static func overlap(forPrints count: Int) -> CGFloat {
         let crowding = CGFloat(min(max(count - 4, 0), 13)) / 13
-        return 0.24 - 0.16 * crowding
+        return 0.14 + 0.12 * crowding
     }
 
     /// The part of a photo, in unit coordinates, that fills a frame of the given size without
@@ -199,73 +203,31 @@ extension Collage {
         return [first, second.divided(atDistance: quarter, from: otherEdge).slice,
                 second.divided(atDistance: quarter + gap, from: otherEdge).remainder]
     }
-
-    /// Splits the strip into a grid: the title card takes the cell (or two, once there are many
-    /// photos) in the chosen corner, and the photos fill the other cells in reading order.
-    private static func stripCells(_ count: Int, in strip: CGRect, gap: CGFloat,
-                                   corner: TitleCorner) -> (title: CGRect, cells: [CGRect]) {
-        var span = count >= 6 ? 2 : 1
-        func columns(_ cells: Int) -> Int {
-            let estimate = Int((Double(cells) * strip.width / strip.height).squareRoot().rounded())
-            return max(1, min(cells, estimate))
-        }
-        var cols = columns(count + span)
-        if cols < span { span = 1; cols = columns(count + span) }
-        let rows = (count + span + cols - 1) / cols
-        let width = (strip.width - CGFloat(cols - 1) * gap) / CGFloat(cols)
-        let height = (strip.height - CGFloat(rows - 1) * gap) / CGFloat(rows)
-        func cell(row: Int, column: Int, columns: Int = 1) -> CGRect {
-            CGRect(x: strip.minX + CGFloat(column) * (width + gap),
-                   y: strip.maxY - height - CGFloat(row) * (height + gap),
-                   width: width * CGFloat(columns) + gap * CGFloat(columns - 1), height: height)
-        }
-        let titleRow = corner.isTop ? 0 : rows - 1
-        let titleColumn = corner.isLeft ? 0 : cols - span
-        let title = cell(row: titleRow, column: titleColumn, columns: span)
-        var cells: [CGRect] = []
-        for row in 0..<rows {
-            for column in 0..<cols where cells.count < count {
-                if row == titleRow && (titleColumn..<titleColumn + span).contains(column) { continue }
-                cells.append(cell(row: row, column: column))
-            }
-        }
-        return (title, cells)
-    }
 }
 
-/// Places one print around its strip cell: tilted, grown and shifted toward the featured photos by
-/// seeded amounts, then kept inside the canvas and off the title card, and shrunk until the caller
-/// accepts it (it must keep faces clear); nil when no size is accepted.
+/// Places one print from its ring cell: grown and pushed over the featured cluster's nearest edge or
+/// corner by seeded amounts, then kept inside the canvas and off the title card, and shrunk until the
+/// caller accepts it (it must keep faces clear); nil when no size is accepted.
 private struct Scatter {
     let canvas: CGRect
     let clearance: CGFloat
     let titleCard: CGRect
+    /// The area holding the featured photos, which every print reaches over.
+    let cluster: CGRect
     let overlap: CGFloat
-    /// The strip's edge of the canvas; prints shift away from it, over the featured photos.
-    let towardMain: CGRectEdge
     /// No print grows past this area, so featured photos stay the largest.
     let largestArea: CGFloat
 
-    static let minTilt: CGFloat = 1.5 * .pi / 180
-    static let maxTilt: CGFloat = 4.5 * .pi / 180
-
-    func place(_ cell: CGRect, random: inout SeededRandom,
+    func place(_ cell: CGRect, tilt: CGFloat, random: inout SeededRandom,
                accept: (_ frame: CGRect, _ rotation: CGFloat) -> PhotoPlacement?) -> PhotoPlacement? {
         // Draw every random value up front, so each print uses the same number of draws.
-        let tilt = (Self.minTilt + (Self.maxTilt - Self.minTilt) * random.unit()) * (random.unit() < 0.5 ? -1 : 1)
         let growth = overlap * (0.6 + 0.4 * random.unit())
-        let shift = overlap * 0.5 * random.unit()
-        let jitter = CGVector(dx: (random.unit() * 2 - 1) * 0.05, dy: (random.unit() * 2 - 1) * 0.05)
+        let depth = 0.15 + 0.2 * random.unit()
+        let jitter = CGVector(dx: (random.unit() * 2 - 1) * 0.04, dy: (random.unit() * 2 - 1) * 0.04)
 
         let maxScale = (largestArea / (cell.width * cell.height)).squareRoot()
         var scale = max(1, min(1 + growth, maxScale))
-        var centre = CGPoint(x: cell.midX + jitter.dx * cell.width, y: cell.midY + jitter.dy * cell.height)
-        switch towardMain {
-        case .minXEdge: centre.x += shift * cell.width
-        case .maxXEdge: centre.x -= shift * cell.width
-        case .minYEdge: centre.y += shift * cell.height
-        case .maxYEdge: centre.y -= shift * cell.height
-        }
+        let centre = reachingOver(cell, depth: depth, jitter: jitter)
         for _ in 0..<12 {
             let size = CGSize(width: cell.width * scale, height: cell.height * scale)
             if let frame = fit(size, around: centre, rotation: tilt), let placement = accept(frame, tilt) {
@@ -274,8 +236,22 @@ private struct Scatter {
             scale *= 0.92
         }
         // The caller falls back to the cell itself, untilted: it lies inside the margins, a gap from
-        // the card and from every other cell.
+        // the card, the cluster and every other cell.
         return nil
+    }
+
+    /// The centre that moves the cell over the cluster: on each axis, far enough that the cell
+    /// reaches `depth` of its size into the cluster's span. A cell beside an edge reaches over that
+    /// edge; one beyond a corner, over the corner.
+    private func reachingOver(_ cell: CGRect, depth: CGFloat, jitter: CGVector) -> CGPoint {
+        func shift(_ low: CGFloat, _ high: CGFloat, _ start: CGFloat, _ end: CGFloat, _ size: CGFloat) -> CGFloat {
+            if low + high < start + end { return max(0, start + depth * size - high) }
+            return min(0, end - depth * size - low)
+        }
+        return CGPoint(x: cell.midX + jitter.dx * cell.width
+                           + shift(cell.minX, cell.maxX, cluster.minX, cluster.maxX, cell.width),
+                       y: cell.midY + jitter.dy * cell.height
+                           + shift(cell.minY, cell.maxY, cluster.minY, cluster.maxY, cell.height))
     }
 
     /// The frame of this size and tilt nearest `centre` whose rotated outline stays inside the
@@ -306,6 +282,167 @@ private struct Scatter {
             if outline(middle).intersects(card.insetBy(dx: slack, dy: slack)) { return nil }
         }
         return CGRect(x: middle.x - size.width / 2, y: middle.y - size.height / 2, width: size.width, height: size.height)
+    }
+}
+
+/// The structure of the wrap: a ring of bands along two or three sides of the canvas, around the
+/// featured cluster in the rest. The title card sits in its corner, at the end of a band, and the
+/// bands hold one cell per print, clockwise from the card. The seed picks the sides, nudges the
+/// card, moves the cluster toward the unwrapped sides and spaces the cells. Cells lie a gap apart
+/// from each other, the card and the cluster.
+private struct Ring {
+    private(set) var cluster: CGRect = .zero
+    private(set) var titleCard: CGRect = .zero
+    private(set) var cells: [CGRect] = []
+
+    /// The canvas sides, clockwise from the top (Core Graphics coordinates: top is high y).
+    private enum Side: Int, CaseIterable {
+        case top, right, bottom, left
+        var isHorizontal: Bool { self == .top || self == .bottom }
+        var opposite: Side { Side(rawValue: (rawValue + 2) % 4)! }
+    }
+
+    init(prints: Int, in bounds: CGRect, gap: CGFloat, corner: TitleCorner, seed: Int, random: inout SeededRandom) {
+        let shortEdge = min(bounds.width, bounds.height)
+        let horizontal: Side = corner.isTop ? .top : .bottom
+        let vertical: Side = corner.isLeft ? .left : .right
+        let sides = Self.sides(prints: prints, horizontal: horizontal, vertical: vertical,
+                               landscape: bounds.width >= bounds.height, seed: seed)
+
+        // Band thickness: a print cell's short side, so the ring's length shares out among the pieces
+        // (the card counts as one and a half) and shrinks as the count grows.
+        let ringLength = sides.map { $0.isHorizontal ? bounds.width : bounds.height }.reduce(0, +)
+        let along = ringLength / (CGFloat(prints) + 1.5) - gap
+        let thickness = prints == 0 ? 0.3 * shortEdge : min(max(1.25 * along, 0.14 * shortEdge), 0.26 * shortEdge)
+
+        // The card is in the corner's horizontal band when there is one: landscape, as deep as most
+        // of the band.
+        let cardSide = sides.contains(horizontal) ? horizontal : vertical
+        var card = CGSize(width: 1.55 * 0.85 * thickness, height: 0.85 * thickness)
+        if !cardSide.isHorizontal, prints == 0 { card = CGSize(width: thickness, height: thickness / 1.55) }
+        var depth = [Side: CGFloat]()
+        for side in sides { depth[side] = thickness }
+        if !cardSide.isHorizontal { depth[cardSide] = max(thickness, card.width) }
+
+        // Bands: horizontal ones span the canvas, vertical ones run between them.
+        var bands = [Side: CGRect]()
+        for side in sides {
+            let d = depth[side]!
+            switch side {
+            case .top: bands[side] = CGRect(x: bounds.minX, y: bounds.maxY - d, width: bounds.width, height: d)
+            case .bottom: bands[side] = CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: d)
+            case .left, .right:
+                let low = depth[.bottom].map { bounds.minY + $0 + gap } ?? bounds.minY
+                let high = depth[.top].map { bounds.maxY - $0 - gap } ?? bounds.maxY
+                let x = side == .left ? bounds.minX : bounds.maxX - d
+                bands[side] = CGRect(x: x, y: low, width: d, height: high - low)
+            }
+        }
+
+        // The card, nudged a little inward along and across its band.
+        let nudge = CGVector(dx: random.unit() * gap * 0.5, dy: random.unit())
+        let band = bands[cardSide]!
+        if cardSide.isHorizontal {
+            let slack = min(band.height - card.height, gap)
+            let x = corner.isLeft ? band.minX + nudge.dx : band.maxX - card.width - nudge.dx
+            let y = corner.isTop ? band.maxY - card.height - slack * nudge.dy : band.minY + slack * nudge.dy
+            titleCard = CGRect(origin: CGPoint(x: x, y: y), size: card)
+        } else {
+            let slack = min(band.width - card.width, gap)
+            let x = corner.isLeft ? band.minX + slack * nudge.dy : band.maxX - card.width - slack * nudge.dy
+            let y = corner.isTop ? band.maxY - card.height - nudge.dx : band.minY + nudge.dx
+            titleCard = CGRect(origin: CGPoint(x: x, y: y), size: card)
+        }
+
+        // The cluster takes the rest, moved a seeded way in from each unwrapped side so it sits
+        // nearer the middle.
+        var area = bounds
+        for side in Side.allCases {
+            let inset = depth[side].map { $0 + gap } ?? (thickness + gap) * (0.2 + 0.5 * random.unit())
+            switch side {
+            case .top: area.size.height -= inset
+            case .bottom: area.origin.y += inset; area.size.height -= inset
+            case .left: area.origin.x += inset; area.size.width -= inset
+            case .right: area.size.width -= inset
+            }
+        }
+        cluster = area
+
+        // Cells: share the prints among the bands by free length, then split each band's free
+        // length into seeded spans, clockwise.
+        let outgoing: Side = corner == .topLeft ? .top : corner == .topRight ? .right
+            : corner == .bottomRight ? .bottom : .left
+        let order = (0..<4).map { Side(rawValue: (outgoing.rawValue + $0) % 4)! }.filter(sides.contains)
+        let free = order.map { side -> (low: CGFloat, high: CGFloat) in
+            let band = bands[side]!
+            var (low, high) = side.isHorizontal ? (band.minX, band.maxX) : (band.minY, band.maxY)
+            if side == cardSide {
+                // The card sits at the band's low end (left, or bottom) or its high end.
+                if side.isHorizontal ? corner.isLeft : !corner.isTop {
+                    low = (side.isHorizontal ? titleCard.maxX : titleCard.maxY) + gap
+                } else {
+                    high = (side.isHorizontal ? titleCard.minX : titleCard.minY) - gap
+                }
+            }
+            return (low, max(high, low))
+        }
+        let counts = Self.share(prints, by: free.map { $0.high - $0.low })
+        for ((side, span), count) in zip(zip(order, free), counts) where count > 0 {
+            let weights = (0..<count).map { _ in 0.75 + 0.5 * random.unit() }
+            let total = weights.reduce(0, +)
+            var start = span.low
+            var spans: [(CGFloat, CGFloat)] = []
+            for weight in weights {
+                let length = (span.high - span.low) * weight / total
+                spans.append((start, start + length))
+                start += length
+            }
+            // Clockwise: the top runs left to right and the right top to bottom, and so on.
+            if side == .right || side == .bottom { spans.reverse() }
+            let band = bands[side]!
+            let across = side.isHorizontal ? band.height : band.width
+            for (low, high) in spans {
+                let length = max(0, min(high - low - gap, 1.3 * thickness))
+                let middle = (low + high) / 2
+                cells.append(side.isHorizontal
+                    ? CGRect(x: middle - length / 2, y: band.minY, width: length, height: across)
+                    : CGRect(x: band.minX, y: middle - length / 2, width: across, height: length))
+            }
+        }
+    }
+
+    /// The wrapped sides. Each set includes a side of the title card's corner; the seed walks a fixed
+    /// list, so consecutive seeds always give different structures. Prints too few for three sides
+    /// get two; none get a single band, for the card.
+    private static func sides(prints: Int, horizontal h: Side, vertical v: Side, landscape: Bool, seed: Int) -> Set<Side> {
+        if prints == 0 { return [landscape ? v : h] }
+        let options: [Set<Side>] = prints + 1 >= 5
+            ? [[h, v, v.opposite], [h, v], [h, v, h.opposite], [h, h.opposite], [h, h.opposite, v.opposite],
+               [v, v.opposite], [v, v.opposite, h.opposite]]
+            : [[h, v], [h, h.opposite], [v, v.opposite], [h, v.opposite], [v, h.opposite]]
+        let pick = ((seed - 1) % options.count + options.count) % options.count
+        return options[pick]
+    }
+
+    /// Shares `count` among bands by their lengths, largest remainders first.
+    private static func share(_ count: Int, by lengths: [CGFloat]) -> [Int] {
+        let total = lengths.reduce(0, +)
+        guard total > 0 else { return lengths.indices.map { $0 == 0 ? count : 0 } }
+        let exact = lengths.map { CGFloat(count) * $0 / total }
+        var shares = exact.map { Int($0) }
+        let byRemainder = exact.indices.sorted { exact[$0] - CGFloat(shares[$0]) > exact[$1] - CGFloat(shares[$1]) }
+        for index in byRemainder.prefix(count - shares.reduce(0, +)) { shares[index] += 1 }
+        return shares
+    }
+}
+
+extension CGRect {
+    /// This rectangle, shrunk about its centre to at most `area`.
+    fileprivate func shrunk(toArea area: CGFloat) -> CGRect {
+        let current = width * height
+        guard current > area, current > 0 else { return self }
+        let k = (area / current).squareRoot()
+        return insetBy(dx: width * (1 - k) / 2, dy: height * (1 - k) / 2)
     }
 }
 

@@ -40,6 +40,11 @@ private func meanOverlap(_ layout: CollageLayout) -> CGFloat {
 
 private let seeds = [1, 2, 3, 42, 9_001]
 
+private extension TitleCorner {
+    var isTopCorner: Bool { self == .topLeft || self == .topRight }
+    var isLeftCorner: Bool { self == .topLeft || self == .bottomLeft }
+}
+
 /// `count` photos with faces spread over them: at the centre, an edge or a corner, depending on the
 /// photo. The first `featured` are featured.
 private func photosWithFaces(_ count: Int, featured: Int) -> [LayoutPhoto] {
@@ -108,26 +113,33 @@ private func inside(_ point: CGPoint, _ placement: PhotoPlacement) -> Bool {
     func featuredFramesAreLargerThanEveryOtherFrame(canvas: CGSize, count: Int) {
         for featured in 1...3 {
             for corner in TitleCorner.allCases {
-                let layout = Collage.layout(photos(count, featured: featured), canvas: canvas, titleCorner: corner)
-                let smallest = layout.photos.prefix(featured).map { area($0.frame) }.min()!
-                let largest = layout.photos.dropFirst(featured).map { area($0.frame) }.max()!
-                #expect(smallest > largest, "count \(count), featured \(featured), \(corner)")
+                for seed in seeds {
+                    let layout = Collage.layout(photos(count, featured: featured), canvas: canvas, titleCorner: corner,
+                                                seed: seed)
+                    let smallest = layout.photos.prefix(featured).map { area($0.frame) }.min()!
+                    let largest = layout.photos.dropFirst(featured).map { area($0.frame) }.max()!
+                    #expect(smallest > largest, "count \(count), featured \(featured), seed \(seed), \(corner)")
+                }
             }
         }
     }
 
-    @Test(arguments: TitleCorner.allCases)
-    func theTitleCardSitsInTheChosenCorner(corner: TitleCorner) {
-        let canvas = CGSize(width: 3600, height: 2400)
-        let card = Collage.layout(photos(8, featured: 2), canvas: canvas, titleCorner: corner).titleCard
-        // Core Graphics coordinates: y grows upward, so "top" is the high-y half.
-        let top = card.midY > canvas.height / 2
-        let left = card.midX < canvas.width / 2
-        switch corner {
-        case .topLeft: #expect(top && left)
-        case .topRight: #expect(top && !left)
-        case .bottomLeft: #expect(!top && left)
-        case .bottomRight: #expect(!top && !left)
+    @Test(arguments: canvases, TitleCorner.allCases)
+    func theTitleCardSitsInTheChosenCorner(canvas: CGSize, corner: TitleCorner) {
+        for count in [0, 2, 5, 8, 20] {
+            for seed in seeds {
+                let card = Collage.layout(photos(count, featured: min(count, 2)), canvas: canvas, titleCorner: corner,
+                                          seed: seed).titleCard
+                // Core Graphics coordinates: y grows upward, so "top" is the high-y half.
+                let top = card.midY > canvas.height / 2
+                let left = card.midX < canvas.width / 2
+                // Tucked into the corner: its corner within 5% of the short edge of the canvas corner.
+                let near = 0.05 * min(canvas.width, canvas.height)
+                let x = corner.isLeftCorner ? card.minX : canvas.width - card.maxX
+                let y = corner.isTopCorner ? canvas.height - card.maxY : card.minY
+                #expect(top == corner.isTopCorner && left == corner.isLeftCorner && x < near && y < near,
+                        "\(count) photos, seed \(seed)")
+            }
         }
     }
 
@@ -259,13 +271,57 @@ private func inside(_ point: CGPoint, _ placement: PhotoPlacement) -> Bool {
     }
 
     @Test(arguments: canvases)
-    func overlapEasesOffAsThePhotoCountGrows(canvas: CGSize) {
+    func printsShrinkAsThePhotoCountGrows(canvas: CGSize) {
         for seed in seeds {
-            let eight = meanOverlap(Collage.layout(photos(8, featured: 2), canvas: canvas, titleCorner: .topLeft, seed: seed))
-            let twenty = meanOverlap(Collage.layout(photos(20, featured: 2), canvas: canvas, titleCorner: .topLeft,
-                                                    seed: seed))
-            #expect(eight > 0)
-            #expect(twenty < eight, "seed \(seed): \(twenty) at 20, \(eight) at 8")
+            for corner in TitleCorner.allCases {
+                let sizes = [6, 12, 20].map { count -> CGFloat in
+                    let prints = Collage.layout(photos(count, featured: 2), canvas: canvas, titleCorner: corner, seed: seed)
+                        .photos.dropFirst(2)
+                    return prints.map { area($0.frame) }.reduce(0, +) / CGFloat(prints.count)
+                }
+                #expect(sizes[0] > sizes[1] && sizes[1] > sizes[2], "seed \(seed), \(corner): \(sizes)")
+            }
+        }
+    }
+
+    @Test(arguments: canvases, 4...20)
+    func everySmallPrintOverlapsAnotherPrintOrAFeaturedPhoto(canvas: CGSize, count: Int) {
+        for featured in 1...3 {
+            for seed in seeds {
+                for corner in TitleCorner.allCases {
+                    let frames = Collage.layout(photos(count, featured: featured), canvas: canvas, titleCorner: corner,
+                                                seed: seed).photos.map(\.frame)
+                    for index in featured..<count {
+                        // A real overlap, not a touch: at least 2% of the print.
+                        let overlapped = frames.indices.contains {
+                            $0 != index && area(frames[index].intersection(frames[$0])) > 0.02 * area(frames[index])
+                        }
+                        #expect(overlapped, "print \(index) of \(count), featured \(featured), seed \(seed), \(corner)")
+                    }
+                }
+            }
+        }
+    }
+
+    @Test(arguments: canvases)
+    func threeSeedsGiveStructurallyDifferentArrangements(canvas: CGSize) {
+        let shortEdge = min(canvas.width, canvas.height)
+        func centre(_ r: CGRect) -> CGPoint { CGPoint(x: r.midX, y: r.midY) }
+        func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat { hypot(a.x - b.x, a.y - b.y) }
+        for corner in TitleCorner.allCases {
+            let layouts = [1, 2, 3].map {
+                Collage.layout(photos(10, featured: 2), canvas: canvas, titleCorner: corner, seed: $0)
+            }
+            for i in 0..<3 { for j in (i + 1)..<3 {
+                let (a, b) = (layouts[i].photos, layouts[j].photos)
+                // The featured cluster moves or changes shape, not just its tilt.
+                let featuredMoved = (0..<2).contains { !close(a[$0].frame, b[$0].frame) }
+                // The prints sit somewhere else around it: on average a tenth of the short edge away.
+                let printsMoved = (2..<10).map { distance(centre(a[$0].frame), centre(b[$0].frame)) }
+                    .reduce(0, +) / 8
+                #expect(featuredMoved && printsMoved > 0.1 * shortEdge,
+                        "seeds \(i + 1) and \(j + 1), \(corner): prints moved \(printsMoved)")
+            } }
         }
     }
 
