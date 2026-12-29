@@ -4,7 +4,7 @@ import Foundation
 import Testing
 
 /// A temporary working folder for `compose-reel` runs.
-private final class ReelWork {
+final class ReelWork {
     let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("compose-reel-\(UUID().uuidString)", isDirectory: true)
 
