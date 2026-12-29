@@ -11,7 +11,7 @@ Tell the user this before the first preview:
 
 - **Thumbnails go to the model.** You look at small previews (512 px) to choose photos. Viewing a preview sends it to the AI service, so it may leave the Mac. Running locally doesn't make the AI local.
 - **Originals never go to the model.** Treat exported originals, the collage and its manifest as file paths only. Don't open, view, attach, upload or publish them. The user can open the result on their Mac.
-- Keep every file in one working folder for this run: `WORK=~/Pictures/Collages/<YYYY-MM-DD>-<short-slug>` (for example `~/Pictures/Collages/2026-12-28-year-2026`). Make it with `mkdir -p`, and if the name is already taken, add `-2`, `-3` and so on. Previews go in `$WORK/previews` and originals in `$WORK/selected`; step 8 deletes both once the collage is written. Pass absolute paths.
+- Keep every file in one working folder for this run: `WORK=~/Pictures/Collages/<YYYY-MM-DD>-<short-slug>` (for example `~/Pictures/Collages/2026-12-28-year-2026`). Make it with `mkdir -p`, and if the name is already taken, add `-2`, `-3` and so on. Previews go in `$WORK/previews` and originals in `$WORK/selected`. Read the `albums`, `search`, `thumbnails` and `metadata` output directly instead of saving it to files; only the export lists in step 6 are written to `$WORK`. Step 8 deletes everything except the collage and its manifests once the collage is written. Pass absolute paths.
 
 Every command prints JSON on stdout. When a command fails, it exits nonzero and puts an actionable message on stderr. The exit status tells you what to do:
 
@@ -132,13 +132,14 @@ This writes its own manifest, `$WORK/collage.pdf.manifest.json`, and leaves the 
 
 ### 8. Clean up
 
-Once every requested output is written (status 0 or 4 from `compose-collage`, including the PDF if you made one), delete the previews and the exported originals:
+Once every requested output is written (status 0 or 4 from `compose-collage`, including the PDF if you made one), delete the previews, the exported originals and the export lists:
 
 ```
 rm -rf -- "${WORK:?}/previews" "${WORK:?}/selected"
+rm -f -- "${WORK:?}/exported.json" "${WORK:?}/replacements.json" "${WORK:?}/inputs.json"
 ```
 
-The originals stay in the Photos library. If `compose-collage` exited 1, don't clean up yet: fix the problem and compose again from the same files. Keep the collage, its manifests and the JSON lists. The manifests still record the Photos IDs, but they can't re-render the collage, because their files are gone.
+The originals stay in the Photos library. If `compose-collage` exited 1, don't clean up yet: fix the problem and compose again from the same files. Keep only the collage and its manifests (`collage.jpg.manifest.json`, and `collage.pdf.manifest.json` if you made a PDF). The manifests still record the Photos IDs, but they can't re-render the collage, because their files are gone.
 
 ### 9. Report
 
@@ -146,7 +147,7 @@ Tell the user:
 
 - the output path or paths
 - the manifest path or paths
-- that the previews and exported copies were deleted, while the originals stay in Photos
+- that the previews, exported copies and working lists were deleted, while the originals stay in Photos
 - how many photos were used, out of how many requested
 - which photos couldn't be loaded, from export errors, `notExported` and `skipped`, and which you replaced
 - any limitation from step 1, such as an unsupported filter or fewer candidates than requested
