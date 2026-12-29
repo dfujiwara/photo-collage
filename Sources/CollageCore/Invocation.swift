@@ -20,6 +20,7 @@ public enum PhotosInvocation {
     case thumbnails(ThumbnailsRequest)
     case albums
     case export(ExportRequest)
+    case exportClips(ClipExportRequest)
     case metadata(id: String)
     case fingerprint
 
@@ -41,6 +42,12 @@ public enum PhotosInvocation {
               Copy the original full-resolution files of the given photos into DIR, downloading
               from iCloud if needed. Existing files are never overwritten. Prints a JSON array of
               {id, path} or {id, error, message}; exits nonzero if any photo could not be exported.
+          photos export-clips --ids ID1,ID2 [--quality 1080|2160] --output DIR
+              Write each clip (a video, or a Live Photo's motion) into DIR as a .mov with the
+              edits made in Photos applied (trims, slo-mo), scaled to fit 1920x1080 (--quality
+              1080, the default) or 3840x2160 (--quality 2160) instead of the full original.
+              Downloads from iCloud if needed and never overwrites files. Prints and exits like
+              photos export; a still photo fails with not_a_clip.
           photos metadata --id ID
               Print one photo as JSON {id, date, width, height, favorite, latitude, longitude}.
               date is the capture time in ISO 8601 with the Mac's UTC offset; latitude and
@@ -52,7 +59,8 @@ public enum PhotosInvocation {
           photos --help | --version
 
         Exit status: 0 success; 1 the command failed; 2 invalid command line; 3 Photos access is
-        not allowed; 4 some photos failed (thumbnails, export), the JSON gives each one's reason.
+        not allowed; 4 some items failed (thumbnails, export, export-clips), the JSON gives each one's
+        reason.
         """
     public static let versionText = "photos \(PhotoCollage.version)"
 
@@ -79,6 +87,8 @@ public enum PhotosInvocation {
             self = .fingerprint
         case "export":
             self = .export(try ExportRequest(options, workingDirectory: workingDirectory))
+        case "export-clips":
+            self = .exportClips(try ClipExportRequest(options, workingDirectory: workingDirectory))
         case "metadata":
             let parsed = try Options(options, command: command, flags: [], values: ["--id"])
             guard let id = parsed.values["--id"] else {
