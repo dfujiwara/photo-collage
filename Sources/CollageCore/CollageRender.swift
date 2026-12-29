@@ -65,10 +65,11 @@ public struct CollageRender {
     public let format: CollageFormat
     public let used: [CollagePhoto]
     public let skipped: [CollagePhoto]
+    public let seed: Int
 
     /// The manifest that reproduces this collage.
     public func manifest(plan: LayoutPlan) -> CollageManifest {
-        CollageManifest(photos: used, plan: plan, format: format)
+        CollageManifest(photos: used, plan: plan, seed: seed, format: format)
     }
 }
 
@@ -80,10 +81,11 @@ extension Collage {
     /// resolution. Photos whose ID the plan features are drawn large; every photo is drawn upright
     /// (EXIF orientation applied) and cropped to fill its frame. Only pixels are encoded: no source
     /// metadata (EXIF, GPS, identifiers) reaches the output. A PDF holds the same 300 dpi raster as
-    /// the JPEG, filling one page of the print size. `draft` instead renders a small JPEG with no
-    /// print resolution, `CollageSettings.draftPixelSize`, of the same arrangement.
-    public static func render(_ photos: [CollagePhoto], plan: LayoutPlan, format: CollageFormat = .jpeg,
-                              draft: Bool = false) throws -> CollageRender {
+    /// the JPEG, filling one page of the print size. The seed fixes the smaller prints' scatter.
+    /// `draft` instead renders a small JPEG with no print resolution,
+    /// `CollageSettings.draftPixelSize`, of the same arrangement.
+    public static func render(_ photos: [CollagePhoto], plan: LayoutPlan, seed: Int = defaultSeed,
+                              format: CollageFormat = .jpeg, draft: Bool = false) throws -> CollageRender {
         guard !photos.isEmpty else { throw CollageError.noPhotos }
         guard photos.count <= maxPhotos else { throw CollageError.tooManyPhotos(photos.count) }
         let pixels = draft ? plan.settings.draftPixelSize : plan.settings.pixelSize
@@ -106,11 +108,11 @@ extension Collage {
             let layout = Collage.layout(readable.map {
                 LayoutPhoto(aspectRatio: $0.size.width / $0.size.height,
                             featured: $0.photo.photoID.map(featured.contains) ?? false)
-            }, canvas: size, titleCorner: plan.titleCorner)
+            }, canvas: size, titleCorner: plan.titleCorner, seed: seed)
             var images: [CGImage] = []
             var failed: Int?
             for (index, entry) in readable.enumerated() {
-                let frame = layout.photos[index].frame
+                let frame = layout.photos[index].imageFrame
                 let scale = max(frame.width / entry.size.width, frame.height / entry.size.height)
                 let longest = max(entry.size.width, entry.size.height)
                 let needed = Int(min(longest, (longest * scale).rounded(.up)))
@@ -130,7 +132,8 @@ extension Collage {
             // Report skipped photos in the order they were given.
             let order = photos.map(\.file)
             skipped.sort { order.firstIndex(of: $0.file)! < order.firstIndex(of: $1.file)! }
-            return CollageRender(data: data, format: format, used: readable.map(\.photo), skipped: skipped)
+            return CollageRender(data: data, format: format, used: readable.map(\.photo), skipped: skipped,
+                                 seed: seed)
         }
     }
 
@@ -175,8 +178,9 @@ extension Collage {
         ] as CFDictionary)
     }
 
-    /// Draws the photos on the paper in z-order, each cropped to fill its rotated frame, then the
-    /// title card above them, carrying the title and subtitle.
+    /// Draws the photos on the paper in z-order, each a white print border (when it has one) with
+    /// the photo cropped to fill the frame inside it, turned by its rotation; then the title card
+    /// above them, carrying the title and subtitle.
     static func draw(_ images: [CGImage], layout: CollageLayout, size: CGSize, dpi: Int?,
                      title: String = "", subtitle: String = "") throws -> Data {
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
@@ -193,9 +197,14 @@ extension Collage {
             context.saveGState()
             context.translateBy(x: frame.midX, y: frame.midY)
             context.rotate(by: placement.rotation)
-            let local = CGRect(x: -frame.width / 2, y: -frame.height / 2, width: frame.width, height: frame.height)
+            let print = CGRect(x: -frame.width / 2, y: -frame.height / 2, width: frame.width, height: frame.height)
+            if placement.border > 0 {
+                context.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+                context.fill(print)
+            }
+            let local = print.insetBy(dx: placement.border, dy: placement.border)
             context.clip(to: local)
-            let drawn = CGSize(width: frame.width / crop.width, height: frame.height / crop.height)
+            let drawn = CGSize(width: local.width / crop.width, height: local.height / crop.height)
             context.draw(image, in: CGRect(x: local.minX - crop.minX * drawn.width,
                                            y: local.minY - crop.minY * drawn.height,
                                            width: drawn.width, height: drawn.height))

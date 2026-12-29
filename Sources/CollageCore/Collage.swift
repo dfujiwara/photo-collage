@@ -94,6 +94,11 @@ public struct PhotoPlacement: Equatable, Sendable {
     public var crop: CGRect
     /// Drawing order: lower values are drawn first, so higher ones lie on top.
     public var zIndex: Int
+    /// The white print border, drawn inside the frame; 0 for a borderless photo.
+    public var border: CGFloat = 0
+
+    /// The part of the frame the photo fills, inside its border.
+    public var imageFrame: CGRect { frame.insetBy(dx: border, dy: border) }
 }
 
 /// A collage arrangement: one placement per photo, in the order the photos were given, and the
@@ -109,17 +114,30 @@ public enum Collage {
     public static let maxPhotos = 20
     public static let maxFeatured = 3
 
+    /// The seed used when none is given.
+    public static let defaultSeed = 1
+
     /// Arranges photos on a canvas of any size: the geometry is proportional to the canvas, so a
     /// small draft and the full-size collage have the same arrangement. Featured photos share the
-    /// large area; the others fill a strip beside it on the title card's side, with the title card
-    /// in the chosen corner. When no photo is featured, the first one is.
-    public static func layout(_ photos: [LayoutPhoto], canvas: CGSize, titleCorner: TitleCorner) -> CollageLayout {
+    /// large area, untilted and borderless. The others are white-bordered prints, each slightly
+    /// tilted and tucked over its neighbours and the featured photos, scattered around a strip beside
+    /// the large area on the title card's side; the title card sits in the chosen corner and no print
+    /// covers it. Overlap eases off as the count grows. With 1-3 photos every photo is featured; when
+    /// none is, the first one is. The seed fixes the tilts, overlap and offsets: the same photos and
+    /// seed always give the same placements.
+    public static func layout(_ photos: [LayoutPhoto], canvas: CGSize, titleCorner: TitleCorner,
+                              seed: Int = defaultSeed) -> CollageLayout {
         var featured = photos.indices.filter { photos[$0].featured }
-        if featured.isEmpty, !photos.isEmpty { featured = [0] }
+        if photos.count <= maxFeatured {
+            featured += photos.indices.filter { !featured.contains($0) }
+        } else if featured.isEmpty {
+            featured = [0]
+        }
         let small = photos.indices.filter { !featured.contains($0) }
 
         // The margin and gaps scale with the canvas: 28 units on a 1600-unit short edge.
-        let gap = min(canvas.width, canvas.height) * 28 / 1600
+        let unit = min(canvas.width, canvas.height) / 1600
+        let gap = unit * 28
         let bounds = CGRect(origin: .zero, size: canvas).insetBy(dx: gap, dy: gap)
         // The strip runs along the long side, so it is a column on a landscape or square canvas.
         let vertical = canvas.width >= canvas.height
@@ -135,15 +153,33 @@ public enum Collage {
             frames[index] = frame
         }
         let (titleCard, cells) = stripCells(small.count, in: strip, gap: gap, corner: titleCorner)
-        for (index, frame) in zip(small, cells) { frames[index] = frame }
 
+        var rotations = [CGFloat](repeating: 0, count: photos.count)
+        var random = SeededRandom(seed: seed)
+        let scatter = Scatter(canvas: CGRect(origin: .zero, size: canvas), clearance: gap / 2, titleCard: titleCard,
+                              overlap: overlap(forPrints: small.count), towardMain: stripEdge,
+                              largestArea: 0.9 * featured.map { frames[$0].width * frames[$0].height }.min()!)
+        for (index, cell) in zip(small, cells) {
+            (frames[index], rotations[index]) = scatter.place(cell, random: &random)
+        }
+
+        let border = unit * 22
         let order = featured + small
         let placements = photos.indices.map { index in
-            PhotoPlacement(frame: frames[index], rotation: 0,
-                           crop: fillCrop(aspectRatio: photos[index].aspectRatio, frame: frames[index].size),
-                           zIndex: order.firstIndex(of: index)!)
+            let edge = featured.contains(index) ? 0 : border
+            let inner = frames[index].insetBy(dx: edge, dy: edge).size
+            return PhotoPlacement(frame: frames[index], rotation: rotations[index],
+                                  crop: fillCrop(aspectRatio: photos[index].aspectRatio, frame: inner),
+                                  zIndex: order.firstIndex(of: index)!, border: edge)
         }
         return CollageLayout(photos: placements, titleCard: titleCard)
+    }
+
+    /// How much each print grows past its cell, as a fraction of the cell: a lot for a few prints,
+    /// easing off as the count grows so that many photos don't turn into a pile.
+    private static func overlap(forPrints count: Int) -> CGFloat {
+        let crowding = CGFloat(min(max(count - 4, 0), 13)) / 13
+        return 0.24 - 0.16 * crowding
     }
 
     /// The centred part of a photo, in unit coordinates, that fills a frame of the given size
@@ -205,4 +241,93 @@ public enum Collage {
         }
         return (title, cells)
     }
+}
+
+/// Places one print around its strip cell: tilted, grown and shifted toward the featured photos by
+/// seeded amounts, then kept inside the canvas and off the title card.
+private struct Scatter {
+    let canvas: CGRect
+    let clearance: CGFloat
+    let titleCard: CGRect
+    let overlap: CGFloat
+    /// The strip's edge of the canvas; prints shift away from it, over the featured photos.
+    let towardMain: CGRectEdge
+    /// No print grows past this area, so featured photos stay the largest.
+    let largestArea: CGFloat
+
+    static let minTilt: CGFloat = 1.5 * .pi / 180
+    static let maxTilt: CGFloat = 4.5 * .pi / 180
+
+    func place(_ cell: CGRect, random: inout SeededRandom) -> (frame: CGRect, rotation: CGFloat) {
+        // Draw every random value up front, so each print uses the same number of draws.
+        let tilt = (Self.minTilt + (Self.maxTilt - Self.minTilt) * random.unit()) * (random.unit() < 0.5 ? -1 : 1)
+        let growth = overlap * (0.6 + 0.4 * random.unit())
+        let shift = overlap * 0.5 * random.unit()
+        let jitter = CGVector(dx: (random.unit() * 2 - 1) * 0.05, dy: (random.unit() * 2 - 1) * 0.05)
+
+        let cap = (largestArea / (cell.width * cell.height)).squareRoot()
+        var scale = max(1, min(1 + growth, cap))
+        var centre = CGPoint(x: cell.midX + jitter.dx * cell.width, y: cell.midY + jitter.dy * cell.height)
+        switch towardMain {
+        case .minXEdge: centre.x += shift * cell.width
+        case .maxXEdge: centre.x -= shift * cell.width
+        case .minYEdge: centre.y += shift * cell.height
+        case .maxYEdge: centre.y -= shift * cell.height
+        }
+        for _ in 0..<12 {
+            let size = CGSize(width: cell.width * scale, height: cell.height * scale)
+            if let frame = fit(size, around: centre, rotation: tilt) { return (frame, tilt) }
+            scale *= 0.92
+        }
+        // The cell itself, untilted, always fits: it lies inside the margins, a gap from the card.
+        return (cell, 0)
+    }
+
+    /// The frame of this size and tilt nearest `centre` whose rotated outline stays inside the
+    /// canvas and clear of the title card, or nil when there is none nearby.
+    private func fit(_ size: CGSize, around centre: CGPoint, rotation: CGFloat) -> CGRect? {
+        let reach = CGSize(width: size.width * abs(cos(rotation)) + size.height * abs(sin(rotation)),
+                           height: size.width * abs(sin(rotation)) + size.height * abs(cos(rotation)))
+        let room = canvas.insetBy(dx: clearance, dy: clearance)
+        guard reach.width <= room.width, reach.height <= room.height else { return nil }
+        func clamp(_ c: CGPoint) -> CGPoint {
+            CGPoint(x: min(max(c.x, room.minX + reach.width / 2), room.maxX - reach.width / 2),
+                    y: min(max(c.y, room.minY + reach.height / 2), room.maxY - reach.height / 2))
+        }
+        func outline(_ c: CGPoint) -> CGRect {
+            CGRect(x: c.x - reach.width / 2, y: c.y - reach.height / 2, width: reach.width, height: reach.height)
+        }
+        var c = clamp(centre)
+        let card = titleCard.insetBy(dx: -clearance, dy: -clearance)
+        let box = outline(c)
+        if box.intersects(card) {
+            // Move off the card the shorter way, horizontally or vertically.
+            let dx = box.midX > card.midX ? card.maxX - box.minX : card.minX - box.maxX
+            let dy = box.midY > card.midY ? card.maxY - box.minY : card.minY - box.maxY
+            if abs(dx) < abs(dy) { c.x += dx } else { c.y += dy }
+            c = clamp(c)
+            // A print pushed flush against the card's clearance counts as clear, at every canvas size.
+            let slack = clearance / 100
+            if outline(c).intersects(card.insetBy(dx: slack, dy: slack)) { return nil }
+        }
+        return CGRect(x: c.x - size.width / 2, y: c.y - size.height / 2, width: size.width, height: size.height)
+    }
+}
+
+/// SplitMix64: a small, fast generator whose sequence depends only on its seed.
+struct SeededRandom {
+    private var state: UInt64
+
+    init(seed: Int) { state = UInt64(bitPattern: Int64(seed)) }
+
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
+
+    /// A value in 0..<1.
+    mutating func unit() -> CGFloat { CGFloat(next() >> 11) / CGFloat(1 << 53) }
 }

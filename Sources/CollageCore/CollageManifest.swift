@@ -37,19 +37,22 @@ public enum CollageError: LocalizedError, Equatable {
 }
 
 /// The record written next to a collage: the photos it used, in reading order, the layout plan,
-/// and the format it was written in. Rendering the same photos with the same plan reproduces the
-/// collage's arrangement.
+/// the seed that scattered the smaller prints, and the format it was written in. Rendering the same
+/// photos with the same plan and seed reproduces the collage's arrangement.
 public struct CollageManifest: Codable, Equatable, Sendable {
     public static let currentVersion = 2
 
     public var version = CollageManifest.currentVersion
     public var photos: [CollagePhoto]
     public var plan: LayoutPlan
+    public var seed: Int
     public var format: CollageFormat
 
-    public init(photos: [CollagePhoto], plan: LayoutPlan, format: CollageFormat = .jpeg) {
+    public init(photos: [CollagePhoto], plan: LayoutPlan, seed: Int = Collage.defaultSeed,
+                format: CollageFormat = .jpeg) {
         self.photos = photos
         self.plan = plan
+        self.seed = seed
         self.format = format
     }
 

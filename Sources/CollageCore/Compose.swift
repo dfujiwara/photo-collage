@@ -8,7 +8,7 @@ public enum ComposeInvocation {
 
     public static let usage = """
         Usage: compose-collage --output <collage.jpg|collage.pdf> --plan <plan.json> --inputs <photos.json> [options]
-               compose-collage --output <draft.jpg> --plan <plan.json> --inputs <previews.json> --draft
+               compose-collage --output <draft.jpg> --plan <plan.json> --inputs <previews.json> --draft [--seed N]
                compose-collage --output <collage.jpg|collage.pdf> --manifest <manifest.json>
 
         Renders the photos a layout plan names into one collage at 300 dpi and writes a manifest beside
@@ -26,7 +26,9 @@ public enum ComposeInvocation {
           canvas      landscape|portrait|square (default landscape)
           printSize   6x4|12x8|18x12, inches, long edge first (default 12x8)
           subtitle    optional
-        Every photo is cropped to fill its frame, on a warm off-white background.
+        Every photo is cropped to fill its frame, on a warm off-white background. The smaller photos are
+        white-bordered prints, slightly tilted and overlapping; --seed fixes their tilts, overlap and
+        offsets, so the same plan and seed always give the same collage.
 
         Options:
           --plan <plan.json>                  the layout plan
@@ -35,10 +37,12 @@ public enum ComposeInvocation {
                                               each plan ID is drawn from its file in this list
           --canvas landscape|portrait|square  overrides the plan's canvas
           --print-size 6x4|12x8|18x12         overrides the plan's print size
+          --seed <N>                          a whole number that fixes the scatter (default \(Collage.defaultSeed));
+                                              recorded in the manifest
           --draft                             render a small JPEG (1024 px on the long edge) of the same
                                               arrangement and write no manifest; give it the
                                               `photos thumbnails` list as --inputs. Not with --manifest
-          --manifest <file>                   re-render the photos and plan recorded in an earlier manifest
+          --manifest <file>                   re-render the photos, plan and seed recorded in an earlier manifest
 
         Prints a JSON result once the collage is written: {status, output, format, manifest, width,
         height, used, skipped, notExported}, where manifest is null for a draft, skipped lists files that could not be read and
@@ -67,6 +71,8 @@ public struct ComposeRequest {
     /// The plan's photos that have a file, in the plan's order.
     public var photos: [CollagePhoto]
     public var plan: LayoutPlan
+    /// Fixes the smaller prints' tilts, overlap and offsets.
+    public var seed = Collage.defaultSeed
     /// Render a small JPEG of the same arrangement, and write no manifest.
     public var draft = false
     /// Plan IDs with no file in the --inputs list, in the plan's order.
@@ -88,7 +94,8 @@ public struct ComposeRequest {
     init(_ tokens: [String], workingDirectory: URL) throws {
         if let removed = tokens.compactMap({ Self.removedOptions[$0] }).first { throw UsageError(removed) }
         let options = try Options(tokens, command: nil, tool: "compose-collage", flags: ["--draft"],
-                                  values: ["--output", "--plan", "--inputs", "--manifest", "--canvas", "--print-size"],
+                                  values: ["--output", "--plan", "--inputs", "--manifest", "--canvas", "--print-size",
+                                           "--seed"],
                                   acceptsArguments: true)
         func resolve(_ path: String) -> URL { Options.file(path, in: workingDirectory) }
         func contents(_ option: String) throws -> Data? {
@@ -129,9 +136,14 @@ public struct ComposeRequest {
             let recorded = try CollageManifest.read(from: resolve(manifest))
             photos = recorded.photos
             plan = recorded.plan
+            seed = recorded.seed
             return
         }
 
+        if let text = options.values["--seed"] {
+            guard let value = Int(text) else { throw UsageError("--seed must be a whole number, such as 1.") }
+            seed = value
+        }
         guard let planData = try contents("--plan"), let inputData = try contents("--inputs") else {
             throw UsageError("Give a --plan file and the --inputs list of files for its photos.")
         }
@@ -160,7 +172,7 @@ public struct ComposeRequest {
 
     /// Renders the collage and writes it and its manifest.
     public func run() throws -> ComposeResult {
-        let render = try Collage.render(photos, plan: plan, format: format, draft: draft)
+        let render = try Collage.render(photos, plan: plan, seed: seed, format: format, draft: draft)
         do {
             try render.data.write(to: output, options: .atomic)
         } catch {

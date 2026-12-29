@@ -13,6 +13,28 @@ private func photos(_ count: Int, featured: Int = 1) -> [LayoutPhoto] {
 
 private func area(_ r: CGRect) -> CGFloat { r.width * r.height }
 
+/// The axis-aligned box around a frame turned about its centre: the four turned corners' extent.
+private func outline(_ placement: PhotoPlacement) -> CGRect {
+    let f = placement.frame
+    let (c, s) = (cos(placement.rotation), sin(placement.rotation))
+    let corners = [(f.minX, f.minY), (f.maxX, f.minY), (f.minX, f.maxY), (f.maxX, f.maxY)].map { x, y in
+        CGPoint(x: f.midX + (x - f.midX) * c - (y - f.midY) * s, y: f.midY + (x - f.midX) * s + (y - f.midY) * c)
+    }
+    let xs = corners.map(\.x), ys = corners.map(\.y)
+    return CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
+}
+
+/// The mean share of each photo's frame that other frames overlap.
+private func meanOverlap(_ layout: CollageLayout) -> CGFloat {
+    let frames = layout.photos.map(\.frame)
+    let shares = frames.indices.map { i in
+        frames.indices.filter { $0 != i }.map { area(frames[i].intersection(frames[$0])) }.reduce(0, +) / area(frames[i])
+    }
+    return shares.reduce(0, +) / CGFloat(shares.count)
+}
+
+private let seeds = [1, 2, 3, 42, 9_001]
+
 @Suite struct CollageLayoutTests {
     @Test(arguments: [
         (PrintSize.size6x4, CollageCanvas.landscape, 1800, 1200),
@@ -41,9 +63,9 @@ private func area(_ r: CGRect) -> CGFloat { r.width * r.height }
         }
     }
 
-    @Test(arguments: canvases, 2...20)
+    @Test(arguments: canvases, 4...20)
     func featuredFramesAreLargerThanEveryOtherFrame(canvas: CGSize, count: Int) {
-        for featured in 1...min(3, count - 1) {
+        for featured in 1...3 {
             for corner in TitleCorner.allCases {
                 let layout = Collage.layout(photos(count, featured: featured), canvas: canvas, titleCorner: corner)
                 let smallest = layout.photos.prefix(featured).map { area($0.frame) }.min()!
@@ -87,6 +109,7 @@ private func area(_ r: CGRect) -> CGFloat { r.width * r.height }
         }
         #expect(zip(draft.photos, full.photos).allSatisfy {
             close($0.frame, $1.frame) && close($0.crop, $1.crop, scale: 1) && $0.zIndex == $1.zIndex
+                && abs($0.rotation - $1.rotation) < 1e-9 && abs($0.border - $1.border * k) < 0.01
         })
         #expect(close(draft.titleCard, full.titleCard))
     }
@@ -111,7 +134,68 @@ private func area(_ r: CGRect) -> CGFloat { r.width * r.height }
             #expect(crop.width == 1 || crop.height == 1)
             // The shown part of the photo has the frame's aspect ratio.
             let shown = crop.width * photo.aspectRatio / crop.height
-            #expect(abs(shown - placement.frame.width / placement.frame.height) < 1e-6)
+            let image = placement.imageFrame
+            #expect(abs(shown - image.width / image.height) < 1e-6)
         }
+    }
+
+    @Test(arguments: canvases)
+    func theSameSeedGivesTheSamePlacementsAndAnotherSeedDifferentOnes(canvas: CGSize) {
+        let input = photos(10, featured: 2)
+        let first = Collage.layout(input, canvas: canvas, titleCorner: .topLeft, seed: 7)
+        #expect(Collage.layout(input, canvas: canvas, titleCorner: .topLeft, seed: 7) == first)
+        for other in [1, 2, 8, 1_000_000] {
+            #expect(Collage.layout(input, canvas: canvas, titleCorner: .topLeft, seed: other).photos != first.photos,
+                    "seed \(other)")
+        }
+    }
+
+    @Test(arguments: canvases, 1...20)
+    func tiltedPrintsStayOnTheCanvasAndOffTheTitleCard(canvas: CGSize, count: Int) {
+        let bounds = CGRect(origin: .zero, size: canvas)
+        for seed in seeds {
+            for corner in TitleCorner.allCases {
+                let layout = Collage.layout(photos(count, featured: min(count, 2)), canvas: canvas,
+                                            titleCorner: corner, seed: seed)
+                for (index, placement) in layout.photos.enumerated() {
+                    let drawn = outline(placement)
+                    #expect(bounds.contains(drawn), "photo \(index) of \(count), seed \(seed), \(corner)")
+                    #expect(!drawn.intersects(layout.titleCard), "photo \(index) of \(count), seed \(seed), \(corner)")
+                }
+            }
+        }
+    }
+
+    @Test(arguments: canvases)
+    func overlapEasesOffAsThePhotoCountGrows(canvas: CGSize) {
+        for seed in seeds {
+            let eight = meanOverlap(Collage.layout(photos(8, featured: 2), canvas: canvas, titleCorner: .topLeft, seed: seed))
+            let twenty = meanOverlap(Collage.layout(photos(20, featured: 2), canvas: canvas, titleCorner: .topLeft,
+                                                    seed: seed))
+            #expect(eight > 0)
+            #expect(twenty < eight, "seed \(seed): \(twenty) at 20, \(eight) at 8")
+        }
+    }
+
+    @Test(arguments: canvases, 4...20)
+    func smallerPhotosAreTiltedBorderedPrintsAndFeaturedOnesAreTiltedNoMore(canvas: CGSize, count: Int) {
+        for seed in seeds {
+            let layout = Collage.layout(photos(count, featured: 3), canvas: canvas, titleCorner: .bottomLeft, seed: seed)
+            let featured = layout.photos.prefix(3), prints = layout.photos.dropFirst(3)
+            #expect(prints.allSatisfy { $0.border > 0 })
+            // A slight tilt: visible, but under 6 degrees.
+            #expect(prints.contains { $0.rotation != 0 } && prints.allSatisfy { abs($0.rotation) < 6 * .pi / 180 })
+            let steepestFeatured = featured.map { abs($0.rotation) }.max()!
+            let gentlestPrint = prints.filter { $0.rotation != 0 }.map { abs($0.rotation) }.min()!
+            #expect(steepestFeatured <= gentlestPrint)
+        }
+    }
+
+    @Test(arguments: canvases, 1...3)
+    func oneToThreePhotosAreAllFeaturedBesideTheTitleCard(canvas: CGSize, count: Int) {
+        let layout = Collage.layout(photos(count, featured: 1), canvas: canvas, titleCorner: .topRight)
+        #expect(layout.photos.allSatisfy { $0.rotation == 0 && $0.border == 0 })
+        let frames = layout.photos.map(\.frame) + [layout.titleCard]
+        for i in frames.indices { for j in frames.indices where j > i { #expect(!frames[i].intersects(frames[j])) } }
     }
 }

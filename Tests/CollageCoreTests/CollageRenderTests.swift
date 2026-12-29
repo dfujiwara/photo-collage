@@ -124,6 +124,42 @@ private func samples(_ rect: CGRect, in pixels: Pixels, inset: CGFloat = 6, step
     return colors
 }
 
+/// Where a point of a placement's frame, given relative to the frame's centre before rotation, lands
+/// on the canvas.
+private func onCanvas(_ local: CGPoint, of placement: PhotoPlacement) -> CGPoint {
+    let (c, s) = (cos(placement.rotation), sin(placement.rotation))
+    return CGPoint(x: placement.frame.midX + local.x * c - local.y * s,
+                   y: placement.frame.midY + local.x * s + local.y * c)
+}
+
+/// Whether a canvas point lies inside a placement's rotated frame, grown by `margin`.
+private func covers(_ placement: PhotoPlacement, _ point: CGPoint, margin: CGFloat) -> Bool {
+    let (c, s) = (cos(placement.rotation), sin(placement.rotation))
+    let (dx, dy) = (point.x - placement.frame.midX, point.y - placement.frame.midY)
+    let local = CGPoint(x: dx * c + dy * s, y: -dx * s + dy * c)
+    return abs(local.x) <= placement.frame.width / 2 + margin && abs(local.y) <= placement.frame.height / 2 + margin
+}
+
+/// Samples, on a lattice, the points of one placement's rotated frame that `include` accepts (in
+/// frame-local coordinates, origin at the centre) and that no photo drawn above it, nor the title
+/// card, covers.
+private func visibleSamples(of index: Int, in layout: CollageLayout, pixels: Pixels, step: CGFloat = 4,
+                            include: (CGPoint) -> Bool) -> [Pixels.Color] {
+    let placement = layout.photos[index]
+    let above = layout.photos.filter { $0.zIndex > placement.zIndex }
+    let (w, h) = (placement.frame.width / 2, placement.frame.height / 2)
+    var colors: [Pixels.Color] = []
+    for y in stride(from: -h, through: h, by: step) {
+        for x in stride(from: -w, through: w, by: step) where include(CGPoint(x: x, y: y)) {
+            let point = onCanvas(CGPoint(x: x, y: y), of: placement)
+            if above.contains(where: { covers($0, point, margin: 6) })
+                || layout.titleCard.insetBy(dx: -6, dy: -6).contains(point) { continue }
+            colors.append(pixels.color(x: Int(point.x), y: pixels.height - 1 - Int(point.y)))
+        }
+    }
+    return colors
+}
+
 @Suite struct CollageRenderTests {
     @Test func rotatedInputRendersUpright() throws {
         let fixtures = try Fixtures()
@@ -153,10 +189,28 @@ private func samples(_ rect: CGRect, in pixels: Pixels, inset: CGFloat = 6, step
 
         let arrangement = layout([2, 0.5, 2, 0.5, 2], featured: 2, plan: plan)
         for (index, placement) in arrangement.photos.enumerated() {
-            let colors = samples(placement.frame, in: pixels)
-            // A letterbox would show the paper (or white) inside the frame.
+            // The photo fills the frame inside its border; a letterbox would show paper or white.
+            let image = CGSize(width: placement.imageFrame.width / 2 - 6, height: placement.imageFrame.height / 2 - 6)
+            let colors = visibleSamples(of: index, in: arrangement, pixels: pixels) {
+                abs($0.x) <= image.width && abs($0.y) <= image.height
+            }
             #expect(!colors.contains(.paper) && !colors.contains(.white), "photo \(index) is letterboxed")
             #expect(colors.contains(.red) && colors.contains(.blue), "photo \(index) shows both halves")
+        }
+        // The smaller photos are tilted prints with a white border; the featured ones are not.
+        for placement in arrangement.photos.prefix(2) { #expect(placement.rotation == 0 && placement.border == 0) }
+        for (index, placement) in arrangement.photos.enumerated().dropFirst(2) {
+            #expect(placement.rotation != 0 && placement.border > 0)
+            // The middle of the border band, all the way round.
+            let (w, h) = (placement.frame.width / 2, placement.frame.height / 2)
+            let mid = placement.border / 2, band = CGFloat(3)
+            let ring = visibleSamples(of: index, in: arrangement, pixels: pixels, step: 2) {
+                let edge = min(w - abs($0.x), h - abs($0.y))
+                return abs(edge - mid) <= band / 2
+            }
+            // Allow a few samples where JPEG blur at another print's edge tints the white.
+            let white = ring.filter { $0 == .white }.count
+            #expect(!ring.isEmpty && Double(white) >= 0.95 * Double(ring.count), "photo \(index) has no white border")
         }
         // Featured frames are visibly larger than the others.
         let areas = arrangement.photos.map { $0.frame.width * $0.frame.height }

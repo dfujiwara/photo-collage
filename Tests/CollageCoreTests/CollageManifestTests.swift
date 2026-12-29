@@ -13,7 +13,7 @@ import Testing
             CollagePhoto(file: "/tmp/exports/IMG_0001.HEIC", photoID: "9F2C1E4A-0000-4000-8000-000000000001/L0/001"),
             CollagePhoto(file: "/tmp/exports/IMG_0003.jpg", photoID: "9F2C1E4A-0000-4000-8000-000000000003/L0/001"),
         ]
-        let manifest = CollageManifest(photos: photos, plan: plan, format: .pdf)
+        let manifest = CollageManifest(photos: photos, plan: plan, seed: 17, format: .pdf)
         let file = FileManager.default.temporaryDirectory
             .appendingPathComponent("manifest-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: file) }
@@ -24,11 +24,12 @@ import Testing
         #expect(read == manifest)
         #expect(read.photos.map(\.file) == photos.map(\.file))
         #expect(read.photos.map(\.photoID) == photos.map(\.photoID))
-        #expect(read.version == 2 && read.plan == plan && read.format == .pdf)
+        #expect(read.version == 2 && read.plan == plan && read.seed == 17 && read.format == .pdf)
         let json = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
         let recorded = try #require(json["plan"] as? [String: Any])
         #expect(recorded["titleCorner"] as? String == "bottom-right")
         #expect(recorded["title"] as? String == "Paint, Pumpkins & Christmas")
+        #expect(json["seed"] as? Int == 17)
     }
 
     @Test func anUnwritableManifestSaysHowToFixIt() {

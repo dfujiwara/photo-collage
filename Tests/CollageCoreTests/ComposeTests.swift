@@ -144,6 +144,10 @@ private let exportList = #"[{"id":"A","path":"a.jpg"},{"id":"B","error":"timed_o
          "--canvas must be one of: landscape, portrait, square."),
         ("--output collage.pdf --manifest m.json --plan plan.json",
          "--manifest already records the photos and plan; give only --output with it."),
+        ("--output collage.jpg --plan plan.json --inputs inputs.json --seed two",
+         "--seed must be a whole number, such as 1."),
+        ("--output collage.pdf --manifest m.json --seed 2",
+         "--manifest already records the photos and plan; give only --output with it."),
         ("--output draft.jpg --manifest m.json --draft",
          "--draft renders from a --plan and --inputs; it cannot re-render a --manifest."),
         ("--output draft.pdf --plan plan.json --inputs inputs.json --draft",
@@ -226,6 +230,33 @@ private let exportList = #"[{"id":"A","path":"a.jpg"},{"id":"B","error":"timed_o
         let json = try result.json()
         #expect(json.contains(#""notExported":["B","C"]"#))
         #expect(json.contains(#""status":"ok""#))
+    }
+
+    @Test func theSeedIsRecordedInTheManifestAndReRenderingReproducesTheCollage() throws {
+        let work = try Work()
+        let ids = ["A", "B", "C", "D", "E", "F"]
+        try work.write("inputs.json", "[" + ids.map { #"{"id":"\#($0)","path":"a.jpg"}"# }.joined(separator: ",") + "]")
+        try work.plan(ids, featured: ["A"])
+        let line = "--plan plan.json --inputs inputs.json"
+
+        let seeded = try work.request("--output seeded.jpg \(line) --seed 3")
+        #expect(seeded.seed == 3)
+        let first = try seeded.run()
+        #expect(try CollageManifest.read(from: #require(first.manifest)).seed == 3)
+
+        let again = try work.request("--output again.jpg --manifest seeded.jpg.manifest.json")
+        #expect(again.seed == 3)
+        _ = try again.run()
+        #expect(try Data(contentsOf: work.file("again.jpg")) == Data(contentsOf: first.output))
+
+        // Another seed scatters the smaller prints differently.
+        _ = try work.request("--output other.jpg \(line) --seed 4").run()
+        #expect(try Data(contentsOf: work.file("other.jpg")) != Data(contentsOf: first.output))
+
+        // Without --seed the default seed is used, and recorded.
+        let unseeded = try work.request("--output plain.jpg \(line)")
+        #expect(unseeded.seed == Collage.defaultSeed)
+        #expect(try CollageManifest.read(from: #require(unseeded.run().manifest)).seed == Collage.defaultSeed)
     }
 
     @Test func aDraftFromTheThumbnailsListIsASmallJPEGWithNoManifest() throws {
