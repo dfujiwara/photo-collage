@@ -13,6 +13,11 @@ private func photos(_ count: Int, featured: Int = 1) -> [LayoutPhoto] {
 
 private func area(_ r: CGRect) -> CGFloat { r.width * r.height }
 
+private func close(_ a: CGRect, _ b: CGRect) -> Bool {
+    abs(a.minX - b.minX) < 1e-9 && abs(a.minY - b.minY) < 1e-9 && abs(a.width - b.width) < 1e-9
+        && abs(a.height - b.height) < 1e-9
+}
+
 /// The axis-aligned box around a frame turned about its centre: the four turned corners' extent.
 private func outline(_ placement: PhotoPlacement) -> CGRect {
     let f = placement.frame
@@ -34,6 +39,42 @@ private func meanOverlap(_ layout: CollageLayout) -> CGFloat {
 }
 
 private let seeds = [1, 2, 3, 42, 9_001]
+
+/// `count` photos with faces spread over them: at the centre, an edge or a corner, depending on the
+/// photo. The first `featured` are featured.
+private func photosWithFaces(_ count: Int, featured: Int) -> [LayoutPhoto] {
+    let spots: [[CGRect]] = [
+        [CGRect(x: 0.4, y: 0.4, width: 0.2, height: 0.25)],
+        [CGRect(x: 0.02, y: 0.7, width: 0.15, height: 0.2), CGRect(x: 0.8, y: 0.05, width: 0.15, height: 0.2)],
+        [CGRect(x: 0.75, y: 0.75, width: 0.2, height: 0.2)],
+        [],
+        [CGRect(x: 0.1, y: 0.1, width: 0.3, height: 0.3), CGRect(x: 0.55, y: 0.6, width: 0.3, height: 0.3)],
+        [CGRect(x: 0.45, y: 0.85, width: 0.1, height: 0.12)],
+    ]
+    return photos(count, featured: featured).enumerated().map { index, photo in
+        var photo = photo
+        photo.faces = spots[index % spots.count]
+        return photo
+    }
+}
+
+/// Where a point of the upright photo (unit coordinates) shows on the canvas, or nil when the crop
+/// leaves it out.
+private func shown(_ point: CGPoint, in placement: PhotoPlacement) -> CGPoint? {
+    let crop = placement.crop, image = placement.imageFrame, frame = placement.frame
+    guard crop.contains(point) else { return nil }
+    let x = image.minX + (point.x - crop.minX) / crop.width * image.width - frame.midX
+    let y = image.minY + (point.y - crop.minY) / crop.height * image.height - frame.midY
+    let (c, s) = (cos(placement.rotation), sin(placement.rotation))
+    return CGPoint(x: frame.midX + x * c - y * s, y: frame.midY + x * s + y * c)
+}
+
+/// Whether a canvas point lies inside a placement's rotated frame.
+private func inside(_ point: CGPoint, _ placement: PhotoPlacement) -> Bool {
+    let (c, s) = (cos(placement.rotation), sin(placement.rotation))
+    let (dx, dy) = (point.x - placement.frame.midX, point.y - placement.frame.midY)
+    return abs(dx * c + dy * s) <= placement.frame.width / 2 && abs(-dx * s + dy * c) <= placement.frame.height / 2
+}
 
 @Suite struct CollageLayoutTests {
     @Test(arguments: [
@@ -123,6 +164,34 @@ private let seeds = [1, 2, 3, 42, 9_001]
             == CGRect(x: 0, y: 0.375, width: 1, height: 0.25))
     }
 
+    @Test func aCropIsCentredOnTheSubjectBoxAsFarAsThePhotoAllows() {
+        let square = CGSize(width: 500, height: 500)
+        // A 2:1 photo in a 1:1 frame shows half its width: centred on a subject whose middle is at x 0.35.
+        #expect(close(Collage.fillCrop(aspectRatio: 2, frame: square,
+                                       subject: CGRect(x: 0.3, y: 0.4, width: 0.1, height: 0.2)),
+                      CGRect(x: 0.1, y: 0, width: 0.5, height: 1)))
+        // A subject near the right edge: the crop stops at the photo's edge.
+        #expect(close(Collage.fillCrop(aspectRatio: 2, frame: square,
+                                       subject: CGRect(x: 0.85, y: 0.1, width: 0.1, height: 0.1)),
+                      CGRect(x: 0.5, y: 0, width: 0.5, height: 1)))
+        // A 1:2 photo in a 2:1 frame shows a quarter of its height, centred on a subject at y 0.8.
+        #expect(close(Collage.fillCrop(aspectRatio: 0.5, frame: CGSize(width: 400, height: 200),
+                                       subject: CGRect(x: 0.2, y: 0.7, width: 0.4, height: 0.2)),
+                      CGRect(x: 0, y: 0.675, width: 1, height: 0.25)))
+        // No subject: the centre.
+        #expect(Collage.fillCrop(aspectRatio: 2, frame: square, subject: nil) == CGRect(x: 0.25, y: 0, width: 0.5, height: 1))
+    }
+
+    @Test func layoutAimsEachCropAtItsPhotosSubject() {
+        let canvas = CGSize(width: 3600, height: 2400)
+        var input = photos(6, featured: 2)
+        input[0].aspectRatio = 3
+        input[0].subject = CGRect(x: 0.05, y: 0.4, width: 0.1, height: 0.2)
+        let crop = Collage.layout(input, canvas: canvas, titleCorner: .topLeft).photos[0].crop
+        // The subject is at the far left, so the crop starts at the photo's left edge.
+        #expect(crop.minX == 0 && crop.width < 1)
+    }
+
     @Test(arguments: canvases)
     func everyCropFillsItsFrameWithTheFramesShape(canvas: CGSize) {
         let input = photos(9, featured: 2)
@@ -161,6 +230,29 @@ private let seeds = [1, 2, 3, 42, 9_001]
                     let drawn = outline(placement)
                     #expect(bounds.contains(drawn), "photo \(index) of \(count), seed \(seed), \(corner)")
                     #expect(!drawn.intersects(layout.titleCard), "photo \(index) of \(count), seed \(seed), \(corner)")
+                }
+            }
+        }
+    }
+
+    @Test(arguments: canvases, 1...20)
+    func noPhotoAboveNorTheTitleCardCoversAFace(canvas: CGSize, count: Int) {
+        for seed in seeds {
+            for corner in TitleCorner.allCases {
+                let input = photosWithFaces(count, featured: min(count, 2))
+                let layout = Collage.layout(input, canvas: canvas, titleCorner: corner, seed: seed)
+                for (index, (photo, placement)) in zip(input, layout.photos).enumerated() {
+                    let above = layout.photos.filter { $0.zIndex > placement.zIndex }
+                    for face in photo.faces {
+                        // A lattice of points over the face, edges included.
+                        for i in 0...8 { for j in 0...8 {
+                            let point = CGPoint(x: face.minX + face.width * CGFloat(i) / 8,
+                                                y: face.minY + face.height * CGFloat(j) / 8)
+                            guard let spot = shown(point, in: placement) else { continue }
+                            #expect(!layout.titleCard.contains(spot) && !above.contains { inside(spot, $0) },
+                                    "face of photo \(index) of \(count) covered, seed \(seed), \(corner)")
+                        } }
+                    }
                 }
             }
         }

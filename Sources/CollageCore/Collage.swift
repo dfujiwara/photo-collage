@@ -76,10 +76,17 @@ public struct LayoutPhoto: Equatable, Sendable {
     /// Upright width divided by upright height.
     public var aspectRatio: CGFloat
     public var featured: Bool
+    /// Faces found in the photo, in unit coordinates of the upright photo (origin bottom-left).
+    /// No photo drawn above this one, nor the title card, covers the part of a face that shows.
+    public var faces: [CGRect]
+    /// The box the crop is aimed at, in the same coordinates; nil centres the crop.
+    public var subject: CGRect?
 
-    public init(aspectRatio: CGFloat, featured: Bool) {
+    public init(aspectRatio: CGFloat, featured: Bool, faces: [CGRect] = [], subject: CGRect? = nil) {
         self.aspectRatio = aspectRatio
         self.featured = featured
+        self.faces = faces
+        self.subject = subject
     }
 }
 
@@ -154,25 +161,72 @@ public enum Collage {
         }
         let (titleCard, cells) = stripCells(small.count, in: strip, gap: gap, corner: titleCorner)
 
-        var rotations = [CGFloat](repeating: 0, count: photos.count)
+        let border = unit * 22
+        func placement(_ index: Int, frame: CGRect, rotation: CGFloat) -> PhotoPlacement {
+            let edge = featured.contains(index) ? 0 : border
+            return PhotoPlacement(frame: frame, rotation: rotation,
+                                  crop: fillCrop(aspectRatio: photos[index].aspectRatio,
+                                                 frame: frame.insetBy(dx: edge, dy: edge).size,
+                                                 subject: photos[index].subject),
+                                  zIndex: 0, border: edge)
+        }
+        var placements = photos.indices.map { placement($0, frame: frames[$0], rotation: 0) }
+        // Faces already on the canvas, which no print placed after them may cover.
+        var covered = featured.flatMap { faceBoxes(photos[$0].faces, in: placements[$0]) }
         var random = SeededRandom(seed: seed)
         let scatter = Scatter(canvas: CGRect(origin: .zero, size: canvas), clearance: gap / 2, titleCard: titleCard,
                               overlap: overlap(forPrints: small.count), towardMain: stripEdge,
                               largestArea: 0.9 * featured.map { frames[$0].width * frames[$0].height }.min()!)
-        for (index, cell) in zip(small, cells) {
-            (frames[index], rotations[index]) = scatter.place(cell, random: &random)
+        for (position, (index, cell)) in zip(small, cells).enumerated() {
+            // A later print may fall back to its own cell, so no face may be placed there.
+            let later = cells[(position + 1)...]
+            placements[index] = scatter.place(cell, random: &random) { frame, rotation in
+                let candidate = placement(index, frame: frame, rotation: rotation)
+                let outline = Self.outline(of: candidate)
+                guard !covered.contains(where: outline.intersects) else { return nil }
+                let faces = faceBoxes(photos[index].faces, in: candidate)
+                guard !faces.contains(where: { face in later.contains(where: face.intersects) }) else { return nil }
+                return candidate
+            } ?? placement(index, frame: cell, rotation: 0)
+            covered += faceBoxes(photos[index].faces, in: placements[index])
         }
 
-        let border = unit * 22
-        let order = featured + small
-        let placements = photos.indices.map { index in
-            let edge = featured.contains(index) ? 0 : border
-            let inner = frames[index].insetBy(dx: edge, dy: edge).size
-            return PhotoPlacement(frame: frames[index], rotation: rotations[index],
-                                  crop: fillCrop(aspectRatio: photos[index].aspectRatio, frame: inner),
-                                  zIndex: order.firstIndex(of: index)!, border: edge)
-        }
+        for (z, index) in (featured + small).enumerated() { placements[index].zIndex = z }
         return CollageLayout(photos: placements, titleCard: titleCard)
+    }
+
+    /// The canvas boxes around the parts of faces (unit coordinates of the upright photo) that a
+    /// placement shows, turned with it.
+    static func faceBoxes(_ faces: [CGRect], in placement: PhotoPlacement) -> [CGRect] {
+        let crop = placement.crop, image = placement.imageFrame, frame = placement.frame
+        return faces.compactMap { face in
+            let visible = face.intersection(crop)
+            guard !visible.isNull, !visible.isEmpty else { return nil }
+            let corners = [CGPoint(x: visible.minX, y: visible.minY), CGPoint(x: visible.maxX, y: visible.minY),
+                           CGPoint(x: visible.minX, y: visible.maxY), CGPoint(x: visible.maxX, y: visible.maxY)]
+            return boundingBox(corners.map { point in
+                CGPoint(x: image.minX + (point.x - crop.minX) / crop.width * image.width,
+                        y: image.minY + (point.y - crop.minY) / crop.height * image.height)
+            }, turnedBy: placement.rotation, about: CGPoint(x: frame.midX, y: frame.midY))
+        }
+    }
+
+    /// The axis-aligned box around a placement's turned frame.
+    static func outline(of placement: PhotoPlacement) -> CGRect {
+        let f = placement.frame
+        return boundingBox([CGPoint(x: f.minX, y: f.minY), CGPoint(x: f.maxX, y: f.minY),
+                            CGPoint(x: f.minX, y: f.maxY), CGPoint(x: f.maxX, y: f.maxY)],
+                           turnedBy: placement.rotation, about: CGPoint(x: f.midX, y: f.midY))
+    }
+
+    private static func boundingBox(_ points: [CGPoint], turnedBy angle: CGFloat, about centre: CGPoint) -> CGRect {
+        let (c, s) = (cos(angle), sin(angle))
+        let turned = points.map { p in
+            CGPoint(x: centre.x + (p.x - centre.x) * c - (p.y - centre.y) * s,
+                    y: centre.y + (p.x - centre.x) * s + (p.y - centre.y) * c)
+        }
+        let xs = turned.map(\.x), ys = turned.map(\.y)
+        return CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
     }
 
     /// How much each print grows past its cell, as a fraction of the cell: a lot for a few prints,
@@ -182,16 +236,21 @@ public enum Collage {
         return 0.24 - 0.16 * crowding
     }
 
-    /// The centred part of a photo, in unit coordinates, that fills a frame of the given size
-    /// without letterboxing.
-    public static func fillCrop(aspectRatio: CGFloat, frame: CGSize) -> CGRect {
+    /// The part of a photo, in unit coordinates, that fills a frame of the given size without
+    /// letterboxing: centred on the subject box as far as the photo's edges allow, or on the photo's
+    /// centre when there is no subject.
+    public static func fillCrop(aspectRatio: CGFloat, frame: CGSize, subject: CGRect? = nil) -> CGRect {
         let frameRatio = frame.width / frame.height
+        let centre = subject.map { CGPoint(x: $0.midX, y: $0.midY) } ?? CGPoint(x: 0.5, y: 0.5)
+        func start(_ length: CGFloat, around middle: CGFloat) -> CGFloat {
+            min(max(middle - length / 2, 0), 1 - length)
+        }
         if aspectRatio > frameRatio {
             let width = frameRatio / aspectRatio
-            return CGRect(x: (1 - width) / 2, y: 0, width: width, height: 1)
+            return CGRect(x: start(width, around: centre.x), y: 0, width: width, height: 1)
         }
         let height = aspectRatio / frameRatio
-        return CGRect(x: 0, y: (1 - height) / 2, width: 1, height: height)
+        return CGRect(x: 0, y: start(height, around: centre.y), width: 1, height: height)
     }
 
     /// One frame for one featured photo; two split the area along its long side; with three, the
@@ -244,7 +303,8 @@ public enum Collage {
 }
 
 /// Places one print around its strip cell: tilted, grown and shifted toward the featured photos by
-/// seeded amounts, then kept inside the canvas and off the title card.
+/// seeded amounts, then kept inside the canvas and off the title card, and shrunk until the caller
+/// accepts it (it must keep faces clear); nil when no size is accepted.
 private struct Scatter {
     let canvas: CGRect
     let clearance: CGFloat
@@ -258,7 +318,8 @@ private struct Scatter {
     static let minTilt: CGFloat = 1.5 * .pi / 180
     static let maxTilt: CGFloat = 4.5 * .pi / 180
 
-    func place(_ cell: CGRect, random: inout SeededRandom) -> (frame: CGRect, rotation: CGFloat) {
+    func place(_ cell: CGRect, random: inout SeededRandom,
+               accept: (_ frame: CGRect, _ rotation: CGFloat) -> PhotoPlacement?) -> PhotoPlacement? {
         // Draw every random value up front, so each print uses the same number of draws.
         let tilt = (Self.minTilt + (Self.maxTilt - Self.minTilt) * random.unit()) * (random.unit() < 0.5 ? -1 : 1)
         let growth = overlap * (0.6 + 0.4 * random.unit())
@@ -276,11 +337,14 @@ private struct Scatter {
         }
         for _ in 0..<12 {
             let size = CGSize(width: cell.width * scale, height: cell.height * scale)
-            if let frame = fit(size, around: centre, rotation: tilt) { return (frame, tilt) }
+            if let frame = fit(size, around: centre, rotation: tilt), let placement = accept(frame, tilt) {
+                return placement
+            }
             scale *= 0.92
         }
-        // The cell itself, untilted, always fits: it lies inside the margins, a gap from the card.
-        return (cell, 0)
+        // The caller falls back to the cell itself, untilted: it lies inside the margins, a gap from
+        // the card and from every other cell.
+        return nil
     }
 
     /// The frame of this size and tilt nearest `centre` whose rotated outline stays inside the

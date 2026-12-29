@@ -185,7 +185,8 @@ private func visibleSamples(of index: Int, in layout: CollageLayout, pixels: Pix
         let plan = LayoutPlan(title: "T", canvas: .landscape, printSize: .size6x4, order: photos.map { $0.photoID! },
                               featured: ["P0", "P1"], titleCorner: .topRight)
 
-        let pixels = try Pixels(jpeg: Collage.render(photos, plan: plan).data)
+        // Nothing detected, so every crop is centred and shows both halves.
+        let pixels = try Pixels(jpeg: Collage.render(photos, plan: plan) { _ in .none }.data)
 
         let arrangement = layout([2, 0.5, 2, 0.5, 2], featured: 2, plan: plan)
         for (index, placement) in arrangement.photos.enumerated() {
@@ -220,6 +221,25 @@ private func visibleSamples(of index: Int, in layout: CollageLayout, pixels: Pix
         #expect(pixels.color(x: pixels.width - 5, y: pixels.height - 5) == .paper)
         let card = samples(arrangement.titleCard, in: pixels)
         #expect(card.contains(.white) && !card.contains(.paper) && !card.contains(.red) && !card.contains(.blue))
+    }
+
+    @Test(arguments: [CGRect(x: 0.1, y: 0.3, width: 0.2, height: 0.4), CGRect(x: 0.7, y: 0.3, width: 0.2, height: 0.4)])
+    func theCropIsCentredOnTheSubjectBoxDetectionSupplies(subject: CGRect) throws {
+        let expected: Pixels.Color = subject.midX < 0.5 ? .red : .blue
+        let fixtures = try Fixtures()
+        // A 2:1 photo, red left and blue right, in the tall frame of a portrait page: the crop shows
+        // less than half its width, so a crop aimed at either half shows only that colour.
+        let photo = CollagePhoto(file: try fixtures.photo("wide.jpg").path, photoID: "A")
+        let plan = LayoutPlan(title: "", canvas: .portrait, printSize: .size6x4, order: ["A"], featured: ["A"],
+                              titleCorner: .bottomLeft)
+
+        let pixels = try Pixels(jpeg: Collage.render([photo], plan: plan) { _ in
+            SubjectBoxes(faces: [], subject: subject)
+        }.data)
+
+        let frame = layout([2], featured: 1, plan: plan).photos[0].frame
+        #expect(frame.width / frame.height < 1, "the frame must be tall for this test")
+        #expect(Set(samples(frame, in: pixels)) == [expected])
     }
 
     @Test func titleAndSubtitleAreDrawnInsideTheTitleCard() throws {

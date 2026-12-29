@@ -83,9 +83,12 @@ extension Collage {
     /// metadata (EXIF, GPS, identifiers) reaches the output. A PDF holds the same 300 dpi raster as
     /// the JPEG, filling one page of the print size. The seed fixes the smaller prints' scatter.
     /// `draft` instead renders a small JPEG with no print resolution,
-    /// `CollageSettings.draftPixelSize`, of the same arrangement.
+    /// `CollageSettings.draftPixelSize`, of the same arrangement. Each decoded photo is passed to
+    /// `detectSubjects` (on-device Vision by default) once; crops aim at its subject, and no photo
+    /// above it nor the title card covers its faces.
     public static func render(_ photos: [CollagePhoto], plan: LayoutPlan, seed: Int = defaultSeed,
-                              format: CollageFormat = .jpeg, draft: Bool = false) throws -> CollageRender {
+                              format: CollageFormat = .jpeg, draft: Bool = false,
+                              detectSubjects: SubjectDetector = VisionSubjects.detect) throws -> CollageRender {
         guard !photos.isEmpty else { throw CollageError.noPhotos }
         guard photos.count <= maxPhotos else { throw CollageError.tooManyPhotos(photos.count) }
         let pixels = draft ? plan.settings.draftPixelSize : plan.settings.pixelSize
@@ -101,31 +104,45 @@ extension Collage {
                 skipped.append(photo)
             }
         }
-        // Decode each photo only as large as its frame needs. A photo whose header reads but whose
-        // pixels do not is left out, and the rest are arranged again without it.
+        // Decode each photo only as large as its frame needs, and find its subject in the decoded
+        // image. Subjects can move frames, so arrange again until every photo has its subject and is
+        // decoded large enough. A photo whose header reads but whose pixels do not is left out, and
+        // the rest are arranged again without it.
+        var decoded: [String: CGImage] = [:]
+        var subjects: [String: SubjectBoxes] = [:]
         while true {
             guard !readable.isEmpty else { throw CollageError.noPhotosLoaded }
             let layout = Collage.layout(readable.map {
-                LayoutPhoto(aspectRatio: $0.size.width / $0.size.height,
-                            featured: $0.photo.photoID.map(featured.contains) ?? false)
+                let boxes = subjects[$0.photo.file] ?? .none
+                return LayoutPhoto(aspectRatio: $0.size.width / $0.size.height,
+                                   featured: $0.photo.photoID.map(featured.contains) ?? false,
+                                   faces: boxes.faces, subject: boxes.subject)
             }, canvas: size, titleCorner: plan.titleCorner, seed: seed)
-            var images: [CGImage] = []
             var failed: Int?
+            var found = false
             for (index, entry) in readable.enumerated() {
+                let file = entry.photo.file
                 let frame = layout.photos[index].imageFrame
                 let scale = max(frame.width / entry.size.width, frame.height / entry.size.height)
                 let longest = max(entry.size.width, entry.size.height)
                 let needed = Int(min(longest, (longest * scale).rounded(.up)))
-                guard let image = uprightImage(at: URL(fileURLWithPath: entry.photo.file), maxPixelSize: needed) else {
+                if let image = decoded[file], max(image.width, image.height) >= needed { continue }
+                guard let image = uprightImage(at: URL(fileURLWithPath: file), maxPixelSize: needed) else {
                     failed = index
                     break
                 }
-                images.append(image)
+                decoded[file] = image
+                if subjects[file] == nil {
+                    subjects[file] = detectSubjects(image)
+                    found = true
+                }
             }
             if let failed {
                 skipped.append(readable.remove(at: failed).photo)
                 continue
             }
+            if found { continue }
+            let images = readable.map { decoded[$0.photo.file]! }
             let jpeg = try draw(images, layout: layout, size: size, dpi: draft ? nil : PrintSize.dpi,
                                 title: plan.title, subtitle: plan.subtitle)
             let data = format == .pdf ? try pdf(placing: jpeg, size: size, dpi: PrintSize.dpi) : jpeg
