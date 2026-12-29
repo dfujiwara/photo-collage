@@ -2,10 +2,16 @@ import CollageCore
 import CoreGraphics
 import Testing
 
-private func settings(_ layout: CollageLayout = .grid, _ canvas: CollageCanvas = .landscape,
-                      _ size: PrintSize = .size6x4) -> CollageSettings {
-    CollageSettings(layout: layout, canvas: canvas, printSize: size, background: .white)
+private let canvases: [CGSize] = [CGSize(width: 3600, height: 2400), CGSize(width: 2400, height: 3600),
+                                  CGSize(width: 2400, height: 2400)]
+
+/// `count` photos of mixed shapes, the first `featured` of them featured.
+private func photos(_ count: Int, featured: Int = 1) -> [LayoutPhoto] {
+    let shapes: [CGFloat] = [1.5, 0.75, 1, 4.0 / 3, 0.5625]
+    return (0..<count).map { LayoutPhoto(aspectRatio: shapes[$0 % shapes.count], featured: $0 < featured) }
 }
+
+private func area(_ r: CGRect) -> CGFloat { r.width * r.height }
 
 @Suite struct CollageLayoutTests {
     @Test(arguments: [
@@ -16,70 +22,96 @@ private func settings(_ layout: CollageLayout = .grid, _ canvas: CollageCanvas =
         (.size12x8, .square, 2400, 2400),
     ])
     func printSizesRenderAt300DPI(size: PrintSize, canvas: CollageCanvas, width: Int, height: Int) {
-        let pixels = settings(.grid, canvas, size).pixelSize
+        let pixels = CollageSettings(canvas: canvas, printSize: size).pixelSize
         #expect(pixels.width == width)
         #expect(pixels.height == height)
     }
 
-    @Test func singlePhotoFillsTheCanvasInsideAMargin() {
-        // 6x4 in landscape is 1800x1200 px; the margin and gaps are 21 px at that size.
-        #expect(Collage.tiles(count: 1, settings: settings()) == [CGRect(x: 21, y: 21, width: 1758, height: 1158)])
+    @Test(arguments: canvases, 1...20)
+    func everyCountFromOneToTwentyFitsInsideTheCanvas(canvas: CGSize, count: Int) {
+        for featured in 1...min(3, count) {
+            for corner in TitleCorner.allCases {
+                let layout = Collage.layout(photos(count, featured: featured), canvas: canvas, titleCorner: corner)
+                let bounds = CGRect(origin: .zero, size: canvas)
+                #expect(layout.photos.count == count)
+                #expect(layout.photos.allSatisfy { bounds.contains($0.frame) && $0.frame.width > 0 && $0.frame.height > 0 },
+                        "count \(count), featured \(featured), \(corner)")
+                #expect(bounds.contains(layout.titleCard) && !layout.titleCard.isEmpty)
+            }
+        }
     }
 
-    @Test func fourPhotosFormATwoByTwoGridOfEqualSeparatedTiles() {
-        let tiles = Collage.tiles(count: 4, settings: settings())
-        #expect(tiles.count == 4)
-        #expect(Set(tiles.map(\.size.width)) == [868])
-        #expect(Set(tiles.map(\.size.height)) == [568])
-        #expect(Set(tiles.map(\.minX)).count == 2)
-        #expect(Set(tiles.map(\.minY)).count == 2)
-        // Reading order: the first tile is top-left (Core Graphics y grows upward).
-        #expect(tiles[0].minX < tiles[1].minX && tiles[0].minY == tiles[1].minY)
-        #expect(tiles[2].minY < tiles[0].minY)
-        assertSeparatedAndInside(tiles, canvas: CGRect(x: 0, y: 0, width: 1800, height: 1200), gap: 21)
+    @Test(arguments: canvases, 2...20)
+    func featuredFramesAreLargerThanEveryOtherFrame(canvas: CGSize, count: Int) {
+        for featured in 1...min(3, count - 1) {
+            for corner in TitleCorner.allCases {
+                let layout = Collage.layout(photos(count, featured: featured), canvas: canvas, titleCorner: corner)
+                let smallest = layout.photos.prefix(featured).map { area($0.frame) }.min()!
+                let largest = layout.photos.dropFirst(featured).map { area($0.frame) }.max()!
+                #expect(smallest > largest, "count \(count), featured \(featured), \(corner)")
+            }
+        }
     }
 
-    @Test(arguments: [CollageCanvas.landscape, .portrait, .square], [2, 5, 20])
-    func heroGivesTheFirstPhotoTheLargestTile(canvas: CollageCanvas, count: Int) {
-        let s = settings(.hero, canvas, .size12x8)
-        let tiles = Collage.tiles(count: count, settings: s)
-        #expect(tiles.count == count)
-        let area = { (r: CGRect) in r.width * r.height }
-        #expect(tiles.dropFirst().allSatisfy { area($0) < area(tiles[0]) })
-        let pixels = s.pixelSize
-        assertSeparatedAndInside(tiles, canvas: CGRect(x: 0, y: 0, width: pixels.width, height: pixels.height), gap: 42)
+    @Test(arguments: TitleCorner.allCases)
+    func theTitleCardSitsInTheChosenCorner(corner: TitleCorner) {
+        let canvas = CGSize(width: 3600, height: 2400)
+        let card = Collage.layout(photos(8, featured: 2), canvas: canvas, titleCorner: corner).titleCard
+        // Core Graphics coordinates: y grows upward, so "top" is the high-y half.
+        let top = card.midY > canvas.height / 2
+        let left = card.midX < canvas.width / 2
+        switch corner {
+        case .topLeft: #expect(top && left)
+        case .topRight: #expect(top && !left)
+        case .bottomLeft: #expect(!top && left)
+        case .bottomRight: #expect(!top && !left)
+        }
     }
 
-    @Test(arguments: [CollageCanvas.landscape, .portrait, .square], 1...20)
-    func gridTilesNeverOverlapOrLeaveTheCanvas(canvas: CollageCanvas, count: Int) {
-        let s = settings(.grid, canvas, .size18x12)
-        let tiles = Collage.tiles(count: count, settings: s)
-        #expect(tiles.count == count)
-        let pixels = s.pixelSize
-        assertSeparatedAndInside(tiles, canvas: CGRect(x: 0, y: 0, width: pixels.width, height: pixels.height), gap: 63)
+    @Test func withNothingFeaturedTheFirstPhotoIsFeatured() {
+        let canvas = CGSize(width: 3600, height: 2400)
+        let unflagged = photos(6, featured: 0)
+        #expect(Collage.layout(unflagged, canvas: canvas, titleCorner: .topLeft)
+            == Collage.layout(photos(6, featured: 1), canvas: canvas, titleCorner: .topLeft))
     }
 
-    @Test func wideImageIsLetterboxedInASquareTile() {
-        let fitted = Collage.fit(CGSize(width: 3000, height: 2000), in: CGRect(x: 0, y: 0, width: 1000, height: 1000))
-        #expect(fitted.minX == 0 && fitted.width == 1000)
-        #expect(abs(fitted.height - 666.667) < 0.01)
-        #expect(abs(fitted.midY - 500) < 0.01)
+    @Test func geometryScalesWithTheCanvasSoADraftMatchesTheFinal() {
+        let full = Collage.layout(photos(12, featured: 3), canvas: CGSize(width: 3600, height: 2400),
+                                  titleCorner: .bottomRight)
+        let draft = Collage.layout(photos(12, featured: 3), canvas: CGSize(width: 1024, height: 2400.0 * 1024 / 3600),
+                                   titleCorner: .bottomRight)
+        let k = 1024.0 / 3600
+        func close(_ a: CGRect, _ b: CGRect, scale k: CGFloat = k) -> Bool {
+            abs(a.minX - b.minX * k) < 0.01 && abs(a.minY - b.minY * k) < 0.01
+                && abs(a.width - b.width * k) < 0.01 && abs(a.height - b.height * k) < 0.01
+        }
+        #expect(zip(draft.photos, full.photos).allSatisfy {
+            close($0.frame, $1.frame) && close($0.crop, $1.crop, scale: 1) && $0.zIndex == $1.zIndex
+        })
+        #expect(close(draft.titleCard, full.titleCard))
     }
 
-    @Test func tallImageIsPillarboxedAndCentered() {
-        let fitted = Collage.fit(CGSize(width: 1000, height: 2000), in: CGRect(x: 100, y: 100, width: 400, height: 400))
-        #expect(fitted == CGRect(x: 200, y: 100, width: 200, height: 400))
+    @Test func aWidePhotoInASquareFrameIsCroppedToItsCentre() {
+        // A 2:1 photo filling a 1:1 frame shows the middle half of its width.
+        #expect(Collage.fillCrop(aspectRatio: 2, frame: CGSize(width: 500, height: 500))
+            == CGRect(x: 0.25, y: 0, width: 0.5, height: 1))
+        // A 1:2 photo filling a 2:1 frame shows the middle quarter of its height.
+        #expect(Collage.fillCrop(aspectRatio: 0.5, frame: CGSize(width: 400, height: 200))
+            == CGRect(x: 0, y: 0.375, width: 1, height: 0.25))
     }
-}
 
-private func assertSeparatedAndInside(_ tiles: [CGRect], canvas: CGRect, gap: CGFloat,
-                                      sourceLocation: SourceLocation = #_sourceLocation) {
-    let inner = canvas.insetBy(dx: gap, dy: gap)
-    for (i, a) in tiles.enumerated() {
-        #expect(inner.contains(a), "tile \(i) \(a) leaves the margin", sourceLocation: sourceLocation)
-        for b in tiles[(i + 1)...] {
-            #expect(!a.insetBy(dx: -gap / 2 + 0.5, dy: -gap / 2 + 0.5).intersects(b.insetBy(dx: -gap / 2 + 0.5, dy: -gap / 2 + 0.5)),
-                    "tiles \(a) and \(b) are closer than the gap", sourceLocation: sourceLocation)
+    @Test(arguments: canvases)
+    func everyCropFillsItsFrameWithTheFramesShape(canvas: CGSize) {
+        let input = photos(9, featured: 2)
+        let layout = Collage.layout(input, canvas: canvas, titleCorner: .topRight)
+        let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
+        for (photo, placement) in zip(input, layout.photos) {
+            let crop = placement.crop
+            #expect(unit.insetBy(dx: -1e-9, dy: -1e-9).contains(crop))
+            #expect(crop.width == 1 || crop.height == 1)
+            // The shown part of the photo has the frame's aspect ratio.
+            let shown = crop.width * photo.aspectRatio / crop.height
+            #expect(abs(shown - placement.frame.width / placement.frame.height) < 1e-6)
         }
     }
 }

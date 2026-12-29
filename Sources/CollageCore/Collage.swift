@@ -1,11 +1,9 @@
 import CoreGraphics
 import Foundation
 
-public enum CollageLayout: String, CaseIterable, Codable, Sendable { case grid, hero }
 public enum CollageCanvas: String, CaseIterable, Codable, Sendable {
     case landscape, portrait, square
 }
-public enum CollageBackground: String, CaseIterable, Codable, Sendable { case charcoal, white }
 
 /// Physical print size, named long edge × short edge in inches.
 public enum PrintSize: String, CaseIterable, Codable, Sendable {
@@ -29,18 +27,14 @@ public struct PixelSize: Equatable, Sendable {
     public let height: Int
 }
 
-/// Everything besides the photos that determines a collage's appearance.
+/// The page a collage is drawn on: its shape and its physical print size.
 public struct CollageSettings: Codable, Equatable, Sendable {
-    public var layout: CollageLayout
     public var canvas: CollageCanvas
     public var printSize: PrintSize
-    public var background: CollageBackground
 
-    public init(layout: CollageLayout, canvas: CollageCanvas, printSize: PrintSize, background: CollageBackground) {
-        self.layout = layout
+    public init(canvas: CollageCanvas = .landscape, printSize: PrintSize = .size12x8) {
         self.canvas = canvas
         self.printSize = printSize
-        self.background = background
     }
 
     /// Output dimensions at 300 dpi. A square canvas uses the paper's short edge.
@@ -55,60 +49,149 @@ public struct CollageSettings: Codable, Equatable, Sendable {
     }
 }
 
+/// The canvas corner that holds the title card.
+public enum TitleCorner: String, CaseIterable, Codable, Sendable {
+    case topLeft = "top-left"
+    case topRight = "top-right"
+    case bottomLeft = "bottom-left"
+    case bottomRight = "bottom-right"
+
+    var isTop: Bool { self == .topLeft || self == .topRight }
+    var isLeft: Bool { self == .topLeft || self == .bottomLeft }
+}
+
+/// What the layout needs to know about one photo.
+public struct LayoutPhoto: Equatable, Sendable {
+    /// Upright width divided by upright height.
+    public var aspectRatio: CGFloat
+    public var featured: Bool
+
+    public init(aspectRatio: CGFloat, featured: Bool) {
+        self.aspectRatio = aspectRatio
+        self.featured = featured
+    }
+}
+
+/// Where and how one photo is drawn.
+public struct PhotoPlacement: Equatable, Sendable {
+    /// The frame on the canvas, before rotation.
+    public var frame: CGRect
+    /// Radians, counter-clockwise about the frame's centre.
+    public var rotation: CGFloat
+    /// The part of the photo shown in the frame, in unit coordinates of the upright photo
+    /// (0...1 on both axes, origin bottom-left). It always has the frame's aspect ratio.
+    public var crop: CGRect
+    /// Drawing order: lower values are drawn first, so higher ones lie on top.
+    public var zIndex: Int
+}
+
+/// A collage arrangement: one placement per photo, in the order the photos were given, and the
+/// title card's rectangle. The title card is drawn above every photo.
+public struct CollageLayout: Equatable, Sendable {
+    public var photos: [PhotoPlacement]
+    public var titleCard: CGRect
+}
+
 /// Collage geometry and rendering. Rectangles use Core Graphics coordinates: origin at the
-/// bottom-left of the canvas, in pixels. Tiles are returned in reading order (top-left first).
+/// bottom-left of the canvas.
 public enum Collage {
     public static let maxPhotos = 20
+    public static let maxFeatured = 3
 
-    public static func tiles(count: Int, settings: CollageSettings) -> [CGRect] {
-        let pixels = settings.pixelSize
-        return tiles(count: count, layout: settings.layout, canvas: settings.canvas,
-                     size: CGSize(width: pixels.width, height: pixels.height))
+    /// Arranges photos on a canvas of any size: the geometry is proportional to the canvas, so a
+    /// small draft and the full-size collage have the same arrangement. Featured photos share the
+    /// large area; the others fill a strip beside it on the title card's side, with the title card
+    /// in the chosen corner. When no photo is featured, the first one is.
+    public static func layout(_ photos: [LayoutPhoto], canvas: CGSize, titleCorner: TitleCorner) -> CollageLayout {
+        var featured = photos.indices.filter { photos[$0].featured }
+        if featured.isEmpty, !photos.isEmpty { featured = [0] }
+        let small = photos.indices.filter { !featured.contains($0) }
+
+        // The margin and gaps scale with the canvas: 28 units on a 1600-unit short edge.
+        let gap = min(canvas.width, canvas.height) * 28 / 1600
+        let bounds = CGRect(origin: .zero, size: canvas).insetBy(dx: gap, dy: gap)
+        // The strip runs along the long side, so it is a column on a landscape or square canvas.
+        let vertical = canvas.width >= canvas.height
+        let fraction: CGFloat = small.isEmpty ? 0.28 : 0.30 + 0.15 * CGFloat(min(small.count, 17)) / 17
+        let stripEdge: CGRectEdge = vertical ? (titleCorner.isLeft ? .minXEdge : .maxXEdge)
+            : (titleCorner.isTop ? .maxYEdge : .minYEdge)
+        let length = (vertical ? bounds.width : bounds.height) * fraction
+        let (strip, rest) = bounds.divided(atDistance: length, from: stripEdge)
+        let main = rest.divided(atDistance: gap, from: stripEdge).remainder
+
+        var frames = [CGRect](repeating: .zero, count: photos.count)
+        for (index, frame) in zip(featured, featuredFrames(featured.count, in: main, gap: gap)) {
+            frames[index] = frame
+        }
+        let (titleCard, cells) = stripCells(small.count, in: strip, gap: gap, corner: titleCorner)
+        for (index, frame) in zip(small, cells) { frames[index] = frame }
+
+        let order = featured + small
+        let placements = photos.indices.map { index in
+            PhotoPlacement(frame: frames[index], rotation: 0,
+                           crop: fillCrop(aspectRatio: photos[index].aspectRatio, frame: frames[index].size),
+                           zIndex: order.firstIndex(of: index)!)
+        }
+        return CollageLayout(photos: placements, titleCard: titleCard)
     }
 
-    /// The largest rectangle with the image's aspect ratio that fits in the tile, centered.
-    public static func fit(_ image: CGSize, in tile: CGRect) -> CGRect {
-        let scale = min(tile.width / image.width, tile.height / image.height)
-        let w = image.width * scale
-        let h = image.height * scale
-        return CGRect(x: tile.midX - w / 2, y: tile.midY - h / 2, width: w, height: h)
+    /// The centred part of a photo, in unit coordinates, that fills a frame of the given size
+    /// without letterboxing.
+    public static func fillCrop(aspectRatio: CGFloat, frame: CGSize) -> CGRect {
+        let frameRatio = frame.width / frame.height
+        if aspectRatio > frameRatio {
+            let width = frameRatio / aspectRatio
+            return CGRect(x: (1 - width) / 2, y: 0, width: width, height: 1)
+        }
+        let height = aspectRatio / frameRatio
+        return CGRect(x: 0, y: (1 - height) / 2, width: 1, height: height)
     }
 
-    static func tiles(count: Int, layout: CollageLayout, canvas: CollageCanvas, size: CGSize) -> [CGRect] {
-        guard count > 0 else { return [] }
-        // The margin and gaps scale with the canvas: 28 px on a 1600 px short edge.
-        let gap = (min(size.width, size.height) * 28 / 1600).rounded()
-        let bounds = CGRect(origin: .zero, size: size).insetBy(dx: gap, dy: gap)
-        if layout == .hero && count > 1 {
-            if canvas == .portrait {
-                let height = floor((bounds.height - gap) * 0.53)
-                let hero = CGRect(x: bounds.minX, y: bounds.maxY - height, width: bounds.width, height: height)
-                let rest = CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: hero.minY - gap - bounds.minY)
-                return [hero] + grid(count: count - 1, in: rest, gap: gap)
+    /// One frame for one featured photo; two split the area along its long side; with three, the
+    /// first takes half and the other two share the other half.
+    private static func featuredFrames(_ count: Int, in area: CGRect, gap: CGFloat) -> [CGRect] {
+        guard count > 1 else { return [area] }
+        let wide = area.width >= area.height
+        let edge: CGRectEdge = wide ? .minXEdge : .maxYEdge
+        let half = ((wide ? area.width : area.height) - gap) / 2
+        let first = area.divided(atDistance: half, from: edge).slice
+        let second = area.divided(atDistance: half + gap, from: edge).remainder
+        guard count > 2 else { return [first, second] }
+        let otherEdge: CGRectEdge = wide ? .maxYEdge : .minXEdge
+        let quarter = ((wide ? second.height : second.width) - gap) / 2
+        return [first, second.divided(atDistance: quarter, from: otherEdge).slice,
+                second.divided(atDistance: quarter + gap, from: otherEdge).remainder]
+    }
+
+    /// Splits the strip into a grid: the title card takes the cell (or two, once there are many
+    /// photos) in the chosen corner, and the photos fill the other cells in reading order.
+    private static func stripCells(_ count: Int, in strip: CGRect, gap: CGFloat,
+                                   corner: TitleCorner) -> (title: CGRect, cells: [CGRect]) {
+        var span = count >= 6 ? 2 : 1
+        func columns(_ cells: Int) -> Int {
+            let estimate = Int((Double(cells) * strip.width / strip.height).squareRoot().rounded())
+            return max(1, min(cells, estimate))
+        }
+        var cols = columns(count + span)
+        if cols < span { span = 1; cols = columns(count + span) }
+        let rows = (count + span + cols - 1) / cols
+        let width = (strip.width - CGFloat(cols - 1) * gap) / CGFloat(cols)
+        let height = (strip.height - CGFloat(rows - 1) * gap) / CGFloat(rows)
+        func cell(row: Int, column: Int, columns: Int = 1) -> CGRect {
+            CGRect(x: strip.minX + CGFloat(column) * (width + gap),
+                   y: strip.maxY - height - CGFloat(row) * (height + gap),
+                   width: width * CGFloat(columns) + gap * CGFloat(columns - 1), height: height)
+        }
+        let titleRow = corner.isTop ? 0 : rows - 1
+        let titleColumn = corner.isLeft ? 0 : cols - span
+        let title = cell(row: titleRow, column: titleColumn, columns: span)
+        var cells: [CGRect] = []
+        for row in 0..<rows {
+            for column in 0..<cols where cells.count < count {
+                if row == titleRow && (titleColumn..<titleColumn + span).contains(column) { continue }
+                cells.append(cell(row: row, column: column))
             }
-            let width = floor((bounds.width - gap) * 0.53)
-            let hero = CGRect(x: bounds.minX, y: bounds.minY, width: width, height: bounds.height)
-            let rest = CGRect(x: hero.maxX + gap, y: bounds.minY, width: bounds.maxX - hero.maxX - gap, height: bounds.height)
-            return [hero] + grid(count: count - 1, in: rest, gap: gap)
         }
-        return grid(count: count, in: bounds, gap: gap, targetTileAspect: canvas == .landscape ? 1.5 : 1)
-    }
-
-    private static func grid(count: Int, in bounds: CGRect, gap: CGFloat, targetTileAspect: CGFloat = 1) -> [CGRect] {
-        let aspect = bounds.width / bounds.height
-        let estimated = Int((Double(count) * aspect / targetTileAspect).squareRoot().rounded())
-        let columns = max(1, min(count, estimated))
-        let rows = (count + columns - 1) / columns
-        let tileWidth = floor((bounds.width - CGFloat(columns - 1) * gap) / CGFloat(columns))
-        let tileHeight = floor((bounds.height - CGFloat(rows - 1) * gap) / CGFloat(rows))
-        return (0..<count).map { index in
-            let row = index / columns
-            let column = index % columns
-            let rowCount = min(columns, count - row * columns)
-            let rowWidth = CGFloat(rowCount) * tileWidth + CGFloat(rowCount - 1) * gap
-            let x = bounds.midX - rowWidth / 2 + CGFloat(column) * (tileWidth + gap)
-            let y = bounds.maxY - tileHeight - CGFloat(row) * (tileHeight + gap)
-            return CGRect(x: x, y: y, width: tileWidth, height: tileHeight)
-        }
+        return (title, cells)
     }
 }

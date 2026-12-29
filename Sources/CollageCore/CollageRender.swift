@@ -58,7 +58,7 @@ public enum JPEG {
     }
 }
 
-/// A rendered collage: the encoded file, the photos placed (in tile order), and those that
+/// A rendered collage: the encoded file, the photos placed (in reading order), and those that
 /// could not be read and were left out.
 public struct CollageRender {
     public let data: Data
@@ -67,41 +67,69 @@ public struct CollageRender {
     public let skipped: [CollagePhoto]
 
     /// The manifest that reproduces this collage.
-    public func manifest(settings: CollageSettings) -> CollageManifest {
-        CollageManifest(photos: used, settings: settings, format: format)
+    public func manifest(plan: LayoutPlan) -> CollageManifest {
+        CollageManifest(photos: used, plan: plan, format: format)
     }
 }
 
 extension Collage {
-    /// Renders HEIC or JPEG files into one collage at the settings' print resolution. Each photo is
-    /// drawn upright (EXIF orientation applied) and fitted into its tile. Only pixels are encoded:
-    /// no source metadata (EXIF, GPS, identifiers) reaches the output. A PDF holds the same
-    /// 300 dpi raster as the JPEG, filling one page of the print size.
-    public static func render(_ photos: [CollagePhoto], settings: CollageSettings,
+    /// The warm off-white paper every collage is drawn on.
+    public static let paper = (red: 0.965, green: 0.941, blue: 0.894)
+
+    /// Renders HEIC or JPEG files, given in reading order, into one collage at the plan's print
+    /// resolution. Photos whose ID the plan features are drawn large; every photo is drawn upright
+    /// (EXIF orientation applied) and cropped to fill its frame. Only pixels are encoded: no source
+    /// metadata (EXIF, GPS, identifiers) reaches the output. A PDF holds the same 300 dpi raster as
+    /// the JPEG, filling one page of the print size.
+    public static func render(_ photos: [CollagePhoto], plan: LayoutPlan,
                               format: CollageFormat = .jpeg) throws -> CollageRender {
         guard !photos.isEmpty else { throw CollageError.noPhotos }
         guard photos.count <= maxPhotos else { throw CollageError.tooManyPhotos(photos.count) }
-        // Tile size depends on how many photos load, so measure with the full count; decoding
-        // slightly larger than needed when some are skipped costs nothing in quality.
-        let longest = tiles(count: photos.count, settings: settings).map { max($0.width, $0.height) }.max() ?? 0
-        var used: [CollagePhoto] = []
+        let pixels = plan.settings.pixelSize
+        let size = CGSize(width: pixels.width, height: pixels.height)
+        let featured = Set(plan.featured)
+
         var skipped: [CollagePhoto] = []
-        var images: [CGImage] = []
+        var readable: [(photo: CollagePhoto, size: CGSize)] = []
         for photo in photos {
-            if let image = uprightImage(at: URL(fileURLWithPath: photo.file), maxPixelSize: Int(longest.rounded(.up))) {
-                used.append(photo)
-                images.append(image)
+            if let upright = uprightSize(at: URL(fileURLWithPath: photo.file)) {
+                readable.append((photo, upright))
             } else {
                 skipped.append(photo)
             }
         }
-        guard !images.isEmpty else { throw CollageError.noPhotosLoaded }
-        let pixels = settings.pixelSize
-        let size = CGSize(width: pixels.width, height: pixels.height)
-        let jpeg = try draw(images, in: tiles(count: images.count, settings: settings), size: size,
-                            background: settings.background, dpi: PrintSize.dpi)
-        let data = format == .pdf ? try pdf(placing: jpeg, size: size, dpi: PrintSize.dpi) : jpeg
-        return CollageRender(data: data, format: format, used: used, skipped: skipped)
+        // Decode each photo only as large as its frame needs. A photo whose header reads but whose
+        // pixels do not is left out, and the rest are arranged again without it.
+        while true {
+            guard !readable.isEmpty else { throw CollageError.noPhotosLoaded }
+            let layout = Collage.layout(readable.map {
+                LayoutPhoto(aspectRatio: $0.size.width / $0.size.height,
+                            featured: $0.photo.photoID.map(featured.contains) ?? false)
+            }, canvas: size, titleCorner: plan.titleCorner)
+            var images: [CGImage] = []
+            var failed: Int?
+            for (index, entry) in readable.enumerated() {
+                let frame = layout.photos[index].frame
+                let scale = max(frame.width / entry.size.width, frame.height / entry.size.height)
+                let longest = max(entry.size.width, entry.size.height)
+                let needed = Int(min(longest, (longest * scale).rounded(.up)))
+                guard let image = uprightImage(at: URL(fileURLWithPath: entry.photo.file), maxPixelSize: needed) else {
+                    failed = index
+                    break
+                }
+                images.append(image)
+            }
+            if let failed {
+                skipped.append(readable.remove(at: failed).photo)
+                continue
+            }
+            let jpeg = try draw(images, layout: layout, size: size, dpi: PrintSize.dpi)
+            let data = format == .pdf ? try pdf(placing: jpeg, size: size, dpi: PrintSize.dpi) : jpeg
+            // Report skipped photos in the order they were given.
+            let order = photos.map(\.file)
+            skipped.sort { order.firstIndex(of: $0.file)! < order.firstIndex(of: $1.file)! }
+            return CollageRender(data: data, format: format, used: readable.map(\.photo), skipped: skipped)
+        }
     }
 
     /// Wraps a JPEG in a one-page PDF sized to its print dimensions. The JPEG's compressed data is
@@ -124,31 +152,54 @@ extension Collage {
         return output as Data
     }
 
+    /// The photo's pixel size once its EXIF orientation is applied, read from its header.
+    static func uprightSize(at url: URL) -> CGSize? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int, width > 0, height > 0 else { return nil }
+        let orientation = properties[kCGImagePropertyOrientation] as? Int ?? 1
+        // Orientations 5-8 turn the stored image a quarter turn.
+        return orientation >= 5 ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
+    }
+
     static func uprightImage(at url: URL, maxPixelSize: Int) -> CGImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         return CGImageSourceCreateThumbnailAtIndex(source, 0, [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+            kCGImageSourceThumbnailMaxPixelSize: max(1, maxPixelSize),
             kCGImageSourceShouldCacheImmediately: true,
         ] as CFDictionary)
     }
 
-    static func draw(_ images: [CGImage], in tiles: [CGRect], size: CGSize, background: CollageBackground,
-                     dpi: Int?) throws -> Data {
+    /// Draws the photos on the paper in z-order, each cropped to fill its rotated frame, then the
+    /// title card above them.
+    static func draw(_ images: [CGImage], layout: CollageLayout, size: CGSize, dpi: Int?) throws -> Data {
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(data: nil, width: Int(size.width), height: Int(size.height),
                                       bitsPerComponent: 8, bytesPerRow: 0, space: space,
                                       bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
             throw RenderError.cannotDraw
         }
-        let shade: CGFloat = background == .white ? 1 : 0.09
-        context.setFillColor(red: shade, green: shade, blue: shade, alpha: 1)
+        context.setFillColor(red: paper.red, green: paper.green, blue: paper.blue, alpha: 1)
         context.fill(CGRect(origin: .zero, size: size))
         context.interpolationQuality = .high
-        for (image, tile) in zip(images, tiles) {
-            context.draw(image, in: fit(CGSize(width: image.width, height: image.height), in: tile))
+        for (image, placement) in zip(images, layout.photos).sorted(by: { $0.1.zIndex < $1.1.zIndex }) {
+            let frame = placement.frame, crop = placement.crop
+            context.saveGState()
+            context.translateBy(x: frame.midX, y: frame.midY)
+            context.rotate(by: placement.rotation)
+            let local = CGRect(x: -frame.width / 2, y: -frame.height / 2, width: frame.width, height: frame.height)
+            context.clip(to: local)
+            let drawn = CGSize(width: frame.width / crop.width, height: frame.height / crop.height)
+            context.draw(image, in: CGRect(x: local.minX - crop.minX * drawn.width,
+                                           y: local.minY - crop.minY * drawn.height,
+                                           width: drawn.width, height: drawn.height))
+            context.restoreGState()
         }
+        context.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+        context.fill(layout.titleCard)
         guard let raster = context.makeImage() else { throw RenderError.cannotDraw }
         return try JPEG.encode(raster, dpi: dpi)
     }

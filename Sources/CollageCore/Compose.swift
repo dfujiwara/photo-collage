@@ -7,31 +7,40 @@ public enum ComposeInvocation {
     case compose(ComposeRequest)
 
     public static let usage = """
-        Usage: compose-collage --output <collage.jpg|collage.pdf> [options] <photo-or-folder>...
-               compose-collage --output <collage.jpg|collage.pdf> --inputs <photos.json> [options]
+        Usage: compose-collage --output <collage.jpg|collage.pdf> --plan <plan.json> --inputs <photos.json> [options]
                compose-collage --output <collage.jpg|collage.pdf> --manifest <manifest.json>
 
-        Renders HEIC/JPEG photos into one collage at 300 dpi and writes a manifest beside it, named
-        after the whole output file: collage.jpg gets collage.jpg.manifest.json and collage.pdf gets
-        collage.pdf.manifest.json, so a JPEG and a PDF of the same collage keep separate manifests.
+        Renders the photos a layout plan names into one collage at 300 dpi and writes a manifest beside
+        it, named after the whole output file: collage.jpg gets collage.jpg.manifest.json and collage.pdf
+        gets collage.pdf.manifest.json, so a JPEG and a PDF of the same collage keep separate manifests.
         An --output ending in .pdf writes a printable one-page PDF whose page is the print size;
-        otherwise .jpg or .jpeg writes a JPEG. Both use the same layout.
-        Folders contribute their HEIC/JPEG files in name order. Photos fill tiles in the order given.
+        otherwise .jpg or .jpeg writes a JPEG. Both use the same arrangement.
+
+        The plan is a JSON object:
+          {"title": "...", "subtitle": "...", "canvas": "landscape", "printSize": "12x8",
+           "order": ["ID1", "ID2", ...], "featured": ["ID1"], "titleCorner": "top-left"}
+          order       1-20 Photos IDs in reading order
+          featured    1-3 IDs from order, drawn large; the other photos are drawn smaller around them
+          titleCorner top-left|top-right|bottom-left|bottom-right: where the title card goes
+          canvas      landscape|portrait|square (default landscape)
+          printSize   6x4|12x8|18x12, inches, long edge first (default 12x8)
+          subtitle    optional
+        Every photo is cropped to fill its frame, on a warm off-white background.
 
         Options:
-          --layout grid|hero                  (default grid; hero gives the first photo the largest tile)
-          --canvas landscape|portrait|square  (default landscape)
-          --print-size 6x4|12x8|18x12         inches, long edge first (default 12x8)
-          --background white|charcoal         (default white)
-          --inputs <photos.json>              the JSON printed by `photos export`, or an array of
-                                              {"file": "...", "photoID": "..."}; records Photos IDs in the manifest
-          --manifest <file>                   re-render the photos and settings recorded in an earlier manifest
+          --plan <plan.json>                  the layout plan
+          --inputs <photos.json>              the JSON printed by `photos export` or `photos thumbnails`
+                                              ([{id, path}]), or an array of {"file": "...", "photoID": "..."};
+                                              each plan ID is drawn from its file in this list
+          --canvas landscape|portrait|square  overrides the plan's canvas
+          --print-size 6x4|12x8|18x12         overrides the plan's print size
+          --manifest <file>                   re-render the photos and plan recorded in an earlier manifest
 
         Prints a JSON result once the collage is written: {status, output, format, manifest, width,
         height, used, skipped, notExported}, where skipped lists files that could not be read and
-        notExported lists the IDs that the --inputs list says photos export could not export.
+        notExported lists the plan IDs that have no file in the --inputs list.
 
-        Exit status: 0 success; 1 the command failed; 2 invalid command line; 4 the collage was
+        Exit status: 0 success; 1 the command failed; 2 invalid command line or plan; 4 the collage was
         written without some photos (skipped or notExported). On failure prints a message to stderr.
         """
     public static let versionText = "compose-collage \(PhotoCollage.version)"
@@ -47,24 +56,39 @@ public enum ComposeInvocation {
     }
 }
 
-/// `compose-collage`: which photos to render, how, and where to write the collage.
+/// `compose-collage`: which photos to render, how they are arranged, and where to write the collage.
 public struct ComposeRequest {
     public var output: URL
     public var format: CollageFormat
+    /// The plan's photos that have a file, in the plan's order.
     public var photos: [CollagePhoto]
-    public var settings: CollageSettings
-    /// Photos IDs that the --inputs list says could not be exported.
+    public var plan: LayoutPlan
+    /// Plan IDs with no file in the --inputs list, in the plan's order.
     public var notExported: [String] = []
+
+    public var settings: CollageSettings { plan.settings }
 
     /// The manifest written beside the collage, named after the whole output file name.
     public var manifest: URL { output.appendingPathExtension("manifest.json") }
 
+    static let removedOptions = [
+        "--layout": "--layout was removed: compose-collage has one layout, arranged by the --plan file.",
+        "--background": "--background was removed: every collage is drawn on a warm off-white background.",
+    ]
+
     init(_ tokens: [String], workingDirectory: URL) throws {
+        if let removed = tokens.compactMap({ Self.removedOptions[$0] }).first { throw UsageError(removed) }
         let options = try Options(tokens, command: nil, tool: "compose-collage", flags: [],
-                                  values: ["--output", "--layout", "--canvas", "--print-size", "--background",
-                                           "--inputs", "--manifest"],
+                                  values: ["--output", "--plan", "--inputs", "--manifest", "--canvas", "--print-size"],
                                   acceptsArguments: true)
         func resolve(_ path: String) -> URL { Options.file(path, in: workingDirectory) }
+        func contents(_ option: String) throws -> Data? {
+            guard let path = options.values[option] else { return nil }
+            guard let data = FileManager.default.contents(atPath: resolve(path).path) else {
+                throw UsageError("Could not read the \(option) file \(path).")
+            }
+            return data
+        }
 
         guard let output = options.values["--output"] else {
             throw UsageError("Give an --output path ending in .jpg or .pdf.")
@@ -75,53 +99,56 @@ public struct ComposeRequest {
         default: throw UsageError("The --output path must end in .jpg, .jpeg, or .pdf.")
         }
         self.output = resolve(output)
+        guard options.arguments.isEmpty else {
+            throw UsageError("compose-collage takes its photos from --plan and --inputs, not as arguments: "
+                             + "\(options.arguments[0]).")
+        }
 
         if let manifest = options.values["--manifest"] {
-            guard options.values.count == 2, options.arguments.isEmpty else {
-                throw UsageError("--manifest already records the photos and settings; give only --output with it.")
+            guard options.values.count == 2 else {
+                throw UsageError("--manifest already records the photos and plan; give only --output with it.")
             }
             let recorded = try CollageManifest.read(from: resolve(manifest))
             photos = recorded.photos
-            settings = recorded.settings
+            plan = recorded.plan
             return
         }
 
+        guard let planData = try contents("--plan"), let inputData = try contents("--inputs") else {
+            throw UsageError("Give a --plan file and the --inputs list of files for its photos.")
+        }
+        do {
+            plan = try LayoutPlan(json: planData)
+        } catch let error as UsageError {
+            throw UsageError("Invalid --plan file \(options.values["--plan"]!): \(error.message)")
+        }
+        plan.canvas = try LayoutPlan.choice(options.values["--canvas"], default: plan.canvas, for: "--canvas")
+        plan.printSize = try LayoutPlan.choice(options.values["--print-size"], default: plan.printSize,
+                                               for: "--print-size")
+        let inputs = try CollageInputList(json: inputData)
+        var files: [String: String] = [:]
+        for photo in inputs.photos {
+            if let id = photo.photoID, files[id] == nil { files[id] = resolve(photo.file).path }
+        }
         photos = []
-        if let list = options.values["--inputs"] {
-            guard let data = FileManager.default.contents(atPath: resolve(list).path) else {
-                throw UsageError("Could not read the --inputs file \(list).")
+        for id in plan.order {
+            if let file = files[id] {
+                photos.append(CollagePhoto(file: file, photoID: id))
+            } else {
+                notExported.append(id)
             }
-            let inputs = try CollageInputList(json: data)
-            photos = inputs.photos.map { CollagePhoto(file: resolve($0.file).path, photoID: $0.photoID) }
-            notExported = inputs.notExported
         }
-        photos += try CollagePhoto.inputs(from: options.arguments.map { resolve($0).path })
-        settings = CollageSettings(
-            layout: try Self.choice(options.values["--layout"], default: .grid, for: "--layout"),
-            canvas: try Self.choice(options.values["--canvas"], default: .landscape, for: "--canvas"),
-            printSize: try Self.choice(options.values["--print-size"], default: .size12x8, for: "--print-size"),
-            background: try Self.choice(options.values["--background"], default: .white, for: "--background"))
-    }
-
-    private static func choice<T: RawRepresentable & CaseIterable>(
-        _ value: String?, default fallback: T, for option: String
-    ) throws -> T where T.RawValue == String {
-        guard let value else { return fallback }
-        guard let choice = T(rawValue: value) else {
-            throw UsageError("\(option) must be one of: \(T.allCases.map(\.rawValue).joined(separator: ", ")).")
-        }
-        return choice
     }
 
     /// Renders the collage and writes it and its manifest.
     public func run() throws -> ComposeResult {
-        let render = try Collage.render(photos, settings: settings, format: format)
+        let render = try Collage.render(photos, plan: plan, format: format)
         do {
             try render.data.write(to: output, options: .atomic)
         } catch {
             throw CollageError.cannotWrite(output.path)
         }
-        try render.manifest(settings: settings).write(to: manifest)
+        try render.manifest(plan: plan).write(to: manifest)
         let pixels = settings.pixelSize
         return ComposeResult(output: output, format: render.format, manifest: manifest, width: pixels.width,
                              height: pixels.height, used: render.used.count, skipped: render.skipped.map(\.file),
@@ -140,7 +167,7 @@ public struct ComposeResult: Equatable {
     public let used: Int
     /// Files that could not be read as images.
     public let skipped: [String]
-    /// IDs that the --inputs list says photos export could not export.
+    /// Plan IDs with no file in the --inputs list.
     public let notExported: [String]
 
     /// `{status, output, format, manifest, width, height, used, skipped, notExported}`.

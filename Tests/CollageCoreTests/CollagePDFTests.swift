@@ -23,7 +23,14 @@ private func fixturePhoto(in folder: URL, orientation: Int = 1) throws -> Collag
     ]
     CGImageDestinationAddImage(destination, context.makeImage()!, properties as CFDictionary)
     #expect(CGImageDestinationFinalize(destination))
-    return CollagePhoto(file: url.path)
+    return CollagePhoto(file: url.path, photoID: url.lastPathComponent)
+}
+
+private func plan(_ photos: [CollagePhoto], canvas: CollageCanvas = .landscape, printSize: PrintSize = .size6x4,
+                  featured: Int = 1) -> LayoutPlan {
+    let ids = photos.map { $0.photoID! }
+    return LayoutPlan(title: "T", canvas: canvas, printSize: printSize, order: ids,
+                      featured: Array(ids.prefix(featured)), titleCorner: .topLeft)
 }
 
 private func temporaryFolder() throws -> URL {
@@ -97,9 +104,9 @@ private func imageSizes(on page: CGPDFPage) -> [CGSize] {
     func pageSizeInPointsMatchesThePrintSize(canvas: CollageCanvas, printSize: PrintSize, points: CGSize) throws {
         let folder = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
-        let settings = CollageSettings(layout: .grid, canvas: canvas, printSize: printSize, background: .white)
+        let photos = [try fixturePhoto(in: folder)]
 
-        let render = try Collage.render([try fixturePhoto(in: folder)], settings: settings, format: .pdf)
+        let render = try Collage.render(photos, plan: plan(photos, canvas: canvas, printSize: printSize), format: .pdf)
 
         #expect(render.format == .pdf)
         #expect(try onlyPage(of: render.data).getBoxRect(.mediaBox).size == points)
@@ -109,10 +116,10 @@ private func imageSizes(on page: CGPDFPage) -> [CGSize] {
         let folder = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let photos = try [6, 1, 3, 8, 1].map { try fixturePhoto(in: folder, orientation: $0) }
-        let settings = CollageSettings(layout: .hero, canvas: .landscape, printSize: .size6x4, background: .charcoal)
+        let plan = plan(photos, featured: 2)
 
-        let jpeg = try raster(ofJPEG: Collage.render(photos, settings: settings).data)
-        let pdf = rasterize(try onlyPage(of: Collage.render(photos, settings: settings, format: .pdf).data))
+        let jpeg = try raster(ofJPEG: Collage.render(photos, plan: plan).data)
+        let pdf = rasterize(try onlyPage(of: Collage.render(photos, plan: plan, format: .pdf).data))
 
         #expect(pdf.width == jpeg.width && pdf.height == jpeg.height)
         // Compare on a coarse lattice; every sample must agree within JPEG round-off.
@@ -126,18 +133,20 @@ private func imageSizes(on page: CGPDFPage) -> [CGSize] {
             }
         }
         #expect(mismatches == 0)
-        // The first (hero) photo has orientation 6: upright, its red half is on top.
-        let tile = Collage.tiles(count: 5, settings: settings)[0]
-        let top = ((jpeg.height - Int(tile.midY + tile.height / 4)) * jpeg.width + Int(tile.midX)) * 4
+        // The first (featured) photo has orientation 6: upright, its red half is on top.
+        let aspects: [CGFloat] = [0.5, 2, 2, 0.5, 2]
+        let tile = Collage.layout(aspects.enumerated().map { LayoutPhoto(aspectRatio: $1, featured: $0 < 2) },
+                                  canvas: CGSize(width: 1800, height: 1200), titleCorner: .topLeft).photos[0].frame
+        let top = ((jpeg.height - Int(tile.maxY - 20)) * jpeg.width + Int(tile.midX)) * 4
         #expect(pdf.bytes[top] > 200 && pdf.bytes[top + 2] < 60)
     }
 
     @Test func pageHoldsTheCollageAtPrintResolution() throws {
         let folder = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
-        let settings = CollageSettings(layout: .grid, canvas: .portrait, printSize: .size6x4, background: .white)
+        let photos = [try fixturePhoto(in: folder)]
 
-        let pdf = try Collage.render([try fixturePhoto(in: folder)], settings: settings, format: .pdf).data
+        let pdf = try Collage.render(photos, plan: plan(photos, canvas: .portrait), format: .pdf).data
 
         #expect(imageSizes(on: try onlyPage(of: pdf)) == [CGSize(width: 1200, height: 1800)])
     }
@@ -145,9 +154,9 @@ private func imageSizes(on page: CGPDFPage) -> [CGSize] {
     @Test func pdfCarriesNoSourceMetadata() throws {
         let folder = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
-        let settings = CollageSettings(layout: .grid, canvas: .landscape, printSize: .size6x4, background: .white)
+        let photos = [try fixturePhoto(in: folder, orientation: 6)]
 
-        let pdf = try Collage.render([try fixturePhoto(in: folder, orientation: 6)], settings: settings, format: .pdf).data
+        let pdf = try Collage.render(photos, plan: plan(photos), format: .pdf).data
 
         let text = String(decoding: pdf, as: UTF8.self)
         #expect(!text.contains("FixtureCam"))
@@ -158,26 +167,15 @@ private func imageSizes(on page: CGPDFPage) -> [CGSize] {
     @Test func manifestRecordsThatAPDFWasProduced() throws {
         let folder = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
-        let settings = CollageSettings(layout: .grid, canvas: .landscape, printSize: .size6x4, background: .white)
-        let render = try Collage.render([try fixturePhoto(in: folder)], settings: settings, format: .pdf)
+        let photos = [try fixturePhoto(in: folder)]
+        let plan = plan(photos)
+        let render = try Collage.render(photos, plan: plan, format: .pdf)
         let file = folder.appendingPathComponent("collage.manifest.json")
 
-        try render.manifest(settings: settings).write(to: file)
+        try render.manifest(plan: plan).write(to: file)
 
         #expect(try CollageManifest.read(from: file).format == .pdf)
         let json = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
         #expect(json["format"] as? String == "pdf")
-    }
-
-    @Test func manifestsWithoutAFormatDescribeAJPEG() throws {
-        let folder = try temporaryFolder()
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let file = folder.appendingPathComponent("old.manifest.json")
-        try Data("""
-            {"version": 1, "photos": [{"file": "/tmp/a.jpg"}],
-             "settings": {"layout": "grid", "canvas": "square", "printSize": "6x4", "background": "white"}}
-            """.utf8).write(to: file)
-
-        #expect(try CollageManifest.read(from: file).format == .jpeg)
     }
 }

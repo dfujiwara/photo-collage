@@ -23,6 +23,24 @@ private final class Work {
 
     func file(_ name: String) -> URL { folder.appendingPathComponent(name) }
 
+    /// Writes `name` with the given text and returns its URL.
+    @discardableResult
+    func write(_ name: String, _ text: String) throws -> URL {
+        let url = file(name)
+        try Data(text.utf8).write(to: url)
+        return url
+    }
+
+    /// A plan for the given IDs, featuring `featured`, in the top-left corner.
+    @discardableResult
+    func plan(_ order: [String], featured: [String], name: String = "plan.json") throws -> URL {
+        let quoted = { (ids: [String]) in ids.map { "\"\($0)\"" }.joined(separator: ",") }
+        return try write(name, """
+            {"title": "Spring", "subtitle": "April 2026", "canvas": "landscape", "printSize": "6x4",
+             "order": [\(quoted(order))], "featured": [\(quoted(featured))], "titleCorner": "top-left"}
+            """)
+    }
+
     func parse(_ line: String) throws -> ComposeInvocation {
         try ComposeInvocation(line.split(separator: " ").map(String.init), workingDirectory: folder)
     }
@@ -36,31 +54,100 @@ private final class Work {
     }
 }
 
+private let exportList = #"[{"id":"A","path":"a.jpg"},{"id":"B","error":"timed_out","message":"..."}]"#
+
 @Suite struct ComposeTests {
-    @Test func parsesOutputSettingsAndPhotosRelativeToTheWorkingFolder() throws {
+    @Test func aPlanPicksItsPhotosFromTheInputsInThePlansOrder() throws {
         let work = try Work()
-        let request = try work.request("--output out/collage.jpg --layout hero --canvas square a.jpg")
+        try work.write("c.jpg", "")
+        // A thumbnails list holds more previews than the plan uses.
+        try work.write("previews.json", #"[{"id":"A","path":"a.jpg"},{"id":"X","path":"x.jpg"},{"id":"C","path":"c.jpg"}]"#)
+        try work.plan(["C", "A"], featured: ["A"])
+        let request = try work.request("--output out/collage.jpg --plan plan.json --inputs previews.json")
         #expect(request.output == work.file("out/collage.jpg").standardizedFileURL)
         #expect(request.format == .jpeg)
-        #expect(request.settings == CollageSettings(layout: .hero, canvas: .square, printSize: .size12x8,
-                                                    background: .white))
-        #expect(request.photos == [CollagePhoto(file: work.file("a.jpg").standardizedFileURL.path)])
+        #expect(request.plan == LayoutPlan(title: "Spring", subtitle: "April 2026", canvas: .landscape,
+                                           printSize: .size6x4, order: ["C", "A"], featured: ["A"],
+                                           titleCorner: .topLeft))
+        // Paths inside the list are relative to the working folder, like the command line's.
+        #expect(request.photos == [CollagePhoto(file: work.file("c.jpg").standardizedFileURL.path, photoID: "C"),
+                                   CollagePhoto(file: work.file("a.jpg").standardizedFileURL.path, photoID: "A")])
+        #expect(request.notExported.isEmpty)
+    }
+
+    @Test func canvasAndPrintSizeOptionsOverrideThePlan() throws {
+        let work = try Work()
+        try work.write("inputs.json", exportList)
+        try work.plan(["A"], featured: ["A"])
+        let request = try work.request("--output c.jpg --plan plan.json --inputs inputs.json --canvas square --print-size 18x12")
+        #expect(request.settings == CollageSettings(canvas: .square, printSize: .size18x12))
+    }
+
+    @Test func aPlanMayLeaveOutItsSubtitleCanvasAndPrintSize() throws {
+        let work = try Work()
+        try work.write("inputs.json", exportList)
+        try work.write("plan.json", #"{"title": "T", "order": ["A"], "featured": ["A"], "titleCorner": "bottom-right"}"#)
+        let plan = try work.request("--output c.jpg --plan plan.json --inputs inputs.json").plan
+        #expect(plan == LayoutPlan(title: "T", order: ["A"], featured: ["A"], titleCorner: .bottomRight))
+        #expect(plan.settings == CollageSettings(canvas: .landscape, printSize: .size12x8))
     }
 
     @Test(arguments: [
-        ("--output collage.jpg --frame wide a.jpg", "Unknown option --frame for compose-collage. Run compose-collage --help for usage."),
-        ("--output --layout a.jpg", "Give a value after --output."),
-        ("--output collage.jpg --layout", "Give a value after --layout."),
-        ("--output collage.jpg --layout hero --layout grid a.jpg", "Give --layout only once."),
-        ("a.jpg", "Give an --output path ending in .jpg or .pdf."),
-        ("--output collage.png a.jpg", "The --output path must end in .jpg, .jpeg, or .pdf."),
-        ("--output collage.jpg --canvas round a.jpg", "--canvas must be one of: landscape, portrait, square."),
-        ("--output collage.pdf --manifest m.json --layout hero",
-         "--manifest already records the photos and settings; give only --output with it."),
-        ("--output collage.jpg --inputs missing.json", "Could not read the --inputs file missing.json."),
+        (#"{"title":"T","order":["A"],"featured":["A"],"titleCorner":"middle"}"#,
+         "titleCorner must be one of: top-left, top-right, bottom-left, bottom-right."),
+        (#"{"title":"T","order":["A"],"featured":["B"],"titleCorner":"top-left"}"#,
+         "Featured photo B is not in the plan's order."),
+        (#"{"title":"T","order":["A","B","C","D"],"featured":["A","B","C","D"],"titleCorner":"top-left"}"#,
+         "The plan must feature 1 to 3 photos; it features 4."),
+        (#"{"title":"T","order":["A"],"featured":[],"titleCorner":"top-left"}"#,
+         "The plan must feature 1 to 3 photos; it features 0."),
+        (#"{"title":"T","order":[],"featured":["A"],"titleCorner":"top-left"}"#,
+         "The plan's order must list at least one photo ID."),
+        ("{\"title\":\"T\",\"order\":[\((1...21).map { "\"P\($0)\"" }.joined(separator: ","))],\"featured\":[\"P1\"],\"titleCorner\":\"top-left\"}",
+         "The plan's order lists 21 photos; a collage holds at most 20."),
+        (#"{"title":"T","order":["A","A"],"featured":["A"],"titleCorner":"top-left"}"#,
+         "The plan's order lists A more than once."),
+        (#"{"title":"T","order":["A"],"featured":["A"],"titleCorner":"top-left","canvas":"round"}"#,
+         "canvas must be one of: landscape, portrait, square."),
+        (#"{"order":["A"],"featured":["A"],"titleCorner":"top-left"}"#, "The plan needs a title."),
+        ("[]", "The plan must be a JSON object: {title, subtitle, canvas, printSize, order, featured, titleCorner}, "
+            + "with order and featured as arrays of Photos IDs."),
+    ])
+    func invalidPlansAreUsageErrors(plan: String, expected: String) throws {
+        let work = try Work()
+        try work.write("inputs.json", exportList)
+        try work.write("plan.json", plan)
+        let line = "--output c.jpg --plan plan.json --inputs inputs.json"
+        #expect(message { _ = try work.parse(line) } == "Invalid --plan file plan.json: \(expected)")
+        #expect(throws: UsageError.self) { _ = try work.parse(line) }
+    }
+
+    @Test(arguments: [
+        ("--output collage.jpg --frame wide", "Unknown option --frame for compose-collage. Run compose-collage --help for usage."),
+        ("--output --plan p.json", "Give a value after --output."),
+        ("--output collage.jpg --plan", "Give a value after --plan."),
+        ("--output collage.jpg --plan a --plan b", "Give --plan only once."),
+        ("--plan plan.json", "Give an --output path ending in .jpg or .pdf."),
+        ("--output collage.png", "The --output path must end in .jpg, .jpeg, or .pdf."),
+        ("--output collage.jpg --layout hero --plan plan.json",
+         "--layout was removed: compose-collage has one layout, arranged by the --plan file."),
+        ("--output collage.jpg --background white",
+         "--background was removed: every collage is drawn on a warm off-white background."),
+        ("--output collage.jpg a.jpg",
+         "compose-collage takes its photos from --plan and --inputs, not as arguments: a.jpg."),
+        ("--output collage.jpg --inputs inputs.json", "Give a --plan file and the --inputs list of files for its photos."),
+        ("--output collage.jpg --plan plan.json", "Give a --plan file and the --inputs list of files for its photos."),
+        ("--output collage.jpg --plan missing.json --inputs inputs.json", "Could not read the --plan file missing.json."),
+        ("--output collage.jpg --plan plan.json --inputs missing.json", "Could not read the --inputs file missing.json."),
+        ("--output collage.jpg --plan plan.json --inputs inputs.json --canvas round",
+         "--canvas must be one of: landscape, portrait, square."),
+        ("--output collage.pdf --manifest m.json --plan plan.json",
+         "--manifest already records the photos and plan; give only --output with it."),
     ])
     func rejectsInvalidCommandLines(line: String, expected: String) throws {
         let work = try Work()
+        try work.write("inputs.json", exportList)
+        try work.plan(["A"], featured: ["A"])
         #expect(message { _ = try work.parse(line) } == expected)
         #expect(throws: UsageError.self) { _ = try work.parse(line) }
     }
@@ -71,31 +158,49 @@ private final class Work {
         guard case .version = try work.parse("--version") else { Issue.record("expected version"); return }
         #expect(ComposeInvocation.versionText == "compose-collage \(PhotoCollage.version)")
         #expect(PhotosInvocation.versionText == "photos \(PhotoCollage.version)")
+        #expect(ComposeInvocation.usage.contains("--plan <plan.json>"))
+        #expect(!ComposeInvocation.usage.contains("--layout") && !ComposeInvocation.usage.contains("--background"))
     }
 
-    @Test func eachOutputGetsItsOwnManifestSoAPDFKeepsTheJPEGsManifest() throws {
+    @Test func theManifestRecordsThePlanAndAPDFReRendersTheSameArrangement() throws {
         let work = try Work()
-        let jpeg = try work.request("--output collage.jpg --layout hero a.jpg").run()
+        try work.write("inputs.json", #"[{"id":"A","path":"a.jpg"},{"id":"B","path":"broken.jpg"}]"#)
+        try work.plan(["B", "A"], featured: ["A"])
+        let jpeg = try work.request("--output collage.jpg --plan plan.json --inputs inputs.json").run()
         #expect(jpeg.manifest == work.file("collage.jpg.manifest.json").standardizedFileURL)
 
-        let pdf = try work.request("--output collage.pdf --manifest collage.jpg.manifest.json").run()
-        #expect(pdf.manifest == work.file("collage.pdf.manifest.json").standardizedFileURL)
+        let recorded = try CollageManifest.read(from: jpeg.manifest)
+        #expect(recorded.version == 2)
+        #expect(recorded.format == .jpeg)
+        #expect(recorded.photos == [CollagePhoto(file: work.file("a.jpg").standardizedFileURL.path, photoID: "A")])
+        #expect(recorded.plan.title == "Spring" && recorded.plan.featured == ["A"] && recorded.plan.order == ["B", "A"])
 
-        #expect(try CollageManifest.read(from: jpeg.manifest).format == .jpeg)
-        #expect(try CollageManifest.read(from: pdf.manifest).format == .pdf)
-        #expect(try CollageManifest.read(from: pdf.manifest).settings.layout == .hero)
+        let request = try work.request("--output collage.pdf --manifest collage.jpg.manifest.json")
+        #expect(request.photos == recorded.photos && request.plan == recorded.plan)
+        let pdf = try request.run()
+        #expect(pdf.manifest == work.file("collage.pdf.manifest.json").standardizedFileURL)
+        // Re-rendering lays out only the photos the first render used, so nothing is missing.
+        #expect(pdf.failure == nil)
+        let reread = try CollageManifest.read(from: pdf.manifest)
+        #expect(reread.format == .pdf)
+        #expect(reread.photos == recorded.photos && reread.plan == recorded.plan)
     }
 
     @Test func aCompleteCollageIsNoFailure() throws {
         let work = try Work()
-        let result = try work.request("--output collage.jpg a.jpg").run()
+        try work.write("inputs.json", exportList)
+        try work.plan(["A"], featured: ["A"])
+        let result = try work.request("--output collage.jpg --plan plan.json --inputs inputs.json").run()
         #expect(result.failure == nil)
         #expect(result.used == 1)
+        #expect(result.width == 1800 && result.height == 1200)
     }
 
     @Test func skippedPhotosExitWithFourAfterWritingTheCollage() throws {
         let work = try Work()
-        let result = try work.request("--output collage.jpg a.jpg broken.jpg").run()
+        try work.write("inputs.json", #"[{"id":"A","path":"a.jpg"},{"id":"B","path":"broken.jpg"}]"#)
+        try work.plan(["A", "B"], featured: ["A"])
+        let result = try work.request("--output collage.jpg --plan plan.json --inputs inputs.json").run()
         #expect(FileManager.default.fileExists(atPath: result.output.path))
         #expect(result.skipped == [work.file("broken.jpg").standardizedFileURL.path])
         #expect(result.failure == PhotosFailure(
@@ -103,18 +208,18 @@ private final class Work {
             exitCode: 4))
     }
 
-    @Test func photosThatWereNotExportedExitWithFour() throws {
+    @Test func planPhotosWithNoFileInTheInputsAreNotExportedAndExitWithFour() throws {
         let work = try Work()
-        try Data(#"[{"id":"A","path":"a.jpg"},{"id":"B","error":"timed_out","message":"..."}]"#.utf8)
-            .write(to: work.file("inputs.json"))
-        let request = try work.request("--output collage.jpg --inputs inputs.json")
-        // Paths inside the list are relative to the working folder, like the command line's.
+        try work.write("inputs.json", exportList)
+        // B failed to export; C is not in the list at all.
+        try work.plan(["A", "B", "C"], featured: ["B"])
+        let request = try work.request("--output collage.jpg --plan plan.json --inputs inputs.json")
         #expect(request.photos == [CollagePhoto(file: work.file("a.jpg").standardizedFileURL.path, photoID: "A")])
         let result = try request.run()
-        #expect(result.notExported == ["B"])
+        #expect(result.notExported == ["B", "C"])
         #expect(result.failure?.exitCode == 4)
         let json = try result.json()
-        #expect(json.contains(#""notExported":["B"]"#))
+        #expect(json.contains(#""notExported":["B","C"]"#))
         #expect(json.contains(#""status":"ok""#))
     }
 }

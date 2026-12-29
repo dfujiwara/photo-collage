@@ -60,44 +60,93 @@ private struct Pixels {
         bytes = buffer
     }
 
-    enum Color { case red, blue, white, other }
+    enum Color { case red, blue, white, paper, other }
 
     func color(x: Int, y: Int) -> Color {
         let i = (y * width + x) * 4
         let (r, g, b) = (Int(bytes[i]), Int(bytes[i + 1]), Int(bytes[i + 2]))
         if r > 200 && g < 60 && b < 60 { return .red }
         if b > 200 && r < 60 && g < 60 { return .blue }
-        if r > 230 && g > 230 && b > 230 { return .white }
+        if r > 250 && g > 250 && b > 250 { return .white }
+        // The warm off-white background: light, with less blue than red.
+        if r > 235 && g > 225 && b > 210 && r - b > 10 { return .paper }
         return .other
     }
 }
 
-private let portrait6x4 = CollageSettings(layout: .grid, canvas: .portrait, printSize: .size6x4, background: .white)
+private let portrait6x4 = LayoutPlan(title: "T", canvas: .portrait, printSize: .size6x4, order: ["A"], featured: ["A"],
+                                     titleCorner: .bottomLeft)
+
+/// The layout `render` uses for photos of the given upright aspect ratios, on a plan's canvas.
+private func layout(_ aspects: [CGFloat], featured: Int, plan: LayoutPlan) -> CollageLayout {
+    let pixels = plan.settings.pixelSize
+    return Collage.layout(aspects.enumerated().map { LayoutPhoto(aspectRatio: $1, featured: $0 < featured) },
+                          canvas: CGSize(width: pixels.width, height: pixels.height), titleCorner: plan.titleCorner)
+}
+
+/// Samples a rectangle (Core Graphics coordinates) on a lattice, inset from its edges.
+private func samples(_ rect: CGRect, in pixels: Pixels, inset: CGFloat = 6, step: Int = 15) -> [Pixels.Color] {
+    let inner = rect.insetBy(dx: inset, dy: inset)
+    var colors: [Pixels.Color] = []
+    for y in stride(from: Int(inner.minY), to: Int(inner.maxY), by: step) {
+        for x in stride(from: Int(inner.minX), to: Int(inner.maxX), by: step) {
+            colors.append(pixels.color(x: x, y: pixels.height - 1 - y))
+        }
+    }
+    return colors
+}
 
 @Suite struct CollageRenderTests {
     @Test func rotatedInputRendersUpright() throws {
         let fixtures = try Fixtures()
         // Orientation 6 means "rotate 90° clockwise to view": the stored left (red) half is the top.
-        let photo = CollagePhoto(file: try fixtures.photo("rotated.jpg", orientation: 6).path)
+        let photo = CollagePhoto(file: try fixtures.photo("rotated.jpg", orientation: 6).path, photoID: "A")
 
-        let result = try Collage.render([photo], settings: portrait6x4)
+        let result = try Collage.render([photo], plan: portrait6x4)
         let pixels = try Pixels(jpeg: result.data)
 
         #expect(pixels.width == 1200 && pixels.height == 1800)
-        #expect(pixels.color(x: 600, y: 400) == .red)
-        #expect(pixels.color(x: 600, y: 1400) == .blue)
-        // Upright, the photo is tall (1:2), so it is pillarboxed in the white background.
-        #expect(pixels.color(x: 60, y: 900) == .white)
+        let frame = layout([0.5], featured: 1, plan: portrait6x4).photos[0].frame
+        let top = pixels.height - Int(frame.maxY) + 20, bottom = pixels.height - Int(frame.minY) - 20
+        #expect(pixels.color(x: Int(frame.midX), y: top) == .red)
+        #expect(pixels.color(x: Int(frame.midX), y: bottom) == .blue)
+    }
+
+    @Test func photosFillTheirFramesWithNoLetterboxOnOffWhitePaper() throws {
+        let fixtures = try Fixtures()
+        // Wide 2:1 photos and tall 1:2 ones (orientation 6), featured and not.
+        let photos = try (0..<5).map {
+            CollagePhoto(file: try fixtures.photo("p\($0).jpg", orientation: $0 % 2 == 0 ? 1 : 6).path, photoID: "P\($0)")
+        }
+        let plan = LayoutPlan(title: "T", canvas: .landscape, printSize: .size6x4, order: photos.map { $0.photoID! },
+                              featured: ["P0", "P1"], titleCorner: .topRight)
+
+        let pixels = try Pixels(jpeg: Collage.render(photos, plan: plan).data)
+
+        let arrangement = layout([2, 0.5, 2, 0.5, 2], featured: 2, plan: plan)
+        for (index, placement) in arrangement.photos.enumerated() {
+            let colors = samples(placement.frame, in: pixels)
+            // A letterbox would show the paper (or white) inside the frame.
+            #expect(!colors.contains(.paper) && !colors.contains(.white), "photo \(index) is letterboxed")
+            #expect(colors.contains(.red) && colors.contains(.blue), "photo \(index) shows both halves")
+        }
+        // Featured frames are visibly larger than the others.
+        let areas = arrangement.photos.map { $0.frame.width * $0.frame.height }
+        #expect(areas[0] > 2 * areas[2] && areas[1] > 2 * areas[4])
+        // The margin is warm off-white paper and the title card is an empty white card.
+        #expect(pixels.color(x: 5, y: 5) == .paper)
+        #expect(pixels.color(x: pixels.width - 5, y: pixels.height - 5) == .paper)
+        #expect(samples(arrangement.titleCard, in: pixels).allSatisfy { $0 == .white })
     }
 
     @Test func outputCarriesNoSourceMetadata() throws {
         let fixtures = try Fixtures()
-        let photo = CollagePhoto(file: try fixtures.photo("tagged.jpg", orientation: 6).path)
+        let photo = CollagePhoto(file: try fixtures.photo("tagged.jpg", orientation: 6).path, photoID: "A")
         let input = try #require(CGImageSourceCreateWithURL(URL(fileURLWithPath: photo.file) as CFURL, nil))
         let tagged = CGImageSourceCopyPropertiesAtIndex(input, 0, nil) as? [CFString: Any]
         #expect(tagged?[kCGImagePropertyGPSDictionary] != nil, "the fixture itself must carry GPS")
 
-        let jpeg = try Collage.render([photo], settings: portrait6x4).data
+        let jpeg = try Collage.render([photo], plan: portrait6x4).data
 
         let source = try #require(CGImageSourceCreateWithData(jpeg as CFData, nil))
         let properties = try #require(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
@@ -126,64 +175,30 @@ private let portrait6x4 = CollageSettings(layout: .grid, canvas: .portrait, prin
         let missing = CollagePhoto(file: fixtures.folder.appendingPathComponent("missing.jpg").path)
         let unreadable = CollagePhoto(file: broken.path, photoID: "B/L0/001")
 
-        let result = try Collage.render([unreadable, heic, missing], settings: portrait6x4)
+        let plan = LayoutPlan(title: "T", canvas: .portrait, printSize: .size6x4, order: ["B/L0/001", "A/L0/001"],
+                              featured: ["A/L0/001"], titleCorner: .bottomLeft)
+        let result = try Collage.render([unreadable, heic, missing], plan: plan)
 
         #expect(result.used == [heic])
         #expect(result.skipped == [unreadable, missing])
-        #expect(result.manifest(settings: portrait6x4).photos == [heic])
+        #expect(result.manifest(plan: plan).photos == [heic])
         let pixels = try Pixels(jpeg: result.data)
-        #expect(pixels.color(x: 600, y: 400) == .red)
-        #expect(pixels.color(x: 600, y: 1400) == .blue)
+        let frame = layout([0.5], featured: 1, plan: plan).photos[0].frame
+        #expect(pixels.color(x: Int(frame.midX), y: pixels.height - Int(frame.maxY) + 20) == .red)
+        #expect(pixels.color(x: Int(frame.midX), y: pixels.height - Int(frame.minY) - 20) == .blue)
     }
 
     @Test func failsWhenNoPhotoCanBeRead() throws {
         let fixtures = try Fixtures()
         let missing = CollagePhoto(file: fixtures.folder.appendingPathComponent("missing.jpg").path)
-        #expect(message { _ = try Collage.render([missing], settings: portrait6x4) }
+        #expect(message { _ = try Collage.render([missing], plan: portrait6x4) }
             == "None of the input photos could be read as an image. Check that the files still exist and are "
             + "HEIC or JPEG, or export the photos again.")
-    }
-
-    @Test func aFolderThatCannotBeListedSaysHowToFixIt() throws {
-        let fixtures = try Fixtures()
-        let folder = fixtures.folder.appendingPathComponent("locked", isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: folder.path)
-        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
-        #expect(message { _ = try CollagePhoto.inputs(from: [folder.path]) }
-            == "Could not list the photos in \(folder.path). Check that the folder exists and that you can read it.")
     }
 
     @Test(arguments: [RenderError.cannotDraw, .cannotEncode])
     func renderFailuresSayWhatToTry(error: RenderError) {
         #expect(error.localizedDescription.hasSuffix(
             "Close other apps or choose a smaller --print-size, then try again."))
-    }
-
-    @Test func foldersExpandToTheirHEICAndJPEGFilesInNameOrder() throws {
-        let fixtures = try Fixtures()
-        let folder = fixtures.folder.appendingPathComponent("export", isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        for name in ["IMG_10.jpg", "IMG_2.HEIC", "notes.txt", ".hidden.jpg", "IMG_3.jpeg"] {
-            try Data().write(to: folder.appendingPathComponent(name))
-        }
-        let single = try fixtures.photo("single.jpg")
-
-        let photos = try CollagePhoto.inputs(from: [single.path, folder.path])
-
-        #expect(photos.map { URL(fileURLWithPath: $0.file).lastPathComponent }
-            == ["single.jpg", "IMG_2.HEIC", "IMG_3.jpeg", "IMG_10.jpg"])
-        #expect(photos.allSatisfy { $0.photoID == nil })
-    }
-
-    @Test func inputsThatAreNeitherImagesNorFoldersAreRejected() throws {
-        let fixtures = try Fixtures()
-        let text = fixtures.folder.appendingPathComponent("notes.txt")
-        try Data().write(to: text)
-        let missing = fixtures.folder.appendingPathComponent("gone.jpg").path
-        #expect(message { _ = try CollagePhoto.inputs(from: [text.path]) }
-            == "\(text.path) is not a HEIC or JPEG file or a folder.")
-        #expect(message { _ = try CollagePhoto.inputs(from: [missing]) }
-            == "\(missing) is not a HEIC or JPEG file or a folder.")
     }
 }
