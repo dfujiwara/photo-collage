@@ -48,7 +48,7 @@ public struct CollageLayout: Equatable, Sendable {
 extension Collage {
     /// Arranges photos on a canvas of any size: the geometry is proportional to the canvas, so a
     /// small draft and the full-size collage have the same arrangement. Featured photos form a
-    /// cluster, untilted and borderless. The others are white-bordered prints, each slightly tilted,
+    /// cluster of thinly bordered prints, barely tilted. The others are white-bordered prints, each tilted 3-8 degrees,
     /// laid in one ring around two or three sides of the cluster and tucked over its edges and over
     /// each other; the title card is a piece of that ring in the chosen corner, no print covers it,
     /// and the prints follow the ring clockwise from it. The more prints, the smaller they get and the
@@ -68,24 +68,39 @@ extension Collage {
         var random = SeededRandom(seed: seed)
         let ring = Ring(prints: small.count, in: bounds, gap: gap, corner: titleCorner, seed: seed, random: &random)
 
-        var frames = [CGRect](repeating: .zero, count: photos.count)
-        for (index, frame) in zip(featured, featuredFrames(featured.count, in: ring.cluster, gap: gap)) {
-            frames[index] = frame
-        }
-        let smallestFeatured = featured.map { frames[$0].width * frames[$0].height }.min() ?? 0
-        // Each print's own cell, kept well under the featured frames' size.
-        let cells = ring.cells.map { $0.shrunk(toArea: 0.8 * smallestFeatured) }
-
-        let border = unit * 22
+        let (printBorder, featuredBorder) = (unit * 22, unit * 12)
         func placement(_ index: Int, frame: CGRect, rotation: CGFloat) -> PhotoPlacement {
-            let edge = featured.contains(index) ? 0 : border
+            let edge = featured.contains(index) ? featuredBorder : printBorder
             return PhotoPlacement(frame: frame, rotation: rotation,
                                   crop: fillCrop(aspectRatio: photos[index].aspectRatio,
                                                  frame: frame.insetBy(dx: edge, dy: edge).size,
                                                  subject: photos[index].subject),
                                   zIndex: 0, border: edge)
         }
-        var placements = photos.indices.map { placement($0, frame: frames[$0], rotation: 0) }
+
+        // The featured cluster: the first arrangement in which no featured photo covers a face of
+        // one drawn before it. Each photo tilts within half a gap of its frame, so it stays on the
+        // canvas and off the title card.
+        let tilts = featured.map { _ in featuredTilt(random: &random) }
+        var placements = photos.indices.map { placement($0, frame: .zero, rotation: 0) }
+        for arrangement in featuredFrames(featured.count, in: ring.cluster, gap: gap) {
+            let cluster = zip(featured, zip(arrangement, tilts)).map { index, frameAndTilt in
+                placement(index, frame: frameAndTilt.0.shrunk(toHoldTilt: frameAndTilt.1, slack: gap / 2),
+                          rotation: frameAndTilt.1)
+            }
+            let clear = cluster.indices.allSatisfy { later in
+                let outline = Self.outline(of: cluster[later])
+                return (0..<later).allSatisfy { earlier in
+                    !faceBoxes(photos[featured[earlier]].faces, in: cluster[earlier]).contains(where: outline.intersects)
+                }
+            }
+            for (index, featuredPlacement) in zip(featured, cluster) { placements[index] = featuredPlacement }
+            if clear { break }
+        }
+        let smallestFeatured = featured.map { placements[$0].frame.width * placements[$0].frame.height }.min() ?? 0
+        // Each print's own cell, kept well under the featured frames' size.
+        let cells = ring.cells.map { $0.shrunk(toArea: 0.8 * smallestFeatured) }
+
         // Faces already on the canvas, which no print placed after them may cover.
         var covered = featured.flatMap { faceBoxes(photos[$0].faces, in: placements[$0]) }
         let scatter = Scatter(canvas: CGRect(origin: .zero, size: canvas), clearance: gap / 2, titleCard: ring.titleCard,
@@ -110,10 +125,20 @@ extension Collage {
         return CollageLayout(photos: placements, titleCard: ring.titleCard)
     }
 
-    /// The tilt of the print at this position around the ring, clockwise from the title card.
+    /// The tilt of the print at this position around the ring, clockwise from the title card: 3-8
+    /// degrees by a seeded amount, leaning the other way from its neighbours so the page doesn't lean.
+    /// Every other print, from the first, tilts at least 5 degrees, so the prints average at least 4.
     private static func printTilt(at position: Int, random: inout SeededRandom) -> CGFloat {
-        let minTilt: CGFloat = 1.5 * .pi / 180, maxTilt: CGFloat = 4.5 * .pi / 180
-        return (minTilt + (maxTilt - minTilt) * random.unit()) * (random.unit() < 0.5 ? -1 : 1)
+        let degree = CGFloat.pi / 180
+        let even = position.isMultiple(of: 2)
+        let minTilt = (even ? 5 : 3) * degree, maxTilt = 8 * degree
+        return (minTilt + (maxTilt - minTilt) * random.unit()) * (even ? 1 : -1)
+    }
+
+    /// The tilt of a featured photo: a seeded 0-1.5 degrees either way, so it stays a calm anchor.
+    private static func featuredTilt(random: inout SeededRandom) -> CGFloat {
+        let maxTilt: CGFloat = 1.5 * .pi / 180
+        return maxTilt * (random.unit() * 2 - 1)
     }
 
     /// The photos drawn large: those flagged featured, or the first when none is; with 1-3 photos,
@@ -188,20 +213,50 @@ extension Collage {
         return CGRect(x: 0, y: start(height, around: centre.y), width: 1, height: height)
     }
 
-    /// One frame for one featured photo; two split the area along its long side; with three, the
-    /// first takes half and the other two share the other half.
-    private static func featuredFrames(_ count: Int, in area: CGRect, gap: CGFloat) -> [CGRect] {
-        guard count > 1 else { return [area] }
+    /// Arrangements of the featured photos in the cluster area, the preferred first. One photo takes
+    /// the area. Two split it along its long side, and three give the first half and split the other
+    /// half for the other two. The first arrangement overlaps neighbours a little, staggered so each
+    /// overlap sits at their corners; the second staggers them the other way; the last, always
+    /// usable, sets them a gap apart.
+    private static func featuredFrames(_ count: Int, in area: CGRect, gap: CGFloat) -> [[CGRect]] {
+        guard count > 1 else { return [[area]] }
         let wide = area.width >= area.height
-        let edge: CGRectEdge = wide ? .minXEdge : .maxYEdge
-        let half = ((wide ? area.width : area.height) - gap) / 2
-        let first = area.divided(atDistance: half, from: edge).slice
-        let second = area.divided(atDistance: half + gap, from: edge).remainder
-        guard count > 2 else { return [first, second] }
-        let otherEdge: CGRectEdge = wide ? .maxYEdge : .minXEdge
-        let quarter = ((wide ? second.height : second.width) - gap) / 2
-        return [first, second.divided(atDistance: quarter, from: otherEdge).slice,
-                second.divided(atDistance: quarter + gap, from: otherEdge).remainder]
+        // How much of its length each photo gives up, across the split, so the overlaps fall at corners.
+        let stagger: CGFloat = 0.25
+        // Each split overlaps its two parts by 8% of a part's length, or sets them `gap` apart.
+        func split(_ area: CGRect, overlapping: Bool) -> [CGRect] {
+            func spacing(_ length: CGFloat) -> CGFloat { overlapping ? -0.08 * length / 2 : gap }
+            let edge: CGRectEdge = wide ? .minXEdge : .maxYEdge
+            let length = wide ? area.width : area.height
+            let half = (length - spacing(length)) / 2
+            let first = area.divided(atDistance: half, from: edge).slice
+            let second = area.divided(atDistance: half + spacing(length), from: edge).remainder
+            guard count > 2 else { return [first, second] }
+            let otherEdge: CGRectEdge = wide ? .maxYEdge : .minXEdge
+            let otherLength = wide ? second.height : second.width
+            let quarter = (otherLength - spacing(otherLength)) / 2
+            return [first, second.divided(atDistance: quarter, from: otherEdge).slice,
+                    second.divided(atDistance: quarter + spacing(otherLength), from: otherEdge).remainder]
+        }
+        // Trims a frame across its split to (1 - stagger) of its length, kept at the high or low end.
+        func trim(_ frame: CGRect, across: Bool, high: Bool) -> CGRect {
+            // Across the split of two photos is the other axis from the long side.
+            let alongX = across != wide
+            let cut = (alongX ? frame.width : frame.height) * stagger
+            let edge: CGRectEdge = alongX ? (high ? .minXEdge : .maxXEdge) : (high ? .minYEdge : .maxYEdge)
+            return frame.divided(atDistance: cut, from: edge).remainder
+        }
+        func staggered(flipped: Bool) -> [CGRect] {
+            let frames = split(area, overlapping: true)
+            if count == 2 {
+                return [trim(frames[0], across: true, high: !flipped), trim(frames[1], across: true, high: flipped)]
+            }
+            // The first reaches the other two at their inner corners; those two stagger against each
+            // other along the long side.
+            return [trim(frames[0], across: true, high: !flipped), frames[1],
+                    trim(frames[2], across: false, high: !(wide != flipped))]
+        }
+        return [staggered(flipped: false), staggered(flipped: true), split(area, overlapping: false)]
     }
 }
 
@@ -480,6 +535,15 @@ private struct Ring {
 }
 
 extension CGRect {
+    /// This rectangle, shrunk about its centre only as far as needed so that turned by `angle` it
+    /// lies inside the original grown by `slack` on every side.
+    fileprivate func shrunk(toHoldTilt angle: CGFloat, slack: CGFloat) -> CGRect {
+        let (c, s) = (abs(cos(angle)), abs(sin(angle)))
+        let k = Swift.min(1, (width + 2 * slack) / (width * c + height * s),
+                          (height + 2 * slack) / (width * s + height * c))
+        return insetBy(dx: width * (1 - k) / 2, dy: height * (1 - k) / 2)
+    }
+
     /// This rectangle, shrunk about its centre to at most `area`.
     fileprivate func shrunk(toArea area: CGFloat) -> CGRect {
         let current = width * height

@@ -376,25 +376,72 @@ private func inside(_ point: CGPoint, _ placement: PhotoPlacement) -> Bool {
     }
 
     @Test(arguments: canvases, 4...20)
-    func smallerPhotosAreTiltedBorderedPrintsAndFeaturedOnesAreTiltedNoMore(canvas: CGSize, count: Int) {
-        for seed in seeds {
-            let layout = Collage.layout(photos(count, featured: 3), canvas: canvas, titleCorner: .bottomLeft, seed: seed)
-            let featured = layout.photos.prefix(3), prints = layout.photos.dropFirst(3)
-            #expect(prints.allSatisfy { $0.border > 0 })
-            // A slight tilt: visible, but under 6 degrees.
-            #expect(prints.contains { $0.rotation != 0 } && prints.allSatisfy { abs($0.rotation) < 6 * .pi / 180 })
-            let steepestFeatured = featured.map { abs($0.rotation) }.max()!
-            let gentlestPrint = prints.filter { $0.rotation != 0 }.map { abs($0.rotation) }.min()!
-            #expect(steepestFeatured <= gentlestPrint)
+    func smallPrintsTiltThreeToEightDegreesAlternatingAroundTheRing(canvas: CGSize, count: Int) {
+        let degree = CGFloat.pi / 180
+        for featured in 1...3 {
+            for seed in seeds {
+                for corner in TitleCorner.allCases {
+                    let layout = Collage.layout(photos(count, featured: featured), canvas: canvas, titleCorner: corner,
+                                                seed: seed)
+                    // The prints in drawing order, which runs around the ring from the title card.
+                    let tilts = layout.photos.dropFirst(featured).sorted { $0.zIndex < $1.zIndex }.map(\.rotation)
+                    let context = "count \(count), featured \(featured), seed \(seed), \(corner): \(tilts.map { $0 / degree })"
+                    #expect(tilts.allSatisfy { abs($0) >= 3 * degree - 1e-9 && abs($0) <= 8 * degree + 1e-9 }, "\(context)")
+                    #expect(zip(tilts, tilts.dropFirst()).allSatisfy { $0 * $1 < 0 }, "\(context)")
+                    let mean = tilts.map { abs($0) }.reduce(0, +) / CGFloat(tilts.count)
+                    #expect(mean >= 4 * degree, "\(context)")
+                }
+            }
+        }
+    }
+
+    @Test(arguments: canvases, 1...20)
+    func featuredPhotosAreBarelyTiltedPrintsWithAThinnerBorder(canvas: CGSize, count: Int) {
+        for featured in 1...min(3, count) {
+            for seed in seeds {
+                let layout = Collage.layout(photos(count, featured: featured), canvas: canvas, titleCorner: .bottomLeft,
+                                            seed: seed)
+                // With 1-3 photos every photo is featured.
+                let all = count <= 3 ? count : featured
+                let (anchors, prints) = (layout.photos.prefix(all), layout.photos.dropFirst(all))
+                #expect(anchors.allSatisfy { abs($0.rotation) <= 1.5 * .pi / 180 + 1e-9 }, "count \(count), seed \(seed)")
+                #expect(anchors.allSatisfy { anchor in anchor.border > 0 && prints.allSatisfy { anchor.border < $0.border } },
+                        "count \(count), seed \(seed)")
+            }
+        }
+    }
+
+    @Test(arguments: canvases, 2...20)
+    func twoOrThreeFeaturedPhotosOverlapEachOtherSlightlyAndStayTheLargest(canvas: CGSize, count: Int) {
+        for featured in 2...min(3, count) {
+            for seed in seeds {
+                for corner in TitleCorner.allCases {
+                    let layout = Collage.layout(photos(count, featured: featured), canvas: canvas, titleCorner: corner,
+                                                seed: seed)
+                    let all = count <= 3 ? count : featured
+                    let anchors = layout.photos.prefix(all).map(\.frame)
+                    let context = "count \(count), featured \(featured), seed \(seed), \(corner)"
+                    for (i, frame) in anchors.enumerated() {
+                        let shares = anchors.indices.filter { $0 != i }.map {
+                            let shared = frame.intersection(anchors[$0])
+                            return shared.isNull ? 0 : area(shared) / min(area(frame), area(anchors[$0]))
+                        }
+                        // A real overlap, but slight: at the corners, not stacked.
+                        #expect(shares.contains { $0 > 0.005 }, "featured \(i) overlaps no other, \(context)")
+                        #expect(shares.allSatisfy { $0 < 0.12 }, "featured \(i) overlaps too much \(shares), \(context)")
+                    }
+                    let smallest = anchors.map(area).min()!
+                    #expect(layout.photos.dropFirst(all).allSatisfy { area($0.frame) < smallest }, "\(context)")
+                }
+            }
         }
     }
 
     @Test(arguments: canvases, 1...3)
     func oneToThreePhotosAreAllFeaturedBesideTheTitleCard(canvas: CGSize, count: Int) {
         let layout = Collage.layout(photos(count, featured: 1), canvas: canvas, titleCorner: .topRight)
-        #expect(layout.photos.allSatisfy { $0.rotation == 0 && $0.border == 0 })
-        let frames = layout.photos.map(\.frame) + [layout.titleCard]
-        for i in frames.indices { for j in frames.indices where j > i { #expect(!frames[i].intersects(frames[j])) } }
+        #expect(layout.photos.allSatisfy { abs($0.rotation) <= 1.5 * .pi / 180 + 1e-9 && $0.border > 0 })
+        #expect(!layout.photos.contains { outline($0).intersects(layout.titleCard) })
     }
 
     @Test(arguments: canvases)
