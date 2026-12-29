@@ -145,6 +145,42 @@ private final class ReelWork {
         #expect(json.contains(#""duration":1"#))
     }
 
+    @Test func theTitleAndSubtitleShowOverTheOpeningClipThenFadeOut() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 2.5, bands: [.blue])
+        try await work.clip("b.mov", seconds: 2.5, bands: [.red])
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"}]"#)
+        try work.edit([("A", 0, 2.5), ("B", 0, 2.5)])
+        let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
+            .run().output)
+
+        // Light lettering over the first clip, in the lower part of the frame, clear of its centre.
+        let early = try await reel.lettering(at: 0.5)
+        #expect(early.count > 2_000)
+        #expect(early.top > 0.55 && early.bottom < 0.95)
+        #expect(try await reel.color(at: 0.5).matches(.blue))
+        // Faded out by three seconds in: only the clip.
+        #expect(try await reel.lettering(at: 3.2).count == 0)
+        #expect(try await reel.lettering(at: 4.5).count == 0)
+    }
+
+    @Test func aPlanWithoutASubtitleShowsTheTitleAlone() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 1, bands: [.blue])
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"}]"#)
+        try work.edit([("A", 0, 1)])
+        try work.write("untitled.json", #"{"title": "Spring", "clips": [{"id": "A", "start": 0, "end": 1}]}"#)
+        let both = try await ReelReader(work.request("--output both.mp4 --edit-from edit.json --inputs clips.json")
+            .run().output).lettering(at: 0.5)
+        let alone = try await ReelReader(work.request("--output alone.mp4 --edit-from untitled.json --inputs clips.json")
+            .run().output).lettering(at: 0.5)
+
+        #expect(alone.count > 1_000)
+        // One line of lettering instead of two: shorter, and fewer lit pixels.
+        #expect(alone.bottom - alone.top < (both.bottom - both.top) * 0.75)
+        #expect(alone.count < both.count)
+    }
+
     @Test func aClipCloseToTheCanvasShapeIsCroppedToFillItAroundItsSubject() async throws {
         let work = try ReelWork()
         // A 3:4 clip, close to the portrait canvas, in quarters: red, green, green, blue.

@@ -23,7 +23,7 @@ public struct ReelSegment: Equatable, Sendable {
 public typealias ReelFit = @Sendable (_ segment: ReelSegment, _ frame: CIImage, _ canvas: CGSize,
                                       _ subject: CGRect?) -> CIImage
 
-/// Draws over a composed canvas-sized frame, `time` seconds into the reel. The title goes here.
+/// Draws over a composed canvas-sized frame, `time` seconds into the reel: the opening title (`ReelTitle`).
 public typealias ReelOverlay = @Sendable (_ frame: CIImage, _ time: Double) -> CIImage
 
 public enum ReelFitting {

@@ -3,29 +3,45 @@ import CoreGraphics
 import CoreText
 
 extension Collage {
-    /// Sets the plan's title in the macOS system serif and the subtitle in the system sans, centred as one
-    /// block on the card. Sizes are proportional to the card, so the text looks the same at every
-    /// print size; a long title wraps between words and shrinks until the block fits inside the
-    /// card's padding. An empty subtitle leaves the title alone, centred.
+    /// Sets the plan's title on the title card in the card's dark inks.
     static func drawTitleText(for plan: LayoutPlan, in card: CGRect, context: CGContext) {
-        let (title, subtitle) = (plan.title, plan.subtitle)
-        guard card.width > 0, card.height > 0, !(title.isEmpty && subtitle.isEmpty) else { return }
-        // Lay the text out on a card of fixed size and scale it onto the real one, so point sizes,
-        // line breaks and the fonts' optical sizes are the same at every print size.
-        let scale = min(card.width, card.height) / referenceCardEdge
+        TitleLettering(title: plan.title, subtitle: plan.subtitle, titleInk: titleInk, subtitleInk: subtitleInk)
+            .draw(in: card, context: context)
+    }
+
+    private static let titleInk = RGBColor(red: 0.16, green: 0.15, blue: 0.14)
+    private static let subtitleInk = RGBColor(red: 0.33, green: 0.31, blue: 0.29)
+}
+
+/// The title card's lettering: the title in the macOS system serif and the subtitle in the system
+/// sans, centred as one block in a box. Shared by the collage's title card and the reel's opening title.
+struct TitleLettering {
+    var title: String
+    var subtitle: String
+    var titleInk: RGBColor
+    var subtitleInk: RGBColor
+
+    /// Draws the block centred in `box`. Sizes are proportional to the box, so the text looks the same
+    /// at every size; a long title wraps between words and shrinks until the block fits inside the
+    /// box's padding. An empty subtitle leaves the title alone, centred.
+    func draw(in box: CGRect, context: CGContext) {
+        guard box.width > 0, box.height > 0, !(title.isEmpty && subtitle.isEmpty) else { return }
+        // Lay the text out in a box of fixed size and scale it onto the real one, so point sizes,
+        // line breaks and the fonts' optical sizes are the same at every size.
+        let scale = min(box.width, box.height) / Self.referenceEdge
         context.saveGState()
         defer { context.restoreGState() }
-        context.translateBy(x: card.minX, y: card.minY)
+        context.translateBy(x: box.minX, y: box.minY)
         context.scaleBy(x: scale, y: scale)
-        let reference = CGRect(x: 0, y: 0, width: card.width / scale, height: card.height / scale)
-        let inner = reference.insetBy(dx: referenceCardEdge * 0.1, dy: referenceCardEdge * 0.1)
+        let reference = CGRect(x: 0, y: 0, width: box.width / scale, height: box.height / scale)
+        let inner = reference.insetBy(dx: Self.referenceEdge * 0.1, dy: Self.referenceEdge * 0.1)
 
         var titleSize = inner.height * 0.4
         var block: (title: TextBlock?, subtitle: TextBlock?, gap: CGFloat, height: CGFloat)
         repeat {
-            let titleBlock = title.isEmpty ? nil : TextBlock(title, font: serif(size: titleSize),
+            let titleBlock = title.isEmpty ? nil : TextBlock(title, font: Self.serif(size: titleSize),
                                                              color: titleInk, width: inner.width)
-            let subtitleBlock = subtitle.isEmpty ? nil : TextBlock(subtitle, font: sans(size: titleSize * 0.42),
+            let subtitleBlock = subtitle.isEmpty ? nil : TextBlock(subtitle, font: Self.sans(size: titleSize * 0.42),
                                                                    color: subtitleInk, width: inner.width)
             let gap = titleBlock != nil && subtitleBlock != nil ? titleSize * 0.3 : 0
             block = (titleBlock, subtitleBlock, gap, (titleBlock?.height ?? 0) + (subtitleBlock?.height ?? 0) + gap)
@@ -42,11 +58,8 @@ extension Collage {
         }
     }
 
-    private static let titleInk = RGBColor(red: 0.16, green: 0.15, blue: 0.14)
-    private static let subtitleInk = RGBColor(red: 0.33, green: 0.31, blue: 0.29)
-
-    /// The short edge of the card the text is laid out on before it is scaled.
-    private static let referenceCardEdge: CGFloat = 400
+    /// The short edge of the box the text is laid out in before it is scaled.
+    private static let referenceEdge: CGFloat = 400
 
     private static func serif(size: CGFloat) -> CTFont {
         let system = NSFont.systemFont(ofSize: size)
