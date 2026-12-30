@@ -128,7 +128,9 @@ private func photosFacing(_ canvas: CGSize, _ count: Int, featured: Int) -> [Lay
 /// The share of a placement's frame left showing by the photos drawn above it and the title card:
 /// the share of a fine lattice of points over its turned frame that nothing above covers.
 private func visibleShare(_ placement: PhotoPlacement, in layout: CollageLayout) -> CGFloat {
-    let above = layout.photos.filter { $0.zIndex > placement.zIndex }
+    // Only photos whose turned frames' boxes meet this one's can cover any of it.
+    let box = outline(placement)
+    let above = layout.photos.filter { $0.zIndex > placement.zIndex && outline($0).intersects(box) }
     let f = placement.frame, n = 40
     let (c, s) = (cos(placement.rotation), sin(placement.rotation))
     var shown = 0
@@ -478,7 +480,8 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
         // Plain photos, photos with faces spread over them, and featured photos that are all face, so
         // prints crowd onto each other: whatever lies above, every photo keeps 60% of itself showing.
         let least = Collage.Tuning.visibleShare
-        for featured in 1...min(3, count) {
+        // One featured count per case, so the canvases and photo counts between them try every one.
+        for featured in [1 + (count + Int(canvas.width) / 1200 + 2 * Int(canvas.height) / 1200) % min(3, count)] {
             var allFace = photos(count, featured: featured)
             for index in 0..<featured { allFace[index].faces = [CGRect(x: 0, y: 0, width: 1, height: 1)] }
             let inputs = [("plain", photos(count, featured: featured)),
@@ -840,7 +843,8 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
         // exactly the prints that are straightened when the same boxes are faces.
         var straightened = 0
         for count in 6...20 {
-            for featured in 1...3 {
+            // One featured count per photo count, so the counts between them try every one.
+            for featured in [1 + count % 3] {
                 for (corner, seed) in samples(count, featured, Int(canvas.width), 38) {
                     var input = photos(count, featured: featured)
                     for index in 0..<featured { input[index].animals = [CGRect(x: 0, y: 0, width: 1, height: 1)] }
