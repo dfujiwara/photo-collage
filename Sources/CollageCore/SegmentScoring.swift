@@ -11,12 +11,6 @@ public struct FrameScore: Equatable, Sendable {
         self.time = time
         self.score = score
     }
-
-    /// The unusable threshold: a clip whose best stretch scores below this, on average, has nothing
-    /// worth playing and is left out of the reel. 0.05 sits just above what a blank or fully blurred
-    /// frame scores (a flat grey frame comes out under it), so only clips with next to no detail
-    /// falls under it; dim or soft but watchable seconds stay in, and lose to better ones on rank.
-    public static let unusable = 0.05
 }
 
 /// Samples frames across a clip of `length` seconds and scores each moment. An unreadable clip gives
