@@ -392,7 +392,9 @@ struct ReelReader {
         try await pixels(at: seconds, rows: rows, columns: columns) { $0 < 200 && $1 < 200 && $2 < 200 }
     }
 
-    private func pixels(at seconds: Double, rows: ClosedRange<Double>, columns: ClosedRange<Double>,
+    /// How many pixels in a stretch of the frame at `seconds` match `matching`, given their red, green
+    /// and blue, and where they lie, as `lettering` gives it.
+    func pixels(at seconds: Double, rows: ClosedRange<Double>, columns: ClosedRange<Double>,
                         matching: (UInt8, UInt8, UInt8) -> Bool) async throws
         -> (count: Int, top: Double, bottom: Double) {
         let generator = AVAssetImageGenerator(asset: asset)

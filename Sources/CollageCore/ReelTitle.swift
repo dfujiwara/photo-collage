@@ -17,8 +17,7 @@ public enum ReelTitle {
     /// preview MP4 alike.
     public static func overlay(title: String, subtitle: String) -> ReelOverlay? {
         guard !(title.isEmpty && subtitle.isEmpty) else { return nil }
-        let lettering = TitleLettering(title: title, subtitle: subtitle, titleInk: .white,
-                                       subtitleInk: RGBColor(red: 0.93, green: 0.93, blue: 0.93))
+        let lettering = TitleLettering(title: title, subtitle: subtitle, titleInk: .white, subtitleInk: subtitleInk)
         let images = LetteringImages { canvas, context in
             drawBand(on: canvas, context: context)
             let short = min(canvas.width, canvas.height)
@@ -29,6 +28,9 @@ public enum ReelTitle {
         // The opening clip's segment starts the reel, so its time is the reel's.
         return images.overlay(fade: fade)
     }
+
+    /// The subtitle's light grey, a little softer than the title's white. The date labels use it too.
+    static let subtitleInk = RGBColor(red: 0.93, green: 0.93, blue: 0.93)
 
     /// The soft shadow under the lettering, sized to the frame's short edge.
     static let shadow = LetteringShadow(drop: 0.003, blur: 0.015)

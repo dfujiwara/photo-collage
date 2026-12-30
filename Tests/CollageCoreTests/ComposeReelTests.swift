@@ -334,6 +334,42 @@ final class ReelWork {
         #expect(try await reel.color(at: 3.5).matches(.red))
     }
 
+    @Test func aDateLabelIsInTheSubtitlesLightGreyNotPureWhite() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 1, bands: [.blue])
+        try await work.clip("b.mov", seconds: 2.5, bands: [.blue])
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"}]"#)
+        try work.edit([("A", 0, 1), ("B", 0, 2.5)], labels: ["B": "Dec 24"], version: 2)
+        let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
+            .run().output)
+        let corner = Self.labelCorner
+
+        // The subtitle's ink is 0.93 grey, about 237 of 255: the label's strokes are light...
+        #expect(try await reel.lettering(at: 1.8, rows: corner.rows, columns: corner.columns).count > 40)
+        // ...but none of them are pure white, as the title's are.
+        let white = try await reel.pixels(at: 1.8, rows: corner.rows, columns: corner.columns) {
+            $0 > 248 && $1 > 248 && $2 > 248
+        }
+        #expect(white.count == 0, "\(white)")
+    }
+
+    @Test func aDateLabelsCapitalsAreAbout8PixelsTallAt1080() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 1, bands: [.blue])
+        try await work.clip("b.mov", seconds: 2.5, bands: [.blue])
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"}]"#)
+        try work.edit([("A", 0, 1), ("B", 0, 2.5)], labels: ["B": "Dec 24"], version: 2)
+        let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
+            .run().output)
+        let corner = Self.labelCorner
+
+        // "Dec 24" has no descenders, so its light strokes span the capitals' height: an 11.7 pt font,
+        // 1.08% of the 1080 px short edge, has capitals about 8 px tall. The frame is 1920 px tall.
+        let label = try await reel.lettering(at: 1.8, rows: corner.rows, columns: corner.columns)
+        let tall = (label.bottom - label.top) * 1920
+        #expect((7...10).contains(tall), "\(tall)")
+    }
+
     @Test func aDateLabelHoldsThenIsGoneByOneAndThreeQuarterSecondsIntoItsClip() async throws {
         let work = try ReelWork()
         try await work.clip("a.mov", seconds: 1, bands: [.blue])

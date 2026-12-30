@@ -1,10 +1,10 @@
-import AppKit
 import CoreGraphics
 import CoreText
+import Foundation
 
 /// A date label: the short label giving a clip's date or month, drawn over that clip as written in the
-/// edit file. Small light lettering with the title's soft shadow and no band, in the lower-left corner
-/// of the frame, below the title's place. It fades in over the first quarter second of its clip,
+/// edit file. Small lettering in the subtitle's font and light grey, with the title's soft shadow and
+/// no band, in the lower-left corner of the frame, below the title's place. It fades in over the first quarter second of its clip,
 /// holds, and is gone by 1.75 s, or sooner over a shorter segment, so it is gone before the clip ends.
 public enum ReelDateLabel {
     /// The label's fade: in by 0.25 s into its clip, out from 1.25 s, gone by 1.75 s, over a segment
@@ -32,10 +32,10 @@ public enum ReelDateLabel {
 
     private static func draw(_ label: String, on canvas: CGSize, context: CGContext) {
         let short = min(canvas.width, canvas.height)
-        let font = NSFont.systemFont(ofSize: short * size, weight: .medium) as CTFont
+        // The title's subtitle's font and ink.
         let text = NSAttributedString(string: label, attributes: [
-            .init(kCTFontAttributeName as String): font,
-            .init(kCTForegroundColorAttributeName as String): CGColor(gray: 1, alpha: 1),
+            .init(kCTFontAttributeName as String): TitleLettering.sans(size: short * size),
+            .init(kCTForegroundColorAttributeName as String): ReelTitle.subtitleInk.cgColor,
         ])
         let line = CTLineCreateWithAttributedString(text)
         var descent: CGFloat = 0
