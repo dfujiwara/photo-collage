@@ -12,16 +12,16 @@ public enum Watchdog {
     /// Handed to the request: call `progress()` whenever it makes headway and `finish(_:)` once
     /// it is done. Calls after the first `finish`, or after a timeout, are ignored. Thread-safe.
     public final class Request<Value: Sendable>: @unchecked Sendable {
-        private let lock = NSLock()
+        /// Guards the state below, and wakes the watcher when the request settles.
+        private let condition = NSCondition()
         private var continuation: CheckedContinuation<Outcome<Value>, Never>?
         private var resolved = false
         private var lastActivity = ContinuousClock.now
-        private var watcher: Task<Void, Never>?
 
         fileprivate init() {}
 
         public func progress() {
-            lock.withLock { lastActivity = .now }
+            condition.withLock { lastActivity = .now }
         }
 
         public func finish(_ value: Value) {
@@ -29,32 +29,34 @@ public enum Watchdog {
         }
 
         fileprivate func attach(_ continuation: CheckedContinuation<Outcome<Value>, Never>) {
-            lock.withLock { self.continuation = continuation }
+            condition.withLock { self.continuation = continuation }
         }
 
-        fileprivate func watch(_ task: Task<Void, Never>) {
-            let finished = lock.withLock {
-                watcher = task
-                return resolved
+        /// Waits, on the calling thread, until the request settles or has been idle for `idleTimeout`;
+        /// in that case settles it as timed out and calls `cancel`.
+        fileprivate func watch(idleTimeout: Duration, cancel: () -> Void) {
+            condition.lock()
+            while !resolved {
+                let deadline = lastActivity + idleTimeout
+                let left = ContinuousClock.now.duration(to: deadline)
+                if left <= .zero { break }
+                let seconds = Double(left.components.seconds) + Double(left.components.attoseconds) * 1e-18
+                _ = condition.wait(until: Date(timeIntervalSinceNow: seconds))
             }
-            if finished { task.cancel() }
-        }
-
-        fileprivate var idleSince: ContinuousClock.Instant? {
-            lock.withLock { resolved ? nil : lastActivity }
+            condition.unlock()
+            if resolve(.timedOut) { cancel() }
         }
 
         /// Settles the outcome once; returns false if it was already settled.
         fileprivate func resolve(_ outcome: Outcome<Value>) -> Bool {
-            let (continuation, watcher): (CheckedContinuation<Outcome<Value>, Never>?, Task<Void, Never>?)
-            (continuation, watcher) = lock.withLock {
-                guard !resolved else { return (nil, nil) }
+            let continuation: CheckedContinuation<Outcome<Value>, Never>? = condition.withLock {
+                guard !resolved else { return nil }
                 resolved = true
+                condition.broadcast()
                 defer { self.continuation = nil }
-                return (self.continuation, self.watcher)
+                return self.continuation
             }
             guard let continuation else { return false }
-            watcher?.cancel()
             continuation.resume(returning: outcome)
             return true
         }
@@ -62,6 +64,8 @@ public enum Watchdog {
 
     /// Starts the request with `start`, which returns how to cancel it. Returns the request's
     /// value, or `.timedOut` (after calling the cancel function) once it has been idle too long.
+    /// The idle time is kept on a thread of the watchdog's own, not the shared concurrency pool, so
+    /// a process busy with other work still cancels a stuck request on time.
     public static func run<Value: Sendable>(
         idleTimeout: Duration, start: (Request<Value>) -> @Sendable () -> Void
     ) async -> Outcome<Value> {
@@ -69,20 +73,7 @@ public enum Watchdog {
         return await withCheckedContinuation { continuation in
             request.attach(continuation)
             let cancel = start(request)
-            request.watch(Task {
-                while let idleSince = request.idleSince {
-                    let deadline = idleSince + idleTimeout
-                    if ContinuousClock.now >= deadline {
-                        if request.resolve(.timedOut) { cancel() }
-                        return
-                    }
-                    do {
-                        try await Task.sleep(until: deadline, clock: .continuous)
-                    } catch {
-                        return
-                    }
-                }
-            })
+            Thread.detachNewThread { request.watch(idleTimeout: idleTimeout, cancel: cancel) }
         }
     }
 }
