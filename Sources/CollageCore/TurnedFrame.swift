@@ -35,13 +35,25 @@ struct TurnedFrame {
         return CGRect(x: centre.x - x, y: centre.y - y, width: 2 * x, height: 2 * y)
     }
 
+    /// How far down and up `other`'s corners reach from the centre, along this frame's height.
+    func heightExtent(of other: TurnedFrame) -> (low: CGFloat, high: CGFloat) {
+        var (low, high) = (CGFloat.infinity, -CGFloat.infinity)
+        for p in other.corners {
+            let v = -(p.x - centre.x) * sine + (p.y - centre.y) * cosine
+            (low, high) = (min(low, v), max(high, v))
+        }
+        return (low, high)
+    }
+
     /// The axis-aligned box round these points, each turned with the frame about its centre.
     func outline(of points: [CGPoint]) -> CGRect {
-        var box = CGRect.null
+        var (lowX, highX, lowY, highY) = (CGFloat.infinity, -CGFloat.infinity, CGFloat.infinity, -CGFloat.infinity)
         for p in points {
-            box = box.union(CGRect(origin: point(p.x - centre.x, p.y - centre.y), size: .zero))
+            let turned = point(p.x - centre.x, p.y - centre.y)
+            (lowX, highX) = (min(lowX, turned.x), max(highX, turned.x))
+            (lowY, highY) = (min(lowY, turned.y), max(highY, turned.y))
         }
-        return box
+        return CGRect(x: lowX, y: lowY, width: highX - lowX, height: highY - lowY)
     }
 
     /// The stretch of the line `start + t * direction` (t within `limit`) inside the turned frame, as
@@ -107,7 +119,7 @@ struct Showing {
     /// Marks what `above`, drawn over the photo, covers.
     mutating func cover(_ above: TurnedFrame) {
         guard outline.intersects(above.outline) else { return }
-        for j in covered.indices {
+        for j in lines(meeting: above) {
             guard let span = stretch(of: above, on: j) else { continue }
             hidden += uncovered(span, on: j)
             covered[j] = Self.joined(covered[j], span)
@@ -118,10 +130,21 @@ struct Showing {
     func buried(by above: TurnedFrame, share: CGFloat = Collage.Tuning.visibleShare) -> Bool {
         guard outline.intersects(above.outline) else { return false }
         var more: CGFloat = 0
-        for j in covered.indices {
+        for j in lines(meeting: above) {
             if let span = stretch(of: above, on: j) { more += uncovered(span, on: j) }
         }
         return more > 0 && hidden + more > (1 - share) * total
+    }
+
+    /// The lines that may cross `piece`: those between its lowest and highest corner, seen up this
+    /// photo's height. The others miss it, so they need no span.
+    private func lines(meeting piece: TurnedFrame) -> Range<Int> {
+        let (low, high) = frame.heightExtent(of: piece)
+        let height = 2 * frame.halfHeight, n = CGFloat(Self.lines)
+        // Line j lies at ((j + 0.5) / n - 0.5) * height up from the centre.
+        let first = max(0, Int(((low / height + 0.5) * n - 0.5).rounded(.down)))
+        let last = min(Self.lines - 1, Int(((high / height + 0.5) * n - 0.5).rounded(.up)))
+        return first <= last ? first..<(last + 1) : 0..<0
     }
 
     private func stretch(of piece: TurnedFrame, on line: Int) -> Span? {
