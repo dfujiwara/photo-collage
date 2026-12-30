@@ -77,8 +77,14 @@ public struct Candidate: Encodable {
         self.duration = duration
     }
 
-    /// A Live Photo's still and its motion share an ID, so an ID and a kind together name one candidate.
-    var key: String { "\(kind.rawValue):\(id)" }
+    /// What names one candidate: a Live Photo's still and its motion share a Photos ID, so it takes
+    /// the ID and the kind together.
+    struct Key: Hashable {
+        let id: String
+        let kind: MediaKind
+    }
+
+    var key: Key { Key(id: id, kind: kind) }
 
     public static func byDate(_ lhs: Candidate, _ rhs: Candidate) -> Bool {
         if lhs.date != rhs.date { return lhs.date < rhs.date }
@@ -95,7 +101,7 @@ public enum CandidatePool {
         guard limit > 0 else { return [] }
         let width = window.endExclusive.timeIntervalSince(window.start) / Double(limit)
         var buckets = Array(repeating: [Candidate](), count: limit)
-        var seen = Set<String>()
+        var seen = Set<Candidate.Key>()
         for candidate in candidates where window.contains(candidate.date) {
             guard seen.insert(candidate.key).inserted else { continue }
             let offset = candidate.date.timeIntervalSince(window.start)
