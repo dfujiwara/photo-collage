@@ -21,18 +21,39 @@ struct RGB: Equatable {
     }
 }
 
+/// How a clip's video track says its stored frames are turned to play upright: the preferred transform
+/// a camera records when held sideways or upside down, in the track's top-left coordinates.
+enum Rotation {
+    case none, quarter, half, threeQuarters
+
+    /// The transform for stored frames `width` by `height` pixels, turning them clockwise by 90°,
+    /// 180° or 270°.
+    func transform(width: Int, height: Int) -> CGAffineTransform {
+        let (w, h) = (CGFloat(width), CGFloat(height))
+        switch self {
+        case .none: return .identity
+        case .quarter: return CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: h, ty: 0)
+        case .half: return CGAffineTransform(a: -1, b: 0, c: 0, d: -1, tx: w, ty: h)
+        case .threeQuarters: return CGAffineTransform(a: 0, b: -1, c: 1, d: 0, tx: 0, ty: w)
+        }
+    }
+}
+
 /// Writes small H.264 clips for tests: solid colours (or vertical bands of colour, left to right),
 /// optionally with a steady sine tone as AAC audio. `scenes` changes the colours from each one's
-/// time in seconds on.
+/// time in seconds on. `top` paints the top quarter of the stored frame over the bands, as a marker
+/// of which way up it is; `rotation` is the preferred transform the clip plays upright by.
 enum SyntheticClip {
     static func write(to url: URL, width: Int, height: Int, seconds: Double, bands: [RGB],
-                      scenes: [(from: Double, bands: [RGB])] = [], tone: Bool = true, fps: Int32 = 30) async throws {
+                      scenes: [(from: Double, bands: [RGB])] = [], top: RGB? = nil, rotation: Rotation = .none,
+                      tone: Bool = true, fps: Int32 = 30) async throws {
         try? FileManager.default.removeItem(at: url)
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
         let video = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
         ])
         video.expectsMediaDataInRealTime = false
+        video.transform = rotation.transform(width: width, height: height)
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: video, sourcePixelBufferAttributes: [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
             kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height,
@@ -54,8 +75,10 @@ enum SyntheticClip {
 
         // Feed each input from its own queue whenever it is ready, so neither stalls the other.
         let frames = Int((seconds * Double(fps)).rounded())
-        let pixels = try frame(width: width, height: height, bands: bands)
-        let scenePixels = try scenes.map { (from: $0.from, pixels: try frame(width: width, height: height, bands: $0.bands)) }
+        let pixels = try frame(width: width, height: height, bands: bands, top: top)
+        let scenePixels = try scenes.map {
+            (from: $0.from, pixels: try frame(width: width, height: height, bands: $0.bands, top: top))
+        }
         let totalSamples = Int(seconds * sampleRate)
         let group = DispatchGroup()
         nonisolated(unsafe) var failed = false
@@ -105,7 +128,7 @@ enum SyntheticClip {
         if writer.status != .completed { throw writer.error ?? CancellationError() }
     }
 
-    private static func frame(width: Int, height: Int, bands: [RGB]) throws -> CVPixelBuffer {
+    private static func frame(width: Int, height: Int, bands: [RGB], top: RGB?) throws -> CVPixelBuffer {
         var buffer: CVPixelBuffer?
         CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, nil, &buffer)
         guard let buffer else { throw CancellationError() }
@@ -115,7 +138,8 @@ enum SyntheticClip {
         let row = CVPixelBufferGetBytesPerRow(buffer)
         for y in 0..<height {
             for x in 0..<width {
-                let color = bands[min(bands.count - 1, x * bands.count / width)]
+                let color = top.flatMap { y < height / 4 ? $0 : nil }
+                    ?? bands[min(bands.count - 1, x * bands.count / width)]
                 let pixel = base + y * row + x * 4
                 pixel[0] = UInt8(color.blue)
                 pixel[1] = UInt8(color.green)
@@ -279,13 +303,29 @@ struct StoryboardReader {
     var width: Int { image.width }
     var height: Int { image.height }
 
-    /// The frames' colours, row by row in playing order, each row left to right. Each band of the image
-    /// holding colourful pixels is a line of frames, and each colourful stretch across its middle a frame.
-    /// A line of more than three frames holds a row from each column of rows; columns are read in turn,
-    /// left to right, each from the top.
+    /// The frames' colours, row by row in playing order, each row left to right: the colour at each
+    /// frame's centre.
     func rows() -> [[RGB]] {
-        var columns: [[[RGB]]] = []
+        frames().map { row in row.map { color(in: $0, x: 0.5, y: 0.5) } }
+    }
+
+    /// The colour at a fraction of a frame's width and height (from its top left), for the frame at
+    /// `frame` (0, 1 or 2) in row `row` (from 0, in playing order).
+    func color(row: Int, frame: Int, x: Double, y: Double) -> RGB {
+        color(in: frames()[row][frame], x: x, y: y)
+    }
+
+    /// The height in pixels of the first line of frames.
+    var frameHeight: Int { lines().first?.band.count ?? 0 }
+
+    /// Each frame's columns and rows of pixels (from the top), row by row in playing order. Each band of
+    /// the image holding colourful pixels is a line of frames, and each colourful stretch across its
+    /// middle a frame. A line of more than three frames holds a row from each column of rows; columns
+    /// are read in turn, left to right, each from the top.
+    private func frames() -> [[(x: Range<Int>, y: Range<Int>)]] {
+        var columns: [[[(x: Range<Int>, y: Range<Int>)]]] = []
         for line in lines() {
+            let line = line.frames.map { (x: $0, y: line.band) }
             for (column, start) in stride(from: 0, to: line.count, by: 3).enumerated() {
                 if columns.count <= column { columns.append([]) }
                 columns[column].append(Array(line[start..<min(start + 3, line.count)]))
@@ -294,13 +334,7 @@ struct StoryboardReader {
         return columns.flatMap { $0 }
     }
 
-    /// The height in pixels of the first line of frames.
-    var frameHeight: Int { bands().first?.count ?? 0 }
-
-    private func lines() -> [[RGB]] { bands(colours: true).1 }
-    private func bands() -> [Range<Int>] { bands(colours: false).0 }
-
-    private func bands(colours: Bool) -> ([Range<Int>], [[RGB]]) {
+    private var pixels: [UInt8] {
         let (width, height) = (image.width, image.height)
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
         pixels.withUnsafeMutableBytes { raw in
@@ -309,12 +343,25 @@ struct StoryboardReader {
                                     bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
             context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         }
-        func color(_ x: Int, _ y: Int) -> RGB {
-            let pixel = (y * width + x) * 4
-            return RGB(red: Int(pixels[pixel]), green: Int(pixels[pixel + 1]), blue: Int(pixels[pixel + 2]))
-        }
+        return pixels
+    }
+
+    private func color(_ pixels: [UInt8], _ x: Int, _ y: Int) -> RGB {
+        let pixel = (y * image.width + x) * 4
+        return RGB(red: Int(pixels[pixel]), green: Int(pixels[pixel + 1]), blue: Int(pixels[pixel + 2]))
+    }
+
+    private func color(in frame: (x: Range<Int>, y: Range<Int>), x: Double, y: Double) -> RGB {
+        color(pixels, frame.x.lowerBound + Int(Double(frame.x.count) * x),
+              frame.y.lowerBound + Int(Double(frame.y.count) * y))
+    }
+
+    /// The bands of rows holding colourful pixels, each with the colourful stretches across its middle.
+    private func lines() -> [(band: Range<Int>, frames: [Range<Int>])] {
+        let (width, height) = (image.width, image.height)
+        let pixels = pixels
         func colourful(_ x: Int, _ y: Int) -> Bool {
-            let c = color(x, y)
+            let c = color(pixels, x, y)
             return max(c.red, c.green, c.blue) - min(c.red, c.green, c.blue) > 80
         }
         /// Stretches of `true`, merging gaps of a few pixels.
@@ -330,11 +377,10 @@ struct StoryboardReader {
             return found
         }
         let bands = stretches((0..<height).map { y in (0..<width).contains { colourful($0, y) } })
-        guard colours else { return (bands, []) }
-        return (bands, bands.map { band in
+        return bands.map { band in
             let y = (band.lowerBound + band.upperBound) / 2
-            return stretches((0..<width).map { colourful($0, y) }).map { color(($0.lowerBound + $0.upperBound) / 2, y) }
-        })
+            return (band, stretches((0..<width).map { colourful($0, y) }))
+        }
     }
 
     /// The text on-device Vision reads in the storyboard.

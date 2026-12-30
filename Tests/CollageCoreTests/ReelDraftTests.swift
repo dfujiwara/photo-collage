@@ -337,6 +337,31 @@ private func readEdit(_ url: URL) throws -> ReelEdit {
         #expect(try result.json().contains(#""storyboard":"\#(result.storyboard.path)""#))
     }
 
+    @Test func aSidewaysClipPlaysUprightInTheDraftsPreviewMP4AndStoryboardAsInTheFinal() async throws {
+        let work = try ReelWork()
+        // Stored 320 by 240, green with a blue left quarter and a red top quarter, turned a quarter
+        // clockwise: upright 3:4, red at the right and blue along the top, cropped to the portrait canvas.
+        try await work.clip("a.mov", width: 320, height: 240, seconds: 3, bands: [.blue, .green, .green, .green],
+                            top: .red, rotation: .quarter, tone: false)
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"}]"#)
+        try work.plan([("A", 0, 3)])
+        let draft = try await work.draft("--draft --output d.mp4 --plan plan.json --inputs clips.json --duration 3",
+                                         scores: [:]).run()
+
+        let preview = ReelReader(draft.previewMP4)
+        let final = ReelReader(try await work.request("--output r.mp4 --edit-from d.mp4.edit.json --inputs clips.json")
+            .run().output)
+        let storyboard = try StoryboardReader(draft.storyboard)
+        for (x, y, expected) in [(0.95, 0.5, RGB.red), (0.5, 0.05, .blue), (0.05, 0.5, .green), (0.5, 0.95, .green)] {
+            #expect(try await preview.color(at: 1.5, x: x, y: y).matches(expected), "preview \(x), \(y)")
+            #expect(try await final.color(at: 1.5, x: x, y: y).matches(expected), "final \(x), \(y)")
+            for frame in 0..<3 {
+                #expect(storyboard.color(row: 0, frame: frame, x: x, y: y).matches(expected),
+                        "storyboard frame \(frame) at \(x), \(y)")
+            }
+        }
+    }
+
     @Test func aStoryboardOfManyClipsStaysWithinTheCollageDraftSize() async throws {
         let work = try ReelWork()
         let ids = (1...12).map { "C\($0)" }
