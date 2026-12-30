@@ -3,7 +3,7 @@ import Foundation
 
 /// The agent's reel plan: the title, canvas and quality, and the clips by Photos ID in the order they
 /// play. A clip may give its segment as `start` and `end`; the draft chooses the others.
-public struct ReelPlan: ReelSettingsHolder, Equatable, Sendable {
+public struct ReelPlan: Equatable, Sendable {
     public struct Clip: Equatable, Sendable {
         public var id: String
         /// The segment the plan asks for, kept as written; nil leaves it to the draft.
@@ -71,8 +71,8 @@ public struct ReelDraftRequest: Sendable {
         } catch let error as UsageError {
             throw UsageError("Invalid --plan file \(planPath): \(error.message)")
         }
-        plan.canvas = try line.canvas(default: plan.canvas)
-        plan.quality = try line.quality(default: plan.quality)
+        plan.settings.canvas = try line.canvas(default: plan.settings.canvas)
+        plan.settings.quality = try line.quality(default: plan.settings.quality)
         if let value = line.options.values["--duration"] {
             guard let seconds = Double(value), seconds.isFinite, seconds > 0 else {
                 throw UsageError("--duration must be the reel's length in seconds, such as 45.")

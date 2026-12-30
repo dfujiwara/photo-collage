@@ -160,8 +160,8 @@ final class ReelWork {
         let text = try String(contentsOf: result.manifest, encoding: .utf8)
         let manifest = try ReelManifest.read(from: result.manifest)
         #expect(manifest.version == 1)
-        #expect(manifest.title == "Spring" && manifest.subtitle == "April 2026")
-        #expect(manifest.canvas == .square && manifest.quality == .hd1080)
+        #expect(manifest.settings.title == "Spring" && manifest.settings.subtitle == "April 2026")
+        #expect(manifest.settings.canvas == .square && manifest.settings.quality == .hd1080)
         #expect(text.contains(#""quality" : 1080"#) && text.contains(#""canvas" : "square""#))
         #expect(manifest.clips.map(\.id) == ["B", "A"])
         #expect(manifest.clips.map(\.start) == [0.25, 0] && manifest.clips.map(\.end) == [0.75, 0.5])
@@ -431,7 +431,7 @@ final class ReelWork {
         let result = try await work.request("--output r.mp4 --edit-from edit.json --inputs clips.json").run()
         #expect(result.width == 2160 && result.height == 2160)
         #expect(try await ReelReader(result.output).size() == CGSize(width: 2160, height: 2160))
-        #expect(try ReelManifest.read(from: result.manifest).quality == .uhd2160)
+        #expect(try ReelManifest.read(from: result.manifest).settings.quality == .uhd2160)
 
         // An edit file at 2160 doubles the portrait canvas; leaving out canvas and quality gives 1080 portrait.
         try work.edit([("A", 0, 0.5)], canvas: "portrait", quality: 2160, name: "uhd.json")
@@ -439,7 +439,7 @@ final class ReelWork {
         #expect(uhd.width == 2160 && uhd.height == 3840)
         try work.write("plain.json", #"{"title": "T", "clips": [{"id": "A", "start": 0, "end": 0.5}]}"#)
         let plain = try work.request("--output r.mp4 --edit-from plain.json --inputs clips.json")
-        #expect(plain.edit == ReelEdit(title: "T", clips: [ReelEdit.Clip(id: "A", start: 0, end: 0.5)]))
+        #expect(plain.edit == ReelEdit(settings: ReelSettings(title: "T"), clips: [ReelEdit.Clip(id: "A", start: 0, end: 0.5)]))
         #expect(plain.pixelSize.width == 1080 && plain.pixelSize.height == 1920)
     }
 

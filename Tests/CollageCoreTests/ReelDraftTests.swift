@@ -56,8 +56,8 @@ private func readEdit(_ url: URL) throws -> ReelEdit {
 
         #expect(result.edit == work.file("draft.mp4.edit.json"))
         let edit = try readEdit(result.edit)
-        #expect(edit.title == "Spring" && edit.subtitle == "April 2026")
-        #expect(edit.canvas == .square && edit.quality == .uhd2160)
+        #expect(edit.settings.title == "Spring" && edit.settings.subtitle == "April 2026")
+        #expect(edit.settings.canvas == .square && edit.settings.quality == .uhd2160)
         #expect(edit.ids == ["B", "A", "C"])
         // Equal scores: equal shares, each from the middle of its clip.
         for clip in edit.clips {
@@ -266,7 +266,7 @@ private func readEdit(_ url: URL) throws -> ReelEdit {
         #expect(manifest.clips.map(\.id) == edit.ids)
         #expect(manifest.clips.map(\.start) == edit.clips.map(\.start))
         #expect(manifest.clips.map(\.end) == edit.clips.map(\.end))
-        #expect(manifest.canvas == .landscape && final.width == 1920)
+        #expect(manifest.settings.canvas == .landscape && final.width == 1920)
         #expect(abs(try await ReelReader(final.output).duration - draft.duration) < 0.1)
         #expect(try await ReelReader(final.output).color(at: 0.5).matches(.blue))
     }

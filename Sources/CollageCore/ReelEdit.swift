@@ -42,23 +42,9 @@ public struct ReelSettings: Codable, Equatable, Sendable {
     var titleOverlay: ReelOverlay? { ReelTitle.overlay(title: title, subtitle: subtitle) }
 }
 
-/// A reel document that holds `ReelSettings`, whose fields read and write as the document's own:
-/// `edit.canvas` is `edit.settings.canvas`.
-@dynamicMemberLookup
-public protocol ReelSettingsHolder {
-    var settings: ReelSettings { get set }
-}
-
-extension ReelSettingsHolder {
-    public subscript<Value>(dynamicMember field: WritableKeyPath<ReelSettings, Value>) -> Value {
-        get { settings[keyPath: field] }
-        set { settings[keyPath: field] = newValue }
-    }
-}
-
 /// An edit file: the reel's title, canvas and quality, and its clips in order by Photos ID, each with
 /// the segment to play. `compose-reel --edit-from` renders it exactly as written.
-public struct ReelEdit: ReelSettingsHolder, Codable, Equatable, Sendable {
+public struct ReelEdit: Codable, Equatable, Sendable {
     public static let currentVersion = 1
 
     /// One clip's segment: the seconds from `start` to `end` of the clip.
@@ -88,12 +74,6 @@ public struct ReelEdit: ReelSettingsHolder, Codable, Equatable, Sendable {
     public init(settings: ReelSettings, clips: [Clip]) {
         self.settings = settings
         self.clips = clips
-    }
-
-    public init(title: String, subtitle: String = "", canvas: CollageCanvas = .portrait,
-                quality: ClipQuality = .hd1080, clips: [Clip]) {
-        self.init(settings: ReelSettings(title: title, subtitle: subtitle, canvas: canvas, quality: quality),
-                  clips: clips)
     }
 
     public var ids: [String] { clips.map(\.id) }
@@ -251,7 +231,7 @@ struct ReelDocument {
 /// The record written beside a reel, named after the whole output file name (reel.mp4 gets
 /// reel.mp4.manifest.json): the title, canvas and quality, and the clips played, in order, by Photos
 /// ID with their segments.
-public struct ReelManifest: ReelSettingsHolder, Codable, Equatable, Sendable {
+public struct ReelManifest: Codable, Equatable, Sendable {
     public static let currentVersion = 1
 
     public typealias Clip = ReelEdit.Clip
