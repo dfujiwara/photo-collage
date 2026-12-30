@@ -48,13 +48,13 @@ public struct LayoutPlan: Codable, Equatable, Sendable {
         guard let order = fields.order else { throw UsageError("The plan needs an order: the photo IDs in reading order.") }
         guard let featured = fields.featured else { throw UsageError("The plan needs featured: 1 to 3 IDs from its order.") }
         guard let corner = fields.titleCorner else {
-            throw UsageError("The plan needs a titleCorner: \(Self.choices(TitleCorner.self)).")
+            throw UsageError("The plan needs a titleCorner: \(TitleCorner.names).")
         }
         self.init(title: title, subtitle: fields.subtitle ?? "",
-                  canvas: try Self.choice(fields.canvas, default: .landscape, for: "canvas"),
-                  printSize: try Self.choice(fields.printSize, default: .size12x8, for: "printSize"),
+                  canvas: try CollageCanvas.parse(fields.canvas, default: .landscape, for: "canvas"),
+                  printSize: try PrintSize.parse(fields.printSize, default: .size12x8, for: "printSize"),
                   order: order, featured: featured,
-                  titleCorner: try Self.choice(corner, default: .topLeft, for: "titleCorner"))
+                  titleCorner: try TitleCorner.parse(corner, default: .topLeft, for: "titleCorner"))
         try validate()
     }
 
@@ -75,19 +75,5 @@ public struct LayoutPlan: Codable, Equatable, Sendable {
         for id in featured where !seen.contains(id) {
             throw UsageError("Featured photo \(id) is not in the plan's order.")
         }
-    }
-
-    private static func choices<T: RawRepresentable & CaseIterable>(_: T.Type) -> String where T.RawValue == String {
-        T.allCases.map(\.rawValue).joined(separator: ", ")
-    }
-
-    static func choice<T: RawRepresentable & CaseIterable>(
-        _ value: String?, default fallback: T, for name: String
-    ) throws -> T where T.RawValue == String {
-        guard let value else { return fallback }
-        guard let choice = T(rawValue: value) else {
-            throw UsageError("\(name) must be one of: \(choices(T.self)).")
-        }
-        return choice
     }
 }

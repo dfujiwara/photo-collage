@@ -145,8 +145,8 @@ public struct ComposeRequest: Sendable {
             return (files, ids)
         }
         func printSize(_ plan: inout LayoutPlan) throws {
-            plan.printSize = try LayoutPlan.choice(options.values["--print-size"], default: plan.printSize,
-                                                   for: "--print-size")
+            plan.printSize = try PrintSize.parse(options.values["--print-size"], default: plan.printSize,
+                                                for: "--print-size")
         }
 
         guard let output = options.values["--output"] else {
@@ -232,7 +232,7 @@ public struct ComposeRequest: Sendable {
         } catch let error as UsageError {
             throw UsageError("Invalid --plan file \(options.values["--plan"]!): \(error.message)")
         }
-        plan.canvas = try LayoutPlan.choice(options.values["--canvas"], default: plan.canvas, for: "--canvas")
+        plan.canvas = try CollageCanvas.parse(options.values["--canvas"], default: plan.canvas, for: "--canvas")
         try printSize(&plan)
         photos = []
         for id in plan.order {

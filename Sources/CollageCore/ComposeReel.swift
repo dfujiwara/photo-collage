@@ -132,7 +132,7 @@ struct ReelCommandLine {
     }
 
     func canvas(default fallback: CollageCanvas) throws -> CollageCanvas {
-        try ReelSettings.canvas(options.values["--canvas"], default: fallback, for: "--canvas")
+        try CollageCanvas.parse(options.values["--canvas"], default: fallback, for: "--canvas")
     }
 
     func quality(default fallback: ClipQuality) throws -> ClipQuality {

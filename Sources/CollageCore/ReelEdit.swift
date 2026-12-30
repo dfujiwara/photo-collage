@@ -40,16 +40,6 @@ public struct ReelSettings: Codable, Equatable, Sendable {
 
     /// The title drawn over the reel's opening clip, or nil when there is none.
     var titleOverlay: ReelOverlay? { ReelTitle.overlay(title: title, subtitle: subtitle) }
-
-    /// A reel's canvas from its name in a plan, an edit file or `--canvas`, or `fallback` when none
-    /// is given. `name` names the field or option in the error.
-    static func canvas(_ value: String?, default fallback: CollageCanvas, for name: String) throws -> CollageCanvas {
-        guard let value else { return fallback }
-        guard let canvas = CollageCanvas(rawValue: value) else {
-            throw UsageError("\(name) must be one of: \(CollageCanvas.allCases.map(\.rawValue).joined(separator: ", ")).")
-        }
-        return canvas
-    }
 }
 
 /// A reel document that holds `ReelSettings`, whose fields read and write as the document's own:
@@ -252,7 +242,7 @@ struct ReelDocument {
         }
         settings = ReelSettings(
             title: title, subtitle: fields.subtitle ?? "",
-            canvas: try ReelSettings.canvas(fields.canvas, default: .portrait, for: "canvas"),
+            canvas: try CollageCanvas.parse(fields.canvas, default: .portrait, for: "canvas"),
             quality: try ClipQuality.parse(fields.quality.map(String.init), default: .hd1080, for: "quality"))
         self.clips = clips
     }
