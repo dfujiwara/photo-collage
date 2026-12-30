@@ -4,7 +4,7 @@ import CoreImage.CIFilterBuiltins
 import Foundation
 
 /// One clip of a reel, ready to render: its Photos ID, its file and the segment to play.
-public struct ReelSegment: Equatable, Sendable {
+public struct ReelClip: Equatable, Sendable {
     public var id: String
     public var file: URL
     /// The seconds of the clip to play.
@@ -20,7 +20,7 @@ public struct ReelSegment: Equatable, Sendable {
 /// Draws one clip's upright frame onto a canvas of the given size, returning an image whose extent
 /// is the canvas (origin at zero). `subject` is the box, in unit coordinates of the upright frame
 /// (origin bottom-left), that a crop should aim at; nil when nothing was found or none was looked for.
-public typealias ReelFit = @Sendable (_ segment: ReelSegment, _ frame: CIImage, _ canvas: CGSize,
+public typealias ReelFit = @Sendable (_ clip: ReelClip, _ frame: CIImage, _ canvas: CGSize,
                                       _ subject: CGRect?) -> CIImage
 
 /// Draws over a composed canvas-sized frame of the reel's opening clip, `time` seconds into the reel,
@@ -125,7 +125,7 @@ public enum ReelError: LocalizedError, Equatable {
     }
 }
 
-/// Renders segments, in order with hard cuts, into an SDR H.264 MP4 at 30 fps, keeping each clip's
+/// Renders clips' segments, in order with hard cuts, into an SDR H.264 MP4 at 30 fps, keeping each clip's
 /// own sound with short fades at every cut.
 enum ReelRender {
     static let frameRate: Int32 = 30
@@ -133,7 +133,7 @@ enum ReelRender {
     static let audioFade = 0.1
 
     struct Outcome {
-        var used: [ReelSegment]
+        var used: [ReelClip]
         /// Where each used segment plays in the reel, in seconds from its start.
         var placed: [ClosedRange<Double>]
         var notUsed: [ReelClipFailure]
@@ -144,7 +144,7 @@ enum ReelRender {
     /// segment, passed to `detectSubjects`, at most `Collage.detectionLongEdge` pixels on its
     /// long edge; its crop aims at that subject for the whole segment, so the framing holds steady.
     /// Drafts and finals both render here, so they fit clips alike.
-    static func render(_ segments: [ReelSegment], to output: URL, size: PixelSize,
+    static func render(_ clips: [ReelClip], to output: URL, size: PixelSize,
                        fit: @escaping ReelFit = ReelFitting.canvasFit,
                        detectSubjects: @escaping SubjectDetector = { VisionSubjects.detect(in: $0) },
                        overlay: ReelOverlay? = nil) async throws -> Outcome {
@@ -158,13 +158,13 @@ enum ReelRender {
         let canvas = CGSize(width: size.width, height: size.height)
         var instructions: [ReelInstruction] = []
         let fades = AVMutableAudioMixInputParameters(track: audio)
-        var used: [ReelSegment] = []
+        var used: [ReelClip] = []
         var placedRanges: [ClosedRange<Double>] = []
         var notUsed: [ReelClipFailure] = []
         var hasAudio = false
         var cursor = CMTime.zero
 
-        for clip in segments {
+        for clip in clips {
             let asset = AVURLAsset(url: clip.file)
             guard let source = try? await asset.loadTracks(withMediaType: .video).first,
                   let length = try? await asset.load(.duration),
@@ -202,7 +202,7 @@ enum ReelRender {
                 subject = await self.subject(of: asset, at: (range.start + range.end).seconds / 2, detect: detectSubjects)
             }
             // The overlay draws over the opening clip alone.
-            instructions.append(ReelInstruction(timeRange: placed, trackID: video.trackID, segment: clip,
+            instructions.append(ReelInstruction(timeRange: placed, trackID: video.trackID, clip: clip,
                                                 transform: transform, canvas: canvas, subject: subject, fit: fit,
                                                 overlay: instructions.isEmpty ? overlay : nil))
             used.append(clip)
@@ -286,7 +286,7 @@ final class ReelInstruction: NSObject, AVVideoCompositionInstructionProtocol, @u
     let passthroughTrackID = kCMPersistentTrackID_Invalid
 
     let trackID: CMPersistentTrackID
-    let segment: ReelSegment
+    let clip: ReelClip
     let transform: CGAffineTransform
     let canvas: CGSize
     /// Where the crop aims, in unit coordinates of the upright frame.
@@ -294,12 +294,12 @@ final class ReelInstruction: NSObject, AVVideoCompositionInstructionProtocol, @u
     let fit: ReelFit
     let overlay: ReelOverlay?
 
-    init(timeRange: CMTimeRange, trackID: CMPersistentTrackID, segment: ReelSegment, transform: CGAffineTransform,
+    init(timeRange: CMTimeRange, trackID: CMPersistentTrackID, clip: ReelClip, transform: CGAffineTransform,
          canvas: CGSize, subject: CGRect?, fit: @escaping ReelFit, overlay: ReelOverlay?) {
         self.timeRange = timeRange
         self.trackID = trackID
         requiredSourceTrackIDs = [NSNumber(value: trackID)]
-        self.segment = segment
+        self.clip = clip
         self.transform = transform
         self.canvas = canvas
         self.subject = subject
@@ -319,7 +319,7 @@ final class ReelInstruction: NSObject, AVVideoCompositionInstructionProtocol, @u
     /// The finished canvas for one source frame at `time` seconds into the reel.
     func draw(_ frame: CIImage, at time: Double) -> CIImage {
         let black = CIImage(color: .black).cropped(to: CGRect(origin: .zero, size: canvas))
-        var image = fit(segment, upright(frame), canvas, subject).composited(over: black)
+        var image = fit(clip, upright(frame), canvas, subject).composited(over: black)
         if let overlay { image = overlay(image, time, timeRange.duration.seconds) }
         return image.cropped(to: CGRect(origin: .zero, size: canvas))
     }

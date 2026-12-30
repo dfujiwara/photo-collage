@@ -184,7 +184,7 @@ public struct ReelRequest: Sendable {
     /// The edit file as read: the final reel is rendered exactly as it says.
     public var edit: ReelEdit
     /// The edit file's clips in order, each with its file.
-    public var segments: [ReelSegment]
+    public var clips: [ReelClip]
     /// Draws each clip's frame onto the canvas; `ReelFitting.canvasFit` unless replaced.
     public var fit: ReelFit = ReelFitting.canvasFit
     /// Finds the subject a clip's crop aims at; on-device Vision unless replaced.
@@ -216,14 +216,14 @@ public struct ReelRequest: Sendable {
         } catch let error as UsageError {
             throw UsageError("Invalid --edit-from file \(editPath): \(error.message)")
         }
-        segments = edit.segments(files: try line.files(for: edit.ids, of: .editFile))
+        clips = edit.reelClips(files: try line.files(for: edit.ids, of: .editFile))
         overlay = edit.settings.titleOverlay
     }
 
     /// Renders the reel and writes it with its manifest.
     public func run() async throws -> ReelResult {
         let size = pixelSize
-        let outcome = try await ReelRender.render(segments, to: output, size: size, fit: fit,
+        let outcome = try await ReelRender.render(clips, to: output, size: size, fit: fit,
                                                   detectSubjects: detectSubjects, overlay: overlay)
         let record = ReelManifest(settings: edit.settings,
                                   clips: outcome.used.map { ReelManifest.Clip(id: $0.id, segment: $0.segment) })

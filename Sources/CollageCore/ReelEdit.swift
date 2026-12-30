@@ -83,8 +83,8 @@ public struct ReelEdit: ReelRecord, Equatable, Sendable {
         + #""clips": [{"id": "ID1", "start": 0.0, "end": 3.0}, ...]}"#
 
     /// The clips in order, each with its file from `files` (which has every clip's), ready to render.
-    func segments(files: [String: URL]) -> [ReelSegment] {
-        clips.map { ReelSegment(id: $0.id, file: files[$0.id]!, segment: $0.segment) }
+    func reelClips(files: [String: URL]) -> [ReelClip] {
+        clips.map { ReelClip(id: $0.id, file: files[$0.id]!, segment: $0.segment) }
     }
 
     func write(to file: URL) throws {
