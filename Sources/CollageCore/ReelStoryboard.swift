@@ -4,7 +4,7 @@ import CoreGraphics
 import CoreText
 
 /// A reel draft's storyboard: one row per clip, in playing order, of the first, middle and last frames
-/// of its segment, labelled with the row's number and the segment's time range. It is small, within a
+/// of its segment, labelled with the row's number, the segment's time range and any date label. It is small, within a
 /// collage draft's long edge, so the agent can look at it in place of the video; many rows are set in
 /// columns so their frames stay large enough to judge.
 enum ReelStoryboard {
@@ -14,12 +14,15 @@ enum ReelStoryboard {
         var end: Double
         /// Where the segment plays in the preview MP4, in seconds.
         var placed: ClosedRange<Double>
+        /// The clip's date label, if it has one.
+        var label: String? = nil
     }
 
     /// The space around and between frames, in pixels.
     static let gap = 6
-    /// The width of the label beside each row, in pixels.
-    static let labelWidth = 150
+    /// The width of the label beside each row, in pixels: wide enough at the largest text size for a
+    /// row's number, time range and a short date label, such as "3   0.50–5.00 s   Dec 25", on one line.
+    static let labelWidth = 200
     /// Frames are never taller than this, in pixels, however few the rows.
     static let tallestFrame = 240
     static let longEdge = CollageSettings.draftLongEdge
@@ -93,9 +96,9 @@ enum ReelStoryboard {
                 let x = left + labelWidth + gap + position * (cell.width + gap)
                 context.draw(frame, in: CGRect(x: x, y: bottom, width: cell.width, height: cell.height))
             }
-            let label = String(format: "%d   %.2f\u{2013}%.2f s", index + 1, row.start, row.end)
-            drawLabel(label, size: fontSize, in: CGRect(x: left, y: bottom, width: labelWidth, height: cell.height),
-                      context: context)
+            let heading = String(format: "%d   %.2f\u{2013}%.2f s", index + 1, row.start, row.end)
+            drawLabel(heading, row.label, size: fontSize,
+                      in: CGRect(x: left, y: bottom, width: labelWidth, height: cell.height), context: context)
         }
         guard let image = context.makeImage() else { throw RenderError.cannotDraw }
         do {
@@ -105,22 +108,51 @@ enum ReelStoryboard {
         }
     }
 
-    /// One line of light text, centred vertically in `box` and shrunk to fit its width.
-    private static func drawLabel(_ text: String, size: CGFloat, in box: CGRect, context: CGContext) {
-        func line(_ size: CGFloat) -> CTLine {
-            let attributes: [NSAttributedString.Key: Any] = [
-                .font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: .medium),
-                .foregroundColor: CGColor(gray: 0.95, alpha: 1),
-            ]
-            return CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
+    /// A row's heading, its number and time range, in light text centred vertically in `box`, with its
+    /// date label, if it has one, after the time range on the same line when the line fits the box's
+    /// width at `size`, and on a line of its own under the heading when it doesn't. Each line is shrunk
+    /// to fit the width.
+    private static func drawLabel(_ heading: String, _ label: String?, size: CGFloat, in box: CGRect,
+                                  context: CGContext) {
+        let width = box.width - CGFloat(gap)
+        var lines = [heading]
+        if let label {
+            let together = heading + labelSpacing + label
+            if CTLineGetTypographicBounds(line(together, size: size), nil, nil, nil) <= Double(width) {
+                lines = [together]
+            } else {
+                lines.append(label)
+            }
         }
-        var drawn = line(size)
-        let fits = box.width - CGFloat(gap)
-        let natural = CTLineGetTypographicBounds(drawn, nil, nil, nil)
-        if natural > fits { drawn = line(size * fits / natural) }
+        let drawn = lines.map { fitted($0, size: size, width: width) }
+        let leading = size * 1.25
+        // The baseline of the first line, so the block's middle sits at the box's middle.
         var ascent: CGFloat = 0, descent: CGFloat = 0
-        CTLineGetTypographicBounds(drawn, &ascent, &descent, nil)
-        context.textPosition = CGPoint(x: box.minX, y: box.midY - (ascent - descent) / 2)
-        CTLineDraw(drawn, context)
+        CTLineGetTypographicBounds(drawn[0], &ascent, &descent, nil)
+        var baseline = box.midY - (ascent - descent) / 2 + leading * CGFloat(drawn.count - 1) / 2
+        for line in drawn {
+            context.textPosition = CGPoint(x: box.minX, y: baseline)
+            CTLineDraw(line, context)
+            baseline -= leading
+        }
+    }
+
+    /// The space between the time range and a date label on the same line: the same as between the
+    /// row's number and its time range.
+    private static let labelSpacing = "   "
+
+    private static func line(_ text: String, size: CGFloat) -> CTLine {
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: .medium),
+            .foregroundColor: CGColor(gray: 0.95, alpha: 1),
+        ]
+        return CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
+    }
+
+    /// `text` set at `size`, or smaller if it would be wider than `width`.
+    private static func fitted(_ text: String, size: CGFloat, width fits: CGFloat) -> CTLine {
+        let drawn = line(text, size: size)
+        let natural = CTLineGetTypographicBounds(drawn, nil, nil, nil)
+        return natural > fits ? line(text, size: size * fits / natural) : drawn
     }
 }

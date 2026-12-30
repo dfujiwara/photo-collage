@@ -8,6 +8,8 @@ public struct ReelPlan: Equatable, Sendable {
         public var id: String
         /// The segment the plan asks for, kept as written; nil leaves it to the draft.
         public var segment: Segment?
+        /// When the clip was captured, copied from `photos search`; nil when the plan leaves it out.
+        public var date: ReelCaptureDate?
     }
 
     public var settings: ReelSettings
@@ -20,9 +22,16 @@ public struct ReelPlan: Equatable, Sendable {
 
     /// Parses and checks a plan. Every problem is a `UsageError` saying what to fix.
     public init(json data: Data) throws {
-        let document = try ReelDocument(json: data, kind: .plan)
+        let document = try ReelDocument(json: data, kind: .plan) { entry, id, _ -> ReelCaptureDate? in
+            guard let text = entry.date else { return nil }
+            guard let date = ReelCaptureDate(iso: text) else {
+                throw UsageError("Clip \(id) in the plan has the date \"\(text)\", which is not ISO 8601. Copy it "
+                                 + "from photos search, such as 2026-12-24 or 2026-12-24T09:30:00-08:00.")
+            }
+            return date
+        }
         settings = document.settings
-        clips = document.clips.map { Clip(id: $0.id, segment: $0.segment) }
+        clips = document.clips.map { Clip(id: $0.id, segment: $0.segment, date: $0.detail) }
     }
 }
 
@@ -57,6 +66,10 @@ public struct ReelDraftRequest: Sendable {
     public var findFaces: FaceFinder = { VisionFaces.find(in: $0) }
     /// Finds the subject a clip's crop aims at in the preview MP4; on-device Vision unless replaced.
     public var detectSubjects: SubjectDetector = { VisionSubjects.detect(in: $0) }
+    /// The locale the date labels are written in; the Mac's unless replaced.
+    public var locale: Locale = .current
+    /// The time zone whose calendar days the date labels follow; the Mac's unless replaced.
+    public var timeZone: TimeZone = .current
 
     /// The preview MP4's dimensions: the canvas's shape, `previewMP4LongEdge` pixels on the long edge.
     public var previewMP4Size: PixelSize {
@@ -125,24 +138,40 @@ public struct ReelDraftRequest: Sendable {
         notUsed += choice.notUsed
         guard !choice.clips.isEmpty else { throw ReelError.noClipsUsable(.plan, inPlanOrder(notUsed)) }
 
-        // The preview MP4 renders the way the final reel will: the same fit, subjects and title.
-        let chosen = ReelEdit(settings: plan.settings, clips: choice.clips)
-        let outcome: ReelRender.Outcome
-        do {
-            outcome = try await ReelRender.render(chosen.reelClips(files: files), to: output, size: previewMP4Size,
-                                                  detectSubjects: detectSubjects, overlay: chosen.settings.titleOverlay)
-        } catch ReelError.noClipsUsable(_, let dropped) {
-            throw ReelError.noClipsUsable(.plan, inPlanOrder(notUsed + dropped))
+        // The preview MP4 renders the way the final reel will: the same fit, subjects, title and date
+        // labels. A clip it cannot render is left out with the render's reason, so the edit file, and
+        // the final reel, play what the user watched. The labels are chosen from the clips played, so
+        // when leaving one out changes them, the preview MP4 renders again with the new ones.
+        var dates: [String: ReelCaptureDate] = [:]
+        for clip in plan.clips { dates[clip.id] = clip.date }
+        /// The clips with the date labels chosen for them from the plan's dates.
+        func labelled(_ clips: [ReelEdit.Clip]) -> [ReelEdit.Clip] {
+            ReelDateLabelChoice.label(clips, dates: dates, locale: locale, timeZone: timeZone)
         }
-        // A clip the preview MP4 could not render is left out with the render's reason, so the edit
-        // file, and the final reel, play what the user watched.
-        notUsed += outcome.notUsed
-        let rendered = Set(outcome.used.map(\.id))
-        let record = ReelEdit(settings: plan.settings, clips: choice.clips.filter { rendered.contains($0.id) })
+        var played = labelled(choice.clips)
+        var outcome: ReelRender.Outcome
+        var labelsChanged: Bool
+        repeat {
+            do {
+                outcome = try await ReelRender.render(ReelEdit(settings: plan.settings, clips: played)
+                                                        .reelClips(files: files),
+                                                      to: output, size: previewMP4Size, detectSubjects: detectSubjects)
+            } catch ReelError.noClipsUsable(_, let dropped) {
+                throw ReelError.noClipsUsable(.plan, inPlanOrder(notUsed + dropped))
+            }
+            notUsed += outcome.notUsed
+            let rendered = Set(outcome.used.map(\.id))
+            let kept = played.filter { rendered.contains($0.id) }
+            played = labelled(kept)
+            // Render again only when leaving a clip out changed the labels.
+            labelsChanged = played != kept
+        } while labelsChanged
+        let record = ReelEdit(settings: plan.settings, clips: played)
         try record.write(to: edit)
         // The storyboard's frames come from the preview MP4, so the agent sees them as the reel shows them.
-        try await ReelStoryboard.write(from: output, rows: zip(outcome.used, outcome.placed).map {
-            ReelStoryboard.Row(start: $0.segment.start, end: $0.segment.end, placed: $1)
+        // The used clips are the record's clips, in order, so each row takes its clip's date label.
+        try await ReelStoryboard.write(from: output, rows: zip(zip(outcome.used, outcome.placed), record.clips).map {
+            ReelStoryboard.Row(start: $0.0.segment.start, end: $0.0.segment.end, placed: $0.1, label: $1.label)
         }, frameSize: previewMP4Size, to: storyboard)
         let total = record.clips.reduce(0) { $0 + $1.duration }
         return ReelDraftResult(edit: edit, storyboard: storyboard, previewMP4: output, duration: total,

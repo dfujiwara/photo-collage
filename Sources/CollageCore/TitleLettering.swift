@@ -68,7 +68,8 @@ struct TitleLettering {
         return font
     }
 
-    private static func sans(size: CGFloat) -> CTFont { NSFont.systemFont(ofSize: size, weight: .medium) }
+    /// The subtitle's font: the system sans at medium weight. The reel's date labels use it too.
+    static func sans(size: CGFloat) -> CTFont { NSFont.systemFont(ofSize: size, weight: .medium) }
 }
 
 /// Centred text wrapped between words to a width.

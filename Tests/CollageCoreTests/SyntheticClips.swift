@@ -378,9 +378,24 @@ struct ReelReader {
     }
 
     /// Where near-white pixels (lettering) are in the frame at `seconds`: how many there are, and
-    /// the fractions of the frame's height (from the top) between which they lie. `rows` limits the
-    /// count to a stretch of the frame's height, as fractions from the top.
-    func lettering(at seconds: Double, rows: ClosedRange<Double> = 0...1) async throws
+    /// the fractions of the frame's height (from the top) between which they lie. `rows` and `columns`
+    /// limit the count to a stretch of the frame's height and width, as fractions from the top left.
+    func lettering(at seconds: Double, rows: ClosedRange<Double> = 0...1, columns: ClosedRange<Double> = 0...1)
+        async throws -> (count: Int, top: Double, bottom: Double) {
+        try await pixels(at: seconds, rows: rows, columns: columns) { $0 > 215 && $1 > 215 && $2 > 215 }
+    }
+
+    /// How many pixels in a stretch of the frame at `seconds` are shaded: below 200 in every channel,
+    /// and where they lie, as `lettering` gives it.
+    func shade(at seconds: Double, rows: ClosedRange<Double> = 0...1, columns: ClosedRange<Double> = 0...1)
+        async throws -> (count: Int, top: Double, bottom: Double) {
+        try await pixels(at: seconds, rows: rows, columns: columns) { $0 < 200 && $1 < 200 && $2 < 200 }
+    }
+
+    /// How many pixels in a stretch of the frame at `seconds` match `matching`, given their red, green
+    /// and blue, and where they lie, as `lettering` gives it.
+    func pixels(at seconds: Double, rows: ClosedRange<Double>, columns: ClosedRange<Double>,
+                        matching: (UInt8, UInt8, UInt8) -> Bool) async throws
         -> (count: Int, top: Double, bottom: Double) {
         let generator = AVAssetImageGenerator(asset: asset)
         generator.requestedTimeToleranceBefore = .zero
@@ -396,10 +411,11 @@ struct ReelReader {
         }
         var count = 0, top = height, bottom = -1
         let first = Int(rows.lowerBound * Double(height)), last = Int(rows.upperBound * Double(height))
+        let left = Int(columns.lowerBound * Double(width)), right = Int(columns.upperBound * Double(width))
         for y in max(0, first)..<min(height, last) {
-            for x in 0..<width {
+            for x in max(0, left)..<min(width, right) {
                 let pixel = (y * width + x) * 4
-                guard pixels[pixel] > 215, pixels[pixel + 1] > 215, pixels[pixel + 2] > 215 else { continue }
+                guard matching(pixels[pixel], pixels[pixel + 1], pixels[pixel + 2]) else { continue }
                 count += 1
                 top = min(top, y)
                 bottom = max(bottom, y)
@@ -529,12 +545,50 @@ struct StoryboardReader {
         }
     }
 
-    /// The text on-device Vision reads in the storyboard.
-    func text() throws -> [String] {
+    /// The text beside each row, in playing order: each piece of text read is given to the row whose
+    /// band holds it and whose frames start nearest to its right.
+    func labels() throws -> [String] {
+        try labelLines().map { $0.joined(separator: " ") }
+    }
+
+    /// The text beside each row, in playing order, line by line from the top: pieces read side by side,
+    /// their middles within half a line of each other, are one line, joined left to right. Text read
+    /// inside a frame, such as the title, is no row's.
+    func labelLines() throws -> [[String]] {
+        let rows = frames()
+        var found = Array(repeating: [(x: Double, y: Double, height: Double, text: String)](), count: rows.count)
+        for (text, box) in try read() {
+            let x = box.midX * Double(width), y = (1 - box.midY) * Double(height)
+            let inFrame = rows.joined().contains { $0.x.contains(Int(x)) && $0.y.contains(Int(y)) }
+            guard !inFrame else { continue }
+            let beside = rows.indices.filter { rows[$0].first.map { Double($0.x.lowerBound) > x
+                && Double($0.y.lowerBound) <= y && y < Double($0.y.upperBound) } ?? false }
+            guard let row = beside.min(by: { rows[$0][0].x.lowerBound < rows[$1][0].x.lowerBound }) else { continue }
+            found[row].append((box.minX, y, box.height * Double(height), text))
+        }
+        return found.map { pieces in
+            var lines: [[(x: Double, y: Double, height: Double, text: String)]] = []
+            for piece in pieces.sorted(by: { $0.y < $1.y }) {
+                if let last = lines.last?.last, abs(piece.y - last.y) < max(piece.height, last.height) / 2 {
+                    lines[lines.count - 1].append(piece)
+                } else {
+                    lines.append([piece])
+                }
+            }
+            return lines.map { $0.sorted { $0.x < $1.x }.map(\.text).joined(separator: " ") }
+        }
+    }
+
+    func text() throws -> [String] { try read().map(\.text) }
+
+    /// The text read, each piece with its box in fractions of the image, from the bottom left.
+    private func read() throws -> [(text: String, box: CGRect)] {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = false
         try VNImageRequestHandler(cgImage: image).perform([request])
-        return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+        return (request.results ?? []).compactMap { result in
+            result.topCandidates(1).first.map { ($0.string, result.boundingBox) }
+        }
     }
 }

@@ -1,5 +1,6 @@
 import AVFoundation
 import CollageCore
+import CoreImage
 import Foundation
 import Testing
 
@@ -38,13 +39,18 @@ final class ReelWork {
                                          seconds: seconds, bands: bands)
     }
 
-    /// An edit file of clips `(id, start, end)` in order.
+    /// An edit file of clips `(id, start, end)` in order, the clips in `labels` with those date labels.
+    /// `version` is written when given.
     @discardableResult
-    func edit(_ clips: [(String, Double, Double)], canvas: String = "portrait", quality: Int = 1080,
-              name: String = "edit.json") throws -> URL {
-        let entries = clips.map { #"{"id": "\#($0.0)", "start": \#($0.1), "end": \#($0.2)}"# }
+    func edit(_ clips: [(String, Double, Double)], labels: [String: String] = [:], canvas: String = "portrait",
+              quality: Int = 1080, version: Int? = nil, name: String = "edit.json") throws -> URL {
+        let entries = clips.map { clip in
+            let label = labels[clip.0].map { #", "label": "\#($0)""# } ?? ""
+            return #"{"id": "\#(clip.0)", "start": \#(clip.1), "end": \#(clip.2)\#(label)}"#
+        }
+        let versionField = version.map { #""version": \#($0), "# } ?? ""
         return try write(name, """
-            {"title": "Spring", "subtitle": "April 2026", "canvas": "\(canvas)", "quality": \(quality),
+            {\(versionField)"title": "Spring", "subtitle": "April 2026", "canvas": "\(canvas)", "quality": \(quality),
              "clips": [\(entries.joined(separator: ", "))]}
             """)
     }
@@ -181,6 +187,39 @@ final class ReelWork {
         #expect(json.contains(#""duration":1"#))
     }
 
+    @Test func theManifestRecordsEachClipsDateLabel() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 1, bands: [.red])
+        try await work.clip("b.mov", seconds: 1, bands: [.blue])
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"}]"#)
+        try work.edit([("A", 0, 1), ("B", 0, 1)], labels: ["B": "Dec 24"], version: 2)
+        let result = try await work.request("--output out.mp4 --edit-from edit.json --inputs clips.json").run()
+
+        let manifest = try ReelManifest.read(from: result.manifest)
+        #expect(manifest.clips.map(\.label) == [nil, "Dec 24"])
+        // A clip without a label has no label field, not an empty one.
+        let text = try String(contentsOf: result.manifest, encoding: .utf8)
+        #expect(text.components(separatedBy: #""label""#).count == 2)
+    }
+
+    @Test func aVersion1EditFileRendersAsBeforeWithNoDateLabels() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 1, bands: [.blue])
+        try await work.clip("b.mov", seconds: 2.5, bands: [.red])
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"}]"#)
+        // Version 1 had no labels, so one written into it anyway is not drawn.
+        try work.edit([("A", 0, 1), ("B", 0, 2.5)], labels: ["B": "Dec 24"], version: 1)
+        let request = try work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
+        #expect(request.edit.clips.map(\.label) == [nil, nil])
+        let result = try await request.run()
+        let reel = ReelReader(result.output)
+
+        #expect(try await reel.lettering(at: 0.3).count > 2_000)  // The title, as before.
+        let corner = Self.labelCorner
+        #expect(try await reel.lettering(at: 1.6, rows: corner.rows, columns: corner.columns).count == 0)
+        #expect(try ReelManifest.read(from: result.manifest).clips.map(\.label) == [nil, nil])
+    }
+
     @Test func theTitleAndSubtitleShowOverTheOpeningClipThenFadeOut() async throws {
         let work = try ReelWork()
         try await work.clip("a.mov", seconds: 2.5, bands: [.blue])
@@ -268,6 +307,152 @@ final class ReelWork {
         for y in [0.5, 0.78, 0.95] {
             #expect(try await reel.color(at: 3.2, x: 0.03, y: y).matches(.white, tolerance: 6), "\(y)")
         }
+    }
+
+    /// The lower-left corner of the frame, as fractions from the top left, where a date label sits.
+    static let labelCorner = (rows: 0.9...1.0, columns: 0.0...0.5)
+
+    @Test func aClipWithADateLabelShowsItInTheLowerLeftClearOfTheTitle() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 2.5, bands: [.blue])
+        try await work.clip("b.mov", seconds: 2.5, bands: [.red])
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"}]"#)
+        try work.edit([("A", 0, 2.5), ("B", 0, 2.5)], labels: ["B": "Dec 24"], version: 2)
+        let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
+            .run().output)
+        let corner = Self.labelCorner
+
+        // Light lettering low in the left of the frame, a second into the labelled clip...
+        let label = try await reel.lettering(at: 3.5, rows: corner.rows, columns: corner.columns)
+        #expect(label.count > 40, "\(label)")
+        #expect(label.top > 0.9)
+        // ...and none anywhere else: not to its right, nor in the title's place above it.
+        #expect(try await reel.lettering(at: 3.5, rows: corner.rows, columns: 0.5...1).count == 0)
+        #expect(try await reel.lettering(at: 3.5, rows: 0...0.9).count == 0)
+        // While the title shows over the opening clip, which has no label, the corner is clear.
+        #expect(try await reel.lettering(at: 0.5, rows: corner.rows, columns: corner.columns).count == 0)
+        #expect(try await reel.color(at: 3.5).matches(.red))
+    }
+
+    @Test func aDateLabelIsInTheSubtitlesLightGreyNotPureWhite() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 1, bands: [.blue])
+        try await work.clip("b.mov", seconds: 2.5, bands: [.blue])
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"}]"#)
+        try work.edit([("A", 0, 1), ("B", 0, 2.5)], labels: ["B": "Dec 24"], version: 2)
+        let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
+            .run().output)
+        let corner = Self.labelCorner
+
+        // The subtitle's ink is 0.93 grey, about 237 of 255: the label's strokes are light...
+        #expect(try await reel.lettering(at: 1.8, rows: corner.rows, columns: corner.columns).count > 40)
+        // ...but none of them are pure white, as the title's are.
+        let white = try await reel.pixels(at: 1.8, rows: corner.rows, columns: corner.columns) {
+            $0 > 248 && $1 > 248 && $2 > 248
+        }
+        #expect(white.count == 0, "\(white)")
+    }
+
+    @Test func aDateLabelsCapitalsAreAbout8PixelsTallAt1080() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 1, bands: [.blue])
+        try await work.clip("b.mov", seconds: 2.5, bands: [.blue])
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"}]"#)
+        try work.edit([("A", 0, 1), ("B", 0, 2.5)], labels: ["B": "Dec 24"], version: 2)
+        let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
+            .run().output)
+        let corner = Self.labelCorner
+
+        // "Dec 24" has no descenders, so its light strokes span the capitals' height: an 11.7 pt font,
+        // 1.08% of the 1080 px short edge, has capitals about 8 px tall. The frame is 1920 px tall.
+        let label = try await reel.lettering(at: 1.8, rows: corner.rows, columns: corner.columns)
+        let tall = (label.bottom - label.top) * 1920
+        #expect((7...10).contains(tall), "\(tall)")
+    }
+
+    @Test func aDateLabelHoldsThenIsGoneByOneAndThreeQuarterSecondsIntoItsClip() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 1, bands: [.blue])
+        try await work.clip("b.mov", seconds: 3, bands: [.red])
+        try await work.clip("c.mov", seconds: 2, bands: [.green])
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"},{"id":"C","path":"c.mov"}]"#)
+        try work.edit([("A", 0, 1), ("B", 0, 3), ("C", 0, 2)], labels: ["B": "Dec 24"], version: 2)
+        let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
+            .run().output)
+        let corner = Self.labelCorner
+        func label(at time: Double) async throws -> Int {
+            try await reel.lettering(at: time, rows: corner.rows, columns: corner.columns).count
+        }
+
+        // B starts at 1 s: the label is in by a quarter second, still held at 1.2 s, gone by 1.8 s.
+        #expect(try await label(at: 1.4) > 40)
+        #expect(try await label(at: 2.2) > 40)
+        for time in [2.8, 3.5] { #expect(try await label(at: time) == 0, "\(time)") }
+        // C has no label.
+        for time in [4.3, 4.8] { #expect(try await label(at: time) == 0, "\(time)") }
+    }
+
+    @Test func aDateLabelIsGoneBeforeAShortClipEnds() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 1, bands: [.blue])
+        try await work.clip("b.mov", seconds: 1, bands: [.red])
+        try await work.clip("c.mov", seconds: 2, bands: [.green])
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"},{"id":"C","path":"c.mov"}]"#)
+        try work.edit([("A", 0, 1), ("B", 0, 0.8), ("C", 0, 2)], labels: ["B": "Dec 24"], version: 2)
+        let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
+            .run().output)
+        let corner = Self.labelCorner
+        func label(at time: Double) async throws -> Int {
+            try await reel.lettering(at: time, rows: corner.rows, columns: corner.columns).count
+        }
+
+        // Over B's 0.8 s segment, from 1 s, the label shows partway and is gone as C starts at 1.8 s.
+        #expect(try await label(at: 1.3) > 40)
+        for time in [1.8, 1.85, 2.2] { #expect(try await label(at: time) == 0, "\(time)") }
+    }
+
+    @Test func overABrightClipADateLabelReadsOnItsShadowWithNoBand() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 1, bands: [.blue])
+        try await work.clip("snow.mov", width: 180, height: 320, seconds: 2, bands: [.white])
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"snow.mov"}]"#)
+        try work.edit([("A", 0, 1), ("B", 0, 2)], labels: ["B": "Dec 24"], version: 2)
+        let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
+            .run().output)
+        let corner = Self.labelCorner
+
+        // The soft shadow sets the white strokes apart from the white clip, close around them...
+        let shade = try await reel.shade(at: 1.6, rows: corner.rows, columns: corner.columns)
+        #expect(shade.count > 40, "\(shade)")
+        #expect(shade.top > 0.94, "\(shade)")
+        // ...with no band: beside the lettering, and above it, the clip is untouched.
+        for (x, y) in [(0.03, 0.97), (0.45, 0.97), (0.03, 0.9), (0.5, 0.78)] {
+            #expect(try await reel.color(at: 1.6, x: x, y: y).matches(.white, tolerance: 6), "\(x), \(y)")
+        }
+        // Once the label is gone the corner is white again.
+        #expect(try await reel.shade(at: 2.9, rows: corner.rows, columns: corner.columns).count == 0)
+    }
+
+    @Test func eachClipCarriesItsOwnOverlayTimedWithinItsSegment() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 1, bands: [.red])
+        try await work.clip("b.mov", seconds: 2, bands: [.blue])
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"}]"#)
+        try work.edit([("A", 0, 1), ("B", 0.25, 1.75)])
+        var request = try work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
+        // The opening clip carries the title; the others carry none.
+        #expect(request.clips[0].overlay != nil && request.clips[1].overlay == nil)
+
+        // Green over the first half second of B's segment, told that segment's 1.5 s length.
+        request.clips[1].overlay = { frame, time, length in
+            guard time < 0.5, abs(length - 1.5) < 0.05 else { return frame }
+            return CIImage(color: CIColor(red: 20 / 255, green: 200 / 255, blue: 20 / 255))
+                .cropped(to: frame.extent)
+        }
+        let reel = ReelReader(try await request.run().output)
+        #expect(try await reel.color(at: 0.5).matches(.red))
+        #expect(try await reel.color(at: 1.2).matches(.green))
+        #expect(try await reel.color(at: 2.0).matches(.blue))
     }
 
     @Test func aPlanWithoutASubtitleShowsTheTitleAlone() async throws {
@@ -480,8 +665,9 @@ final class ReelWork {
     }
 
     @Test(arguments: [
-        ("[]", "The edit file must be a JSON object: {\"title\": \"...\", \"subtitle\": \"...\", \"canvas\": "
-            + "\"portrait\", \"quality\": 1080, \"clips\": [{\"id\": \"ID1\", \"start\": 0.0, \"end\": 3.0}, ...]}"),
+        ("[]", "The edit file must be a JSON object: {\"version\": 2, \"title\": \"...\", \"subtitle\": \"...\", \"canvas\": "
+            + "\"portrait\", \"quality\": 1080, \"clips\": [{\"id\": \"ID1\", \"start\": 0.0, \"end\": 3.0, "
+            + "\"label\": \"Dec 24\"}, ...]}"),
         (#"{"clips": [{"id": "A", "start": 0, "end": 1}]}"#, "The edit file needs a title."),
         (#"{"title": "T", "clips": []}"#,
          "The edit file's clips must list at least one clip: {\"id\", \"start\", \"end\"}."),
@@ -496,8 +682,8 @@ final class ReelWork {
          "canvas must be one of: landscape, portrait, square."),
         (#"{"title": "T", "quality": 720, "clips": [{"id": "A", "start": 0, "end": 1}]}"#,
          "quality must be one of: 1080, 2160."),
-        (#"{"version": 2, "title": "T", "clips": [{"id": "A", "start": 0, "end": 1}]}"#,
-         "The edit file is version 2; this compose-reel reads version 1. Draft the reel again."),
+        (#"{"version": 3, "title": "T", "clips": [{"id": "A", "start": 0, "end": 1}]}"#,
+         "The edit file is version 3; this compose-reel reads versions 1 to 2. Draft the reel again."),
     ])
     func invalidEditFilesAreUsageErrors(edit: String, expected: String) throws {
         let work = try ReelWork()
@@ -546,8 +732,8 @@ final class ReelWork {
         guard case .version = try work.parse("--version") else { Issue.record("expected version"); return }
         #expect(ReelInvocation.versionText == "compose-reel \(PhotoCollage.version)")
         for option in ["--output", "--edit-from <edit.json>", "--inputs <clips.json>", "--canvas", "--quality 1080|2160",
-                       "Exit status"] {
-            #expect(ReelInvocation.usage.contains(option))
+                       "Exit status", "date label", #""label": "Dec 24""#, "version 1"] {
+            #expect(ReelInvocation.usage.contains(option), "\(option)")
         }
     }
 

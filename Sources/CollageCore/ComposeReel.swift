@@ -28,19 +28,28 @@ public enum ReelInvocation {
         the draft to choose; any given are kept as written:
           {"title": "...", "subtitle": "...", "canvas": "portrait", "quality": 1080,
            "clips": [{"id": "ID1"}, {"id": "ID2", "start": 1.0, "end": 4.0}, ...]}
+        A plan's clip may also give its date, copied from photos search: an ISO 8601 date such as
+        "2026-12-24", that day on this Mac, or a date-time with its offset. When every clip played has
+        one, they never go back, and they cover more than one day, the draft writes date labels into
+        the edit file: on a clip where the date moves on, but never the opening clip, at least 8 s of
+        reel after the last label. They are by day up to about a month and by month over longer, with
+        the year when the dates cross one, in this Mac's language.
 
         The final run renders the clips an edit file names, in its order, into one reel: hard cuts at
         30 fps, as an SDR H.264 MP4, with each clip's own sound fading in and out at every cut. It scores
         nothing: it plays the edit file's segments as written, at its canvas and quality, so it takes no
         --canvas or --quality; to change them, set them in the plan and draft again. Writes a manifest
         beside it, named after the whole output file: reel.mp4 gets reel.mp4.manifest.json, recording
-        the clips by Photos ID with their segments, the order, canvas, quality and title.
+        the clips by Photos ID with their segments and date labels, the order, canvas, quality and title.
 
-        The edit file is a JSON object:
-          {"title": "...", "subtitle": "...", "canvas": "portrait", "quality": 1080,
-           "clips": [{"id": "ID1", "start": 0.0, "end": 3.0}, ...]}
+        The edit file is a JSON object, version 2:
+          {"version": 2, "title": "...", "subtitle": "...", "canvas": "portrait", "quality": 1080,
+           "clips": [{"id": "ID1", "start": 0.0, "end": 3.0}, {"id": "ID2", "start": 1.0, "end": 4.0,
+                     "label": "Dec 24"}, ...]}
           clips     the clips by Photos ID in the order they play, each once; start and end are the
-                    seconds of the clip to play
+                    seconds of the clip to play; label, optional, is the clip's date label, drawn
+                    exactly as written
+          version   optional; an edit file of version 1 still renders, with no date labels
           canvas    portrait|landscape|square (default portrait): 1080x1920, 1920x1080 or 1080x1080
           quality   1080|2160 (default 1080); 2160 doubles the size
           subtitle  optional
@@ -49,7 +58,9 @@ public enum ReelInvocation {
         landscape clip on a portrait canvas, is drawn whole over a blurred, enlarged copy of itself.
         The title and subtitle are drawn over the opening clip, in the collage title card's lettering,
         on a soft shade. They fade in over the first 0.25 s and out between 2 and 2.75 s, or sooner
-        over a shorter opening clip, so they are gone before it ends.
+        over a shorter opening clip, so they are gone before it ends. A clip's date label is drawn
+        small in the lower-left corner, light with a soft shadow and no shade behind it. It fades in
+        over the clip's first 0.25 s and out between 1.25 and 1.75 s, or sooner over a shorter clip.
 
         Options:
           --draft                             choose the segments and write the edit file, storyboard
@@ -183,15 +194,14 @@ public struct ReelRequest: Sendable {
     public var output: URL
     /// The edit file as read: the final reel is rendered exactly as it says.
     public var edit: ReelEdit
-    /// The edit file's clips in order, each with its file.
+    /// The edit file's clips in order, each with its file and overlay: the edit file's title over the
+    /// opening clip, unless replaced. The draft's preview MP4 renders its clips the same way, so it
+    /// shows the title too.
     public var clips: [ReelClip]
     /// Draws each clip's frame onto the canvas; `ReelFitting.canvasFit` unless replaced.
     public var fit: ReelFit = ReelFitting.canvasFit
     /// Finds the subject a clip's crop aims at; on-device Vision unless replaced.
     public var detectSubjects: SubjectDetector = { VisionSubjects.detect(in: $0) }
-    /// Draws over each finished frame: the edit file's title over the opening seconds, unless replaced.
-    /// The draft's preview MP4 renders with the same overlay, so it shows the title too.
-    public var overlay: ReelOverlay?
 
     public var pixelSize: PixelSize { edit.settings.pixelSize }
 
@@ -217,16 +227,16 @@ public struct ReelRequest: Sendable {
             throw UsageError("Invalid --edit-from file \(editPath): \(error.message)")
         }
         clips = edit.reelClips(files: try line.files(for: edit.ids, of: .editFile))
-        overlay = edit.settings.titleOverlay
     }
 
     /// Renders the reel and writes it with its manifest.
     public func run() async throws -> ReelResult {
         let size = pixelSize
         let outcome = try await ReelRender.render(clips, to: output, size: size, fit: fit,
-                                                  detectSubjects: detectSubjects, overlay: overlay)
-        let record = ReelManifest(settings: edit.settings,
-                                  clips: outcome.used.map { ReelManifest.Clip(id: $0.id, segment: $0.segment) })
+                                                  detectSubjects: detectSubjects)
+        // The edit file's clips that played, as written: segments and date labels.
+        let played = Set(outcome.used.map(\.id))
+        let record = ReelManifest(settings: edit.settings, clips: edit.clips.filter { played.contains($0.id) })
         try record.write(to: manifest)
         return ReelResult(output: output, manifest: manifest, width: size.width, height: size.height,
                           duration: outcome.duration, used: outcome.used.count, notUsed: outcome.notUsed)
