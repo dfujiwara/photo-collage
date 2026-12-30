@@ -36,15 +36,17 @@ public enum PhotosInvocation {
               image, including a Live Photo's still; video is a video; live is a Live Photo's
               motion. Videos and Live Photo motion are clips. With anything but photo alone,
               results are {id, date, width, height, favorite, kind, duration}: kind is photo,
-              video or live, and each clip has duration in seconds (about 3 for live). A Live
-              Photo is listed once for each of photo and live asked for. Filters and --limit
-              apply to every kind.
-          photos thumbnails --ids ID1,ID2 [--size 512] --output DIR
+              video or live, and each clip has duration in seconds. A live clip's duration is
+              an estimate, about 3, not its motion's measured length, which may be shorter or longer.
+              A Live Photo is listed once for each of photo and live asked for. Filters and
+              --limit apply to every kind.
+          photos thumbnails --ids ID1,ID2 [--size 512] [--media photo|live] --output DIR
               Write a small, upright JPEG preview of each photo's original, unedited image to DIR
               (longest edge at most --size pixels, 16-2048) and print a JSON array of {id, path}
               or {id, error, message}. Clip IDs from search --media get one upright
-              frame from the middle of each clip: a video's with its Photos edits applied, and
-              a Live Photo's still, which Photos takes from the middle of its motion.
+              frame from the middle of each clip: a video's with its Photos edits applied. A
+              Live Photo is previewed from its still (--media photo, the default) or, with
+              --media live, from the middle of its motion as photos export-clips writes it.
               Exits nonzero when no preview could be written.
           photos albums
               Print the user's albums as a JSON array of {id, title, photoCount}.
@@ -62,7 +64,8 @@ public enum PhotosInvocation {
               Print one photo as JSON {id, date, width, height, favorite, latitude, longitude}.
               date is the capture time in ISO 8601 with the Mac's UTC offset; latitude and
               longitude are null when the photo has no location. A clip also has kind and duration
-              as in photos search; a Live Photo is described as a live clip.
+              as in photos search, a live clip's duration being the same estimate; a Live Photo is
+              described as a live clip.
           photos fingerprint
               Print a summary of the whole library as JSON {albums, assets, digest, lastModified}.
               Run it before and after other commands: the output is the same unless something

@@ -61,7 +61,7 @@ If the user names an album, run `./scripts/photos albums`. It prints `[{"id","ti
 ./scripts/photos search --year YYYY --media video,live [--favorites] [--album ID] --limit N
 ```
 
-This prints `[{"id","date","width","height","favorite","kind","duration"}]` in date order. `kind` is `video` or `live` (a Live Photo's motion, about 3 s), and `duration` is the clip's length in seconds. Screenshots and hidden items are excluded.
+This prints `[{"id","date","width","height","favorite","kind","duration"}]` in date order. `kind` is `video` or `live` (a Live Photo's motion), and `duration` is the clip's length in seconds. For `live` it is only an estimate, about 3 s: the real motion may be shorter or longer. Screenshots and hidden items are excluded.
 
 The reel plays each clip for about 2–5 s, so it needs about one clip per 3.5 s of target length: 13 clips for 45 s, 26 for 90 s. Call this the **clip count**. `--limit` samples across the whole range, so use about 3 times the clip count (for 45 s, `--limit 40`). This gives you room to drop duplicates and weak clips and to keep spares.
 
@@ -73,10 +73,10 @@ The reel plays each clip for about 2–5 s, so it needs about one clip per 3.5 s
 Number the batches 1, 2, 3 and so on:
 
 ```
-./scripts/photos thumbnails --ids ID1,ID2,... --size 512 --output "$WORK/previews" > "$WORK/previews-1.json"
+./scripts/photos thumbnails --ids ID1,ID2,... --size 512 --media live --output "$WORK/previews" > "$WORK/previews-1.json"
 ```
 
-Send about 24 IDs per batch. Each batch prints `[{"id","path"} | {"id","error","message"}]`, with one upright frame from the middle of each clip: for a video, with its Photos edits applied; for a Live Photo, its still. The command exits 4 only if no preview in the batch was written. Skip any ID that has an `error` (`not_found`, `unavailable`, `timed_out` or `output_failed`); `message` says why. View only the files listed under `path`.
+Send about 24 IDs per batch. Each batch prints `[{"id","path"} | {"id","error","message"}]`, with one upright frame from the middle of each clip: for a video, with its Photos edits applied; for a Live Photo, from its motion (that is what `--media live` asks for; without it you would get the still). The command exits 4 only if no preview in the batch was written. Skip any ID that has an `error` (`not_found`, `unavailable`, `timed_out` or `output_failed`); `message` says why. View only the files listed under `path`.
 
 ### 5. Choose the clips and spares
 
@@ -156,7 +156,7 @@ View the storyboard, and read the edit file and `notUsed`.
 
 **Shortfall.** `shortfall` is how many seconds short of the target the draft is. When it is more than a few seconds and spares remain, add spares to `plan.json` in flow order, export them as in step 6, and draft again. Otherwise accept the shorter reel and report it in step 11.
 
-**Segments.** Check each storyboard row: the moment the clip was chosen for should be in its frames, the subject in view, and the opening row should leave room for the title over it. The title holds for 2 s and is gone by 2.75 s, or sooner when the opening segment is shorter, so it never shows over the second clip; an opening segment under about 3 s leaves it little time to read. If a segment misses the moment, set that clip's `start` and `end` in `plan.json`, within the clip's `duration` from step 3, about 2–5 s apart, and draft again. The draft keeps given times as written and fills the rest around them.
+**Segments.** Check each storyboard row: the moment the clip was chosen for should be in its frames, the subject in view, and the opening row should leave room for the title over it. The title holds for 2 s and is gone by 2.75 s, or sooner when the opening segment is shorter, so it never shows over the second clip; an opening segment under about 3 s leaves it little time to read. If a segment misses the moment, set that clip's `start` and `end` in `plan.json`, within the clip's `duration` from step 3, about 2–5 s apart, and draft again. Don't set them on a Live Photo, whose `duration` is only an estimate, unless the times you want lie inside the segment its storyboard row already shows, which the draft measured from the real clip; otherwise leave its segment to the draft. The draft keeps given times as written and fills the rest around them.
 
 Redraft at most twice for segments, so the run stays short. Each new draft overwrites the last, and the final always comes from the latest draft's edit file. When the draft is right, tell the user the preview MP4's path (`$WORK/draft.mp4`) so they can watch it on their Mac, but don't wait for them unless they asked to approve it.
 

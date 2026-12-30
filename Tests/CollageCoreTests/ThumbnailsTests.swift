@@ -118,11 +118,29 @@ private func sidewaysClip() async throws -> URL {
         ("thumbnails --ids A --output previews --size 0", "Use a whole number from 16 to 2048 for --size."),
         ("thumbnails --ids A --output previews --size 4096", "Use a whole number from 16 to 2048 for --size."),
         ("thumbnails --ids A --output previews --size big", "Use a whole number from 16 to 2048 for --size."),
+        ("thumbnails --ids A --output previews --media video", "Use photo or live for --media."),
+        ("thumbnails --ids A --output previews --media photo,live", "Use photo or live for --media."),
         ("thumbnails --ids A --output previews --count 3",
          "Unknown option --count for photos thumbnails. Run photos --help for usage."),
     ])
     func rejectsInvalidArguments(line: String, expected: String) {
         #expect(message { _ = try thumbnails(line) } == expected)
+    }
+
+    @Test func aLivePhotoIsPreviewedFromItsStillUnlessMediaLiveAsksForItsMotion() throws {
+        let still = try thumbnails("thumbnails --ids A --output previews")
+        #expect(still.media == .photo)
+        #expect(still.source(isVideo: false, isLivePhoto: true) == .image)
+        #expect(still.source(isVideo: false, isLivePhoto: false) == .image)
+        #expect(still.source(isVideo: true, isLivePhoto: false) == .clipMiddleFrame)
+
+        let motion = try thumbnails("thumbnails --ids A --output previews --media live")
+        #expect(motion.media == .live)
+        #expect(motion.source(isVideo: false, isLivePhoto: true) == .motionMiddleFrame)
+        // A still photo and a video are previewed as without it.
+        #expect(motion.source(isVideo: false, isLivePhoto: false) == .image)
+        #expect(motion.source(isVideo: true, isLivePhoto: false) == .clipMiddleFrame)
+        #expect(try thumbnails("thumbnails --ids A --output previews --media photo").media == .photo)
     }
 
     @Test func previewFileNamesKeepThePhotoIdReadable() {

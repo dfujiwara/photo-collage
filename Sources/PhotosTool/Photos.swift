@@ -256,6 +256,18 @@ extension PhotosSource {
         return .failed(.outputFailed)
     }
 
+    /// The Live Photo's motion as `exportClip` takes it (the edited motion when there is one),
+    /// downloaded from iCloud if needed into `file`. Finishes with nil on success or a description of
+    /// what went wrong; times out when the download stalls. Read-only.
+    func liveMotion(of asset: PHAsset, to file: URL) async -> Watchdog.Outcome<String?> {
+        let resources = PHAssetResource.assetResources(for: asset)
+        guard let motion = resources.first(where: { $0.type == .fullSizePairedVideo })
+                ?? resources.first(where: { $0.type == .pairedVideo }) else {
+            return .finished("Photos has no motion file for this Live Photo")
+        }
+        return await Self.download(motion, to: file, as: .preview)
+    }
+
     /// Streams the resource's data into `file`, downloading from iCloud if needed. Finishes with
     /// nil on success or a description of what went wrong; times out when the download stalls.
     private static func download(_ resource: PHAssetResource, to file: URL,

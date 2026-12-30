@@ -1,3 +1,4 @@
+import AVFoundation
 import CollageCore
 import Darwin
 import Foundation
@@ -111,14 +112,29 @@ struct PhotosCommand {
                                   _ photos: PhotosSource) async -> PhotoOutcome {
         guard let asset else { return .failed(.notFound) }
         let preview: Data
-        // A Live Photo's still is the key frame from the middle of its motion, so photos and
-        // Live Photos alike are previewed from their image.
-        if asset.mediaType == .video {
+        let isLivePhoto = asset.mediaType == .image && asset.mediaSubtypes.contains(.photoLive)
+        switch request.source(isVideo: asset.mediaType == .video, isLivePhoto: isLivePhoto) {
+        case .clipMiddleFrame:
             guard case .finished(let loaded) = await photos.video(for: asset) else { return .failed(.timedOut(.preview)) }
             guard let video = loaded, let frame = try? await request.middleFrame(of: video.asset)
             else { return .failed(.unavailable()) }
             preview = frame
-        } else {
+        case .motionMiddleFrame:
+            guard let staging = try? FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                                             appropriateFor: request.output, create: true)
+            else { return .failed(.outputFailed) }
+            defer { try? FileManager.default.removeItem(at: staging) }
+            let motion = staging.appendingPathComponent("motion.mov")
+            switch await photos.liveMotion(of: asset, to: motion) {
+            case .timedOut: return .failed(.timedOut(.preview))
+            case .finished(let error?): return .failed(.unavailable(detail: error))
+            case .finished(nil): break
+            }
+            guard let frame = try? await request.middleFrame(of: AVURLAsset(url: motion))
+            else { return .failed(.unavailable()) }
+            preview = frame
+        case .image:
+            // A Live Photo's still is the key frame Photos picked from its motion.
             guard case .finished(let loaded) = await photos.imageData(for: asset) else {
                 return .failed(.timedOut(.preview))
             }
