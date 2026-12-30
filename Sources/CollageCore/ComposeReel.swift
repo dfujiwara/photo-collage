@@ -183,15 +183,14 @@ public struct ReelRequest: Sendable {
     public var output: URL
     /// The edit file as read: the final reel is rendered exactly as it says.
     public var edit: ReelEdit
-    /// The edit file's clips in order, each with its file.
+    /// The edit file's clips in order, each with its file and overlay: the edit file's title over the
+    /// opening clip, unless replaced. The draft's preview MP4 renders its clips the same way, so it
+    /// shows the title too.
     public var clips: [ReelClip]
     /// Draws each clip's frame onto the canvas; `ReelFitting.canvasFit` unless replaced.
     public var fit: ReelFit = ReelFitting.canvasFit
     /// Finds the subject a clip's crop aims at; on-device Vision unless replaced.
     public var detectSubjects: SubjectDetector = { VisionSubjects.detect(in: $0) }
-    /// Draws over each finished frame: the edit file's title over the opening seconds, unless replaced.
-    /// The draft's preview MP4 renders with the same overlay, so it shows the title too.
-    public var overlay: ReelOverlay?
 
     public var pixelSize: PixelSize { edit.settings.pixelSize }
 
@@ -217,14 +216,13 @@ public struct ReelRequest: Sendable {
             throw UsageError("Invalid --edit-from file \(editPath): \(error.message)")
         }
         clips = edit.reelClips(files: try line.files(for: edit.ids, of: .editFile))
-        overlay = edit.settings.titleOverlay
     }
 
     /// Renders the reel and writes it with its manifest.
     public func run() async throws -> ReelResult {
         let size = pixelSize
         let outcome = try await ReelRender.render(clips, to: output, size: size, fit: fit,
-                                                  detectSubjects: detectSubjects, overlay: overlay)
+                                                  detectSubjects: detectSubjects)
         let record = ReelManifest(settings: edit.settings,
                                   clips: outcome.used.map { ReelManifest.Clip(id: $0.id, segment: $0.segment) })
         try record.write(to: manifest)

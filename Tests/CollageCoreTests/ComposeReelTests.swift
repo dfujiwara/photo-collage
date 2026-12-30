@@ -1,5 +1,6 @@
 import AVFoundation
 import CollageCore
+import CoreImage
 import Foundation
 import Testing
 
@@ -268,6 +269,28 @@ final class ReelWork {
         for y in [0.5, 0.78, 0.95] {
             #expect(try await reel.color(at: 3.2, x: 0.03, y: y).matches(.white, tolerance: 6), "\(y)")
         }
+    }
+
+    @Test func eachClipCarriesItsOwnOverlayTimedWithinItsSegment() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 1, bands: [.red])
+        try await work.clip("b.mov", seconds: 2, bands: [.blue])
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"}]"#)
+        try work.edit([("A", 0, 1), ("B", 0.25, 1.75)])
+        var request = try work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
+        // The opening clip carries the title; the others carry none.
+        #expect(request.clips[0].overlay != nil && request.clips[1].overlay == nil)
+
+        // Green over the first half second of B's segment, told that segment's 1.5 s length.
+        request.clips[1].overlay = { frame, time, length in
+            guard time < 0.5, abs(length - 1.5) < 0.05 else { return frame }
+            return CIImage(color: CIColor(red: 20 / 255, green: 200 / 255, blue: 20 / 255))
+                .cropped(to: frame.extent)
+        }
+        let reel = ReelReader(try await request.run().output)
+        #expect(try await reel.color(at: 0.5).matches(.red))
+        #expect(try await reel.color(at: 1.2).matches(.green))
+        #expect(try await reel.color(at: 2.0).matches(.blue))
     }
 
     @Test func aPlanWithoutASubtitleShowsTheTitleAlone() async throws {
