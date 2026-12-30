@@ -325,7 +325,7 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
         // show 0.1-0.6, but a face spans 0.55-0.7: the crop slides right just far enough to hold it.
         let crop = Collage.fillCrop(aspectRatio: 2, frame: CGSize(width: 500, height: 500),
                                     subject: CGRect(x: 0.3, y: 0.4, width: 0.1, height: 0.2),
-                                    faces: [CGRect(x: 0.55, y: 0.4, width: 0.15, height: 0.2)])
+                                    protected: [CGRect(x: 0.55, y: 0.4, width: 0.15, height: 0.2)])
         #expect(close(crop, CGRect(x: 0.2, y: 0, width: 0.5, height: 1)))
     }
 

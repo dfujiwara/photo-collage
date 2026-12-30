@@ -9,8 +9,9 @@ extension Collage {
         public static let fullClusterShare: CGFloat = 0.55
         public static let fullClusterUpTo = 8
         public static let crowdedClusterShare: CGFloat = 0.40
-        /// How far below its target the cluster may shrink so the prints keep the size floor.
-        public static let clusterShareGive: CGFloat = 0.1
+        /// How far below its target share the cluster may fall, where the ring cannot thin further without
+        /// taking its prints under the size floor.
+        public static let clusterShareLeeway: CGFloat = 0.1
         /// No print's shorter side is less than this share of the canvas's short edge.
         public static let printFloor: CGFloat = 1.0 / 8
         /// The least share of every print's area that the photos and title card above it leave visible.
@@ -29,7 +30,7 @@ extension Collage {
             let crowding = CGFloat(min(max(photoCount - fullClusterUpTo, 0), maxPhotos - fullClusterUpTo))
                 / CGFloat(maxPhotos - fullClusterUpTo)
             let target = fullClusterShare + (crowdedClusterShare - fullClusterShare) * crowding
-            return (target - clusterShareGive)...target
+            return (target - clusterShareLeeway)...target
         }
     }
 }

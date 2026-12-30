@@ -120,7 +120,7 @@ extension Collage {
     public static func layoutCandidates(_ photos: [LayoutPhoto], canvas: CGSize, titleCorner: TitleCorner,
                                         seed: Int = defaultSeed) -> [CollageLayout] {
         var subSeeds = SeededRandom(seed: seed)
-        return (0..<max(1, Tuning.candidates)).map { k in
+        return (0..<Tuning.candidates).map { k in
             let stream = k == 0 ? seed : Int(truncatingIfNeeded: subSeeds.next())
             return arrange(photos, canvas: canvas, titleCorner: titleCorner, seed: seed, stream: stream)
         }
@@ -141,12 +141,13 @@ extension Collage {
         let featuredPhotos = featured.map { photos[$0] }
         let featuredCluster = FeaturedCluster(featuredPhotos, border: featuredBorder)
         let canvasArea = canvas.width * canvas.height
+        let share = Tuning.clusterShare(photoCount: photos.count)
+        let floor = Tuning.printFloor * min(canvas.width, canvas.height)
         let ring = Ring(prints: small.count, in: bounds, gap: gap, corner: titleCorner, seed: seed, random: &random,
-                        clusterArea: Tuning.clusterShare(photoCount: photos.count).upperBound * canvasArea,
-                        leastClusterArea: Tuning.clusterShare(photoCount: photos.count).lowerBound * canvasArea,
-                        printFloor: Tuning.printFloor * min(canvas.width, canvas.height),
-                        clusterShapes: { featuredCluster.shapes(in: $0) },
-                        featuredArea: { featuredCluster.filledArea(in: $0) })
+                        cluster: Ring.Cluster(area: share.lowerBound * canvasArea...share.upperBound * canvasArea,
+                                              printFloor: floor,
+                                              shapes: { featuredCluster.shapes(in: $0) },
+                                              filledArea: { featuredCluster.filledArea(in: $0) }))
 
         func placement(_ index: Int, frame: CGRect, rotation: CGFloat) -> PhotoPlacement {
             let edge = featured.contains(index) ? featuredBorder : printBorder
@@ -154,7 +155,7 @@ extension Collage {
             return PhotoPlacement(frame: frame, rotation: rotation,
                                   crop: fillCrop(aspectRatio: photo.aspectRatio,
                                                  frame: frame.insetBy(dx: edge, dy: edge).size,
-                                                 subject: photo.subject, faces: photo.protected),
+                                                 subject: photo.subject, protected: photo.protected),
                                   zIndex: 0, border: edge)
         }
 
@@ -173,7 +174,7 @@ extension Collage {
             let clear = cluster.indices.allSatisfy { later in
                 let outline = Self.outline(of: cluster[later])
                 return (0..<later).allSatisfy { earlier in
-                    !faceBoxes(photos[featured[earlier]].protected, in: cluster[earlier]).contains(where: outline.intersects)
+                    !protectedBoxes(photos[featured[earlier]].protected, in: cluster[earlier]).contains(where: outline.intersects)
                 }
             }
             for (index, featuredPlacement) in zip(featured, cluster) { placements[index] = featuredPlacement }
@@ -181,7 +182,6 @@ extension Collage {
         }
         let anchors = featured.map { placements[$0] }
         let smallestFeatured = anchors.map { $0.frame.width * $0.frame.height }.min() ?? 0
-        let floor = Tuning.printFloor * min(canvas.width, canvas.height)
         // Each print's own cell, kept under the featured frames' size, shaped close to its photo so
         // its crop holds the photo's faces whole, and no smaller than the floor.
         let cells = zip(small, ring.cells).map { index, cell in
@@ -191,8 +191,8 @@ extension Collage {
                 .moved(outOf: ring.cluster, within: bounds)
         }
 
-        // Faces already on the canvas, which no print placed after them may cover.
-        var covered = featured.flatMap { faceBoxes(photos[$0].protected, in: placements[$0]) }
+        // Protected boxes already on the canvas, which no print placed after them may cover.
+        var covered = featured.flatMap { protectedBoxes(photos[$0].protected, in: placements[$0]) }
         // What shows of each photo already on the canvas, which no print placed after it may bury.
         let card = TurnedFrame(ring.titleCard, rotation: 0)
         func underCard(_ placement: PhotoPlacement) -> Showing {
@@ -213,18 +213,20 @@ extension Collage {
             // A later print may fall back to its own cell, tilted a quarter gap past it, so no face
             // may be placed there.
             let laterCells = cells[(position + 1)...].map { $0.insetBy(dx: -gap / 4, dy: -gap / 4) }
+            // Whether a spot keeps every protected box already down uncovered and buries no photo.
+            func clear(_ candidate: PhotoPlacement) -> Bool {
+                let turned = TurnedFrame(candidate)
+                let outline = turned.outline
+                return !covered.contains(where: outline.intersects) && !showing.contains { $0.buried(by: turned) }
+            }
             placements[index] = scatter.place(cell, deep: position.isMultiple(of: 2) == ring.deepFirst,
                                               alongX: ring.inHorizontalBand[position],
                                               tilt: tilt, neighbours: prints,
                                               random: &random) { frame, rotation in
                 let candidate = placement(index, frame: frame, rotation: rotation)
-                let outline = Self.outline(of: candidate)
-                guard !covered.contains(where: outline.intersects) else { return nil }
-                let faces = faceBoxes(photos[index].protected, in: candidate)
-                guard !faces.contains(where: { face in laterCells.contains(where: face.intersects) }) else { return nil }
-                let turned = TurnedFrame(candidate)
-                guard !showing.contains(where: { $0.buried(by: turned) }) else { return nil }
-                return candidate
+                let boxes = protectedBoxes(photos[index].protected, in: candidate)
+                guard !boxes.contains(where: { box in laterCells.contains(where: box.intersects) }) else { return nil }
+                return clear(candidate) ? candidate : nil
             } ?? {
                 // Its own cell, tilted inside it and grown to the floor; smaller only where a print at
                 // the floor, in a band thinner than it, would cover a face or an animal or bury a photo,
@@ -233,13 +235,9 @@ extension Collage {
                 let frames = [inCell.grown(toShortSide: floor, border: printBorder)]
                     + (0..<fallbackShrinks).map { inCell.scaled(by: pow(fallbackShrink, CGFloat($0)), border: printBorder) }
                 let tries = frames.map { placement(index, frame: $0, rotation: tilt) }
-                return tries.first { candidate in
-                    let outline = Self.outline(of: candidate)
-                    return !covered.contains(where: outline.intersects)
-                        && !showing.contains { $0.buried(by: TurnedFrame(candidate)) }
-                } ?? tries.last!
+                return tries.first(where: clear) ?? tries.last!
             }()
-            covered += faceBoxes(photos[index].protected, in: placements[index])
+            covered += protectedBoxes(photos[index].protected, in: placements[index])
             let turned = TurnedFrame(placements[index])
             for below in showing.indices { showing[below].cover(turned) }
             showing.append(underCard(placements[index]))
@@ -277,12 +275,12 @@ extension Collage {
         return featured
     }
 
-    /// The canvas boxes around a placement's faces (unit coordinates of the upright photo), turned
-    /// with it. Each box is the whole face, even where the crop leaves part of it out, so a face
-    /// crossing the crop's edge never counts as clear.
-    static func faceBoxes(_ faces: [CGRect], in placement: PhotoPlacement) -> [CGRect] {
+    /// The canvas boxes around a placement's protected boxes, faces and animals (unit coordinates of
+    /// the upright photo), turned with it. Each is the whole box, even where the crop leaves part of it
+    /// out, so a face crossing the crop's edge never counts as clear.
+    static func protectedBoxes(_ boxes: [CGRect], in placement: PhotoPlacement) -> [CGRect] {
         let crop = placement.crop, image = placement.imageFrame, turned = TurnedFrame(placement)
-        return faces.map { face in
+        return boxes.map { face in
             turned.outline(of: [CGPoint(x: face.minX, y: face.minY), CGPoint(x: face.maxX, y: face.maxY),
                                 CGPoint(x: face.minX, y: face.maxY), CGPoint(x: face.maxX, y: face.minY)].map { point in
                 CGPoint(x: image.minX + (point.x - crop.minX) / crop.width * image.width,
@@ -303,13 +301,13 @@ extension Collage {
 
     /// The part of a photo, in unit coordinates, that fills a frame of the given size without
     /// letterboxing: centred on the subject box as far as the photo's edges allow, or on the photo's
-    /// centre when there is no subject, then moved as little as needed to hold every face whole. When
-    /// the faces don't fit the frame's shape, the crop is centred on them.
+    /// centre when there is no subject, then moved as little as needed to hold every protected box (a
+    /// face or an animal) whole. When they don't fit the frame's shape, the crop is centred on them.
     public static func fillCrop(aspectRatio: CGFloat, frame: CGSize, subject: CGRect? = nil,
-                                faces: [CGRect] = []) -> CGRect {
+                                protected: [CGRect] = []) -> CGRect {
         let frameRatio = frame.width / frame.height
         let centre = subject.map { CGPoint(x: $0.midX, y: $0.midY) } ?? CGPoint(x: 0.5, y: 0.5)
-        let keep = faceUnion(faces)
+        let keep = union(protected)
         func start(_ length: CGFloat, around middle: CGFloat, keeping low: CGFloat, _ high: CGFloat) -> CGFloat {
             var start = middle - length / 2
             if !keep.isNull {
@@ -328,19 +326,19 @@ extension Collage {
     /// The shapes a print's frame may take (width over height, inside the border): close to its photo's,
     /// and holding every face whole.
     private static func printShapes(_ photo: LayoutPhoto) -> ClosedRange<CGFloat> {
-        let safe = faceSafeRatios(photo)
+        let safe = protectedSafeRatios(photo)
         return max(safe.lowerBound, photo.aspectRatio / largestStretch)...min(safe.upperBound, photo.aspectRatio * largestStretch)
     }
 
-    /// The frame shapes (width over height, inside the border) whose fill-crop holds every face of the
-    /// photo whole: the photo's own shape always does.
-    static func faceSafeRatios(_ photo: LayoutPhoto) -> ClosedRange<CGFloat> {
-        let keep = faceUnion(photo.protected).intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+    /// The frame shapes (width over height, inside the border) whose fill-crop holds every protected
+    /// box of the photo whole: the photo's own shape always does.
+    static func protectedSafeRatios(_ photo: LayoutPhoto) -> ClosedRange<CGFloat> {
+        let keep = union(photo.protected).intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
         guard !keep.isNull, keep.width > 0, keep.height > 0 else { return 0...CGFloat.infinity }
         return photo.aspectRatio * keep.width...photo.aspectRatio / keep.height
     }
 
-    private static func faceUnion(_ faces: [CGRect]) -> CGRect { faces.reduce(CGRect.null) { $0.union($1) } }
+    private static func union(_ boxes: [CGRect]) -> CGRect { boxes.reduce(CGRect.null) { $0.union($1) } }
 }
 
 /// Arrangements of the featured photos in the cluster area, the preferred first. Each frame has its
@@ -381,7 +379,7 @@ private struct FeaturedCluster {
         let sizes = photos.map { CGSize(width: $0.aspectRatio.squareRoot(), height: 1 / $0.aspectRatio.squareRoot()) }
         (self.photos, self.border, self.sizes) = (photos, border, sizes)
         valid = photos.count > 1 ? Self.validFamilies(photos.count, sizes: sizes) : []
-        let safe = photos.map(Collage.faceSafeRatios)
+        let safe = photos.map(Collage.protectedSafeRatios)
         wider = zip(photos, safe).map { $1.upperBound / $0.aspectRatio }.min() ?? 1
         taller = zip(photos, safe).map { $0.aspectRatio / $1.lowerBound }.min() ?? 1
     }
@@ -795,16 +793,26 @@ private struct Ring {
     /// Each cell's seeded size as a share of its slot, so neighbouring prints differ in size.
     private static let cellSizes: ClosedRange<CGFloat> = 0.85...1
 
-    /// `clusterShapes` gives, for a cluster area, the shapes (width over height) the featured photos
-    /// fill; the bands deepen to bring the area to one of them. `featuredArea` gives the area of the box
-    /// round the featured frames filling a cluster area: the bands thin, no further than a print cell at
-    /// `printFloor` allows, until it reaches `clusterArea`, and the featured photos fill less of the
-    /// cluster area where all of it would take them past that. Wraps that leave the featured photos
-    /// less than `leastClusterArea` even at their thinnest are not used; when every wrap does, only
-    /// the roomiest are.
+    /// What the featured cluster asks of the ring.
+    struct Cluster {
+        /// The area the box round the featured frames should take: the bands thin, no further than a
+        /// print cell at `printFloor` allows, until it reaches the upper bound, and the featured photos
+        /// fill less of the cluster area where all of it would take them past that. Wraps that leave
+        /// less than the lower bound even at their thinnest are not used; when every wrap does, only
+        /// the roomiest are.
+        let area: ClosedRange<CGFloat>
+        let printFloor: CGFloat
+        /// For a cluster area, the shapes (width over height) the featured photos fill; the bands
+        /// deepen to bring the area to one of them.
+        let shapes: (CGRect) -> ClosedRange<CGFloat>
+        /// The area of the box round the featured frames filling a cluster area.
+        let filledArea: (CGRect) -> CGFloat
+    }
+
     init(prints: Int, in bounds: CGRect, gap: CGFloat, corner: TitleCorner, seed: Int, random: inout SeededRandom,
-         clusterArea target: CGFloat, leastClusterArea least: CGFloat, printFloor: CGFloat,
-         clusterShapes: (CGRect) -> ClosedRange<CGFloat>, featuredArea: (CGRect) -> CGFloat) {
+         cluster needs: Cluster) {
+        let (target, least, printFloor) = (needs.area.upperBound, needs.area.lowerBound, needs.printFloor)
+        let (clusterShapes, featuredArea) = (needs.shapes, needs.filledArea)
         let corners = Side.of(corner)
         // A wrap's natural thickness, from its length and the prints; the card keeps the size that
         // gives it, however thin the bands get, and its band keeps room for it.
@@ -1112,8 +1120,7 @@ extension CGRect {
         let image = insetBy(dx: border, dy: border)
         let k = Swift.min(1, (width + 2 * slack - 2 * border * (c + s)) / (image.width * c + image.height * s),
                           (height + 2 * slack - 2 * border * (c + s)) / (image.width * s + image.height * c))
-        return image.insetBy(dx: image.width * (1 - k) / 2, dy: image.height * (1 - k) / 2)
-            .insetBy(dx: -border, dy: -border)
+        return scaled(by: k, border: border)
     }
 
     /// This frame, grown about its centre only as far as needed for its shorter side to be at least
@@ -1122,10 +1129,7 @@ extension CGRect {
     fileprivate func grown(toShortSide side: CGFloat, border: CGFloat) -> CGRect {
         let short = Swift.min(width, height)
         guard short < side, short > 2 * border else { return self }
-        let k = (side - 2 * border) / (short - 2 * border)
-        let image = insetBy(dx: border, dy: border)
-        return image.insetBy(dx: -image.width * (k - 1) / 2, dy: -image.height * (k - 1) / 2)
-            .insetBy(dx: -border, dy: -border)
+        return scaled(by: (side - 2 * border) / (short - 2 * border), border: border)
     }
 
     /// This frame scaled about its centre by `k`. The photo inside the border scales and the border
