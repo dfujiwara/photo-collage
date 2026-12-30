@@ -30,6 +30,11 @@ final class ReelWork {
                                       bands: bands, scenes: scenes, tone: tone)
     }
 
+    /// Writes a synthetic HDR (HLG) clip into the folder.
+    func hlgClip(_ name: String, width: Int = 320, height: Int = 180, seconds: Double, bands: [RGB]) async throws {
+        try await SyntheticClip.writeHLG(to: file(name), width: width, height: height, seconds: seconds, bands: bands)
+    }
+
     /// An edit file of clips `(id, start, end)` in order.
     @discardableResult
     func edit(_ clips: [(String, Double, Double)], canvas: String = "portrait", quality: Int = 1080,
@@ -78,6 +83,31 @@ final class ReelWork {
         #expect(try await reel.codec() == kCMVideoCodecType_H264)
         #expect(try await reel.color(at: 0.5).matches(.red))
         #expect(try await reel.color(at: 2.0).matches(.blue))
+    }
+
+    @Test func anHDRClipRendersAsSDRRec709WithItsColoursNeitherWashedOutNorClipped() async throws {
+        let work = try ReelWork()
+        let grey = RGB(red: 128, green: 128, blue: 128)
+        try await work.hlgClip("hdr.mov", seconds: 4, bands: [.red, .green, .blue, grey, .white])
+        let source = try await ReelReader(work.file("hdr.mov")).colorProperties()
+        #expect(source.transfer == AVVideoTransferFunction_ITU_R_2100_HLG)
+        try work.write("clips.json", #"[{"id":"H","path":"hdr.mov"}]"#)
+        try work.edit([("H", 0, 4)], canvas: "landscape")
+
+        let result = try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json").run()
+        #expect(result.failure == nil)
+
+        let reel = ReelReader(result.output)
+        #expect(try await reel.codec() == kCMVideoCodecType_H264)
+        let color = try await reel.colorProperties()
+        #expect(color.primaries == AVVideoColorPrimaries_ITU_R_709_2)
+        #expect(color.transfer == AVVideoTransferFunction_ITU_R_709_2)
+        #expect(color.matrix == AVVideoYCbCrMatrix_ITU_R_709_2)
+        // After the title has faded: each band's SDR colour, as the clip was made from.
+        for (index, expected) in [RGB.red, .green, .blue, grey, .white].enumerated() {
+            let seen = try await reel.color(at: 3.5, x: (Double(index) + 0.5) / 5, y: 0.5)
+            #expect(seen.matches(expected, tolerance: 30), "band \(index): \(seen), expected \(expected)")
+        }
     }
 
     @Test func eachClipKeepsItsOwnSoundFadingInAndOutAtEveryCut() async throws {

@@ -337,6 +337,29 @@ private func readEdit(_ url: URL) throws -> ReelEdit {
         #expect(try result.json().contains(#""storyboard":"\#(result.storyboard.path)""#))
     }
 
+    @Test func aDraftsPreviewMP4AndStoryboardShowAnHDRClipInTheSDRColoursOfTheFinal() async throws {
+        let work = try ReelWork()
+        let orange = RGB(red: 230, green: 140, blue: 20)
+        try await work.hlgClip("hdr.mov", seconds: 6, bands: [orange])
+        try await work.clip("sdr.mov", seconds: 6, bands: [.blue], tone: false)
+        try work.write("clips.json", #"[{"id":"H","path":"hdr.mov"},{"id":"S","path":"sdr.mov"}]"#)
+        try work.plan([("S", 0, 3), ("H", 1, 5)])
+
+        let result = try await work.draft("--draft --output draft.mp4 --plan plan.json --inputs clips.json --duration 7",
+                                          scores: [:]).run()
+        #expect(result.used == 2 && result.notUsed.isEmpty)
+
+        let preview = try await ReelReader(result.previewMP4).color(at: 5, y: 0.1)
+        #expect(preview.matches(orange, tolerance: 30), "\(preview)")
+        let rows = try StoryboardReader(result.storyboard).rows()
+        #expect(rows.count == 2 && rows[1].count == 3, "\(rows)")
+        for frame in rows.last ?? [] { #expect(frame.matches(orange, tolerance: 30), "\(rows)") }
+
+        let final = try await work.request("--output reel.mp4 --edit-from draft.mp4.edit.json --inputs clips.json").run()
+        let shown = try await ReelReader(final.output).color(at: 5, y: 0.1)
+        #expect(shown.matches(orange, tolerance: 30) && shown.matches(preview, tolerance: 20), "\(shown) \(preview)")
+    }
+
     @Test func aStoryboardOfManyClipsStaysWithinTheCollageDraftSize() async throws {
         let work = try ReelWork()
         let ids = (1...12).map { "C\($0)" }

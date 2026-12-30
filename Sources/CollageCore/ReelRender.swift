@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreImage
+import CoreImage.CIFilterBuiltins
 import Foundation
 
 /// One clip of a reel, ready to render: its Photos ID, its file and the segment to play.
@@ -216,10 +217,9 @@ enum ReelRender {
         videoComposition.frameDuration = CMTime(value: 1, timescale: frameRate)
         videoComposition.renderSize = canvas
         videoComposition.instructions = instructions
-        // SDR Rec. 709 output; HDR sources are tone-mapped before they reach the compositor.
-        videoComposition.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
-        videoComposition.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
-        videoComposition.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
+        // No colour properties on the composition: given them, AVFoundation converts HDR sources to them
+        // before the compositor sees them, and they come out dim. The compositor tone-maps HDR frames
+        // itself and tags every frame it draws as SDR Rec. 709.
 
         guard let session = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetHighestQuality) else {
             throw ReelError.exportFailed("the export could not be set up.")
@@ -325,19 +325,45 @@ final class ReelInstruction: NSObject, AVVideoCompositionInstructionProtocol, @u
     }
 }
 
-/// Draws each frame of the reel with Core Image: the clip fitted to the canvas, then any overlay.
+/// Draws each frame of the reel with Core Image: the clip fitted to the canvas, then any overlay, as
+/// SDR Rec. 709.
+///
+/// HDR (HLG and PQ) clips reach it unconverted, in the formats their decoders give, and are tone-mapped
+/// to SDR as each frame is read: Core Image puts their reference white at SDR white, and from macOS 15
+/// rolls their highlights off below it (before, highlights are clipped at white). Converted by
+/// AVFoundation instead, they keep their headroom and come out dim. SDR clips are read as they are.
 final class ReelCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
     private static let context = CIContext(options: [.cacheIntermediates: false])
     private static let colorSpace = CGColorSpace(name: CGColorSpace.itur_709)!
 
+    @objc let supportsHDRSourceFrames = true
+
+    /// The decoders' own formats, 10-bit for HDR, so no source is converted on its way in; a source in
+    /// any other format is converted to Rec. 709 by AVFoundation, and an HDR one is then dim.
     let sourcePixelBufferAttributes: [String: any Sendable]? = [
-        kCVPixelBufferPixelFormatTypeKey as String: [kCVPixelFormatType_32BGRA],
+        kCVPixelBufferPixelFormatTypeKey as String: [
+            kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange, kCVPixelFormatType_420YpCbCr10BiPlanarFullRange,
+            kCVPixelFormatType_422YpCbCr10BiPlanarVideoRange, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+            kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, kCVPixelFormatType_32BGRA,
+        ],
     ]
     let requiredPixelBufferAttributesForRenderContext: [String: any Sendable] = [
         kCVPixelBufferPixelFormatTypeKey as String: [kCVPixelFormatType_32BGRA],
     ]
 
     func renderContextChanged(_ newRenderContext: AVVideoCompositionRenderContext) {}
+
+    /// A source frame as SDR: an HDR one's reference white at 1, its highlights rolled off below 1.
+    static func sdr(_ source: CVPixelBuffer) -> CIImage {
+        let frame = CIImage(cvPixelBuffer: source)
+        guard let space = frame.colorSpace, CGColorSpaceUsesITUR_2100TF(space) else { return frame }
+        guard #available(macOS 15, *) else { return frame }
+        // The filter's source headroom left unset is the frame's own; its target, SDR's.
+        let toneMap = CIFilter.toneMapHeadroom()
+        toneMap.inputImage = frame
+        toneMap.targetHeadroom = 1
+        return toneMap.outputImage ?? frame
+    }
 
     func startRequest(_ request: AVAsynchronousVideoCompositionRequest) {
         guard let instruction = request.videoCompositionInstruction as? ReelInstruction,
@@ -346,9 +372,15 @@ final class ReelCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
             request.finish(with: ReelError.exportFailed("a frame could not be drawn."))
             return
         }
-        let image = instruction.draw(CIImage(cvPixelBuffer: source), at: request.compositionTime.seconds)
+        let image = instruction.draw(Self.sdr(source), at: request.compositionTime.seconds)
         Self.context.render(image, to: output, bounds: CGRect(origin: .zero, size: instruction.canvas),
                             colorSpace: Self.colorSpace)
+        CVBufferSetAttachment(output, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2,
+                              .shouldPropagate)
+        CVBufferSetAttachment(output, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_709_2,
+                              .shouldPropagate)
+        CVBufferSetAttachment(output, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2,
+                              .shouldPropagate)
         request.finish(withComposedVideoFrame: output)
     }
 }

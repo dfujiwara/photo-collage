@@ -4,6 +4,7 @@ import CoreVideo
 import Foundation
 import ImageIO
 import Vision
+import VideoToolbox
 
 /// A colour as 0-255 sRGB components.
 struct RGB: Equatable {
@@ -105,6 +106,101 @@ enum SyntheticClip {
         if writer.status != .completed { throw writer.error ?? CancellationError() }
     }
 
+    /// Writes a silent HDR clip as an iPhone records one: 10-bit HEVC in BT.2020 with the HLG transfer
+    /// function. Each band holds its SDR colour placed at HLG's reference white the way BT.2408 maps SDR
+    /// into HLG (SDR white at 203 nits), so a correct conversion back to SDR gives the same colours.
+    static func writeHLG(to url: URL, width: Int, height: Int, seconds: Double, bands: [RGB],
+                         fps: Int32 = 30) async throws {
+        try? FileManager.default.removeItem(at: url)
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+        let video = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.hevc, AVVideoWidthKey: width, AVVideoHeightKey: height,
+            AVVideoCompressionPropertiesKey: [AVVideoProfileLevelKey: kVTProfileLevel_HEVC_Main10_AutoLevel],
+            AVVideoColorPropertiesKey: [
+                AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_2020,
+                AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_2100_HLG,
+                AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_2020,
+            ],
+        ])
+        video.expectsMediaDataInRealTime = false
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: video, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
+            kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height,
+        ])
+        writer.add(video)
+        guard writer.startWriting() else { throw writer.error ?? CancellationError() }
+        writer.startSession(atSourceTime: .zero)
+        let pixels = try hlgFrame(width: width, height: height, bands: bands)
+        for index in 0..<Int((seconds * Double(fps)).rounded()) {
+            while !video.isReadyForMoreMediaData { try await Task.sleep(nanoseconds: 1_000_000) }
+            guard adaptor.append(pixels, withPresentationTime: CMTime(value: CMTimeValue(index), timescale: fps)) else {
+                throw writer.error ?? CancellationError()
+            }
+        }
+        video.markAsFinished()
+        await writer.finishWriting()
+        if writer.status != .completed { throw writer.error ?? CancellationError() }
+    }
+
+    /// The HLG signal, as BT.2020 R'G'B', of an SDR Rec. 709 colour by BT.2408's display-light mapping.
+    static func hlgSignal(_ color: RGB) -> (r: Double, g: Double, b: Double) {
+        // SDR display light, 1 at SDR white (BT.1886, gamma 2.4).
+        let sdr = [color.red, color.green, color.blue].map { pow(Double($0) / 255, 2.4) }
+        // Rec. 709 primaries to BT.2020 (BT.2087), then SDR white at 203 of HLG's 1000 nits.
+        let display = [
+            0.6274 * sdr[0] + 0.3293 * sdr[1] + 0.0433 * sdr[2],
+            0.0691 * sdr[0] + 0.9195 * sdr[1] + 0.0114 * sdr[2],
+            0.0164 * sdr[0] + 0.0880 * sdr[1] + 0.8956 * sdr[2],
+        ].map { $0 * 0.203 }
+        // The inverse of HLG's OOTF (system gamma 1.2), then its OETF.
+        let luminance = 0.2627 * display[0] + 0.6780 * display[1] + 0.0593 * display[2]
+        let gain = luminance > 0 ? pow(luminance, (1 - 1.2) / 1.2) : 0
+        let (a, b, c) = (0.17883277, 0.28466892, 0.55991073)
+        let signal = display.map { light -> Double in
+            let scene = light * gain
+            return scene <= 1.0 / 12 ? (3 * scene).squareRoot() : a * log(12 * scene - b) + c
+        }
+        return (signal[0], signal[1], signal[2])
+    }
+
+    /// A 10-bit video-range BT.2020 Y'CbCr 4:2:0 frame of vertical bands of HLG colour.
+    private static func hlgFrame(width: Int, height: Int, bands: [RGB]) throws -> CVPixelBuffer {
+        var buffer: CVPixelBuffer?
+        CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange, nil, &buffer)
+        guard let buffer else { throw CancellationError() }
+        CVBufferSetAttachment(buffer, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_2020,
+                              .shouldPropagate)
+        CVBufferSetAttachment(buffer, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_2100_HLG,
+                              .shouldPropagate)
+        CVBufferSetAttachment(buffer, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_2020,
+                              .shouldPropagate)
+        let codes = bands.map { color -> (y: UInt16, cb: UInt16, cr: UInt16) in
+            let (r, g, b) = hlgSignal(color)
+            let luma = 0.2627 * r + 0.6780 * g + 0.0593 * b
+            func code(_ value: Double) -> UInt16 { UInt16(max(0, min(1023, value.rounded()))) << 6 }
+            return (code(64 + 876 * luma), code(512 + 896 * (b - luma) / 1.8814), code(512 + 896 * (r - luma) / 1.4746))
+        }
+        func band(_ x: Int) -> Int { min(bands.count - 1, x * bands.count / width) }
+        CVPixelBufferLockBaseAddress(buffer, [])
+        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+        let lumaBase = CVPixelBufferGetBaseAddressOfPlane(buffer, 0)!
+        let lumaRow = CVPixelBufferGetBytesPerRowOfPlane(buffer, 0)
+        for y in 0..<height {
+            let row = (lumaBase + y * lumaRow).assumingMemoryBound(to: UInt16.self)
+            for x in 0..<width { row[x] = codes[band(x)].y }
+        }
+        let chromaBase = CVPixelBufferGetBaseAddressOfPlane(buffer, 1)!
+        let chromaRow = CVPixelBufferGetBytesPerRowOfPlane(buffer, 1)
+        for y in 0..<(height / 2) {
+            let row = (chromaBase + y * chromaRow).assumingMemoryBound(to: UInt16.self)
+            for x in 0..<(width / 2) {
+                row[2 * x] = codes[band(2 * x)].cb
+                row[2 * x + 1] = codes[band(2 * x)].cr
+            }
+        }
+        return buffer
+    }
+
     private static func frame(width: Int, height: Int, bands: [RGB]) throws -> CVPixelBuffer {
         var buffer: CVPixelBuffer?
         CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, nil, &buffer)
@@ -184,6 +280,17 @@ struct ReelReader {
 
     func codec() async throws -> FourCharCode? {
         try await videoTrack().load(.formatDescriptions).first.map(CMFormatDescriptionGetMediaSubType)
+    }
+
+    /// The video's colour primaries, transfer function and Y'CbCr matrix, as AVFoundation names them.
+    func colorProperties() async throws -> (primaries: String?, transfer: String?, matrix: String?) {
+        guard let format = try await videoTrack().load(.formatDescriptions).first else { return (nil, nil, nil) }
+        func value(_ key: CFString) -> String? {
+            CMFormatDescriptionGetExtension(format, extensionKey: key) as? String
+        }
+        return (value(kCMFormatDescriptionExtension_ColorPrimaries),
+                value(kCMFormatDescriptionExtension_TransferFunction),
+                value(kCMFormatDescriptionExtension_YCbCrMatrix))
     }
 
     func hasAudio() async throws -> Bool { !(try await asset.loadTracks(withMediaType: .audio)).isEmpty }
