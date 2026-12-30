@@ -85,7 +85,7 @@ public struct ReelEdit: ReelRecord, Equatable, Sendable {
 
     public var ids: [String] { clips.map(\.id) }
 
-    static let shape = #"{"title": "...", "subtitle": "...", "canvas": "portrait", "quality": 1080, "#
+    static let shape = #"{"version": 2, "title": "...", "subtitle": "...", "canvas": "portrait", "quality": 1080, "#
         + #""clips": [{"id": "ID1", "start": 0.0, "end": 3.0, "label": "Dec 24"}, ...]}"#
 
     /// The clips in order, each with its file from `files` (which has every clip's), ready to render.

@@ -629,7 +629,7 @@ final class ReelWork {
     }
 
     @Test(arguments: [
-        ("[]", "The edit file must be a JSON object: {\"title\": \"...\", \"subtitle\": \"...\", \"canvas\": "
+        ("[]", "The edit file must be a JSON object: {\"version\": 2, \"title\": \"...\", \"subtitle\": \"...\", \"canvas\": "
             + "\"portrait\", \"quality\": 1080, \"clips\": [{\"id\": \"ID1\", \"start\": 0.0, \"end\": 3.0, "
             + "\"label\": \"Dec 24\"}, ...]}"),
         (#"{"clips": [{"id": "A", "start": 0, "end": 1}]}"#, "The edit file needs a title."),
