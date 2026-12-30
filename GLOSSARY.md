@@ -39,6 +39,10 @@ _Avoid_: Hero
 The paper-label piece inside a collage's arrangement that carries the title.
 _Avoid_: Banner, caption
 
+**Protected box**:
+A face, cat or dog found in a photo: no crop of the photo cuts it and nothing drawn above covers it.
+_Avoid_: Face (where animals are meant too)
+
 **Layout file**:
 The record a collage draft writes of every photo's placement, from which the final collage is drawn.
 

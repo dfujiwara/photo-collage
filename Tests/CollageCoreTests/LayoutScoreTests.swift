@@ -60,4 +60,36 @@ private func layout(_ photos: [PhotoPlacement], card: CGRect = .zero) -> Collage
         let score = Collage.score(layout([below, turned]), canvas: square)
         #expect(abs(score.leastVisible - 0.75) < 0.02, "least visible \(score.leastVisible)")
     }
+
+    @Test func aPhotoSharingNothingWithAnotherIsAloneAndScoresLower() {
+        // Two photos overlapping by a quarter, and a third sitting by itself.
+        let pair = [placed(CGRect(x: 100, y: 100, width: 300, height: 300), z: 0),
+                    placed(CGRect(x: 300, y: 100, width: 300, height: 300), z: 1)]
+        let together = Collage.score(layout(pair + [placed(CGRect(x: 550, y: 150, width: 200, height: 200), z: 2)]),
+                                     canvas: square)
+        let alone = Collage.score(layout(pair + [placed(CGRect(x: 650, y: 650, width: 200, height: 200), z: 2)]),
+                                  canvas: square)
+        #expect(together.alone == 0 && alone.alone == 1, "\(together.alone), \(alone.alone)")
+        // Barely touching is still alone: under 3% of the photo shared.
+        let touching = Collage.score(layout(pair + [placed(CGRect(x: 595, y: 150, width: 200, height: 200), z: 2)]),
+                                     canvas: square)
+        #expect(touching.alone == 1)
+        #expect(alone.value < together.value)
+    }
+
+    @Test func threePhotosInARowAlongASideLinedUpAcrossItAreAStraightRun() {
+        // Three prints in drawing order along the bottom, overlapping each other.
+        func row(_ offsets: [CGFloat]) -> CollageLayout {
+            layout(offsets.enumerated().map { i, dy in
+                placed(CGRect(x: 100 + CGFloat(i) * 250, y: 50 + dy, width: 300, height: 200), z: i)
+            })
+        }
+        #expect(Collage.score(row([0, 0, 0]), canvas: square).straightRuns == 1)
+        // Within a tenth of their depth (20) across the side still counts; staggered by more doesn't.
+        #expect(Collage.score(row([0, 15, 5]), canvas: square).straightRuns == 1)
+        #expect(Collage.score(row([0, 60, 0]), canvas: square).straightRuns == 0)
+        // Two in a row are no run.
+        #expect(Collage.score(layout(row([0, 0, 0]).photos.prefix(2).map { $0 }), canvas: square).straightRuns == 0)
+        #expect(Collage.score(row([0, 0, 0]), canvas: square).value < Collage.score(row([0, 60, 0]), canvas: square).value)
+    }
 }
