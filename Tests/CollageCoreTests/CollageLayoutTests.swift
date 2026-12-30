@@ -208,9 +208,8 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
         let floor = Collage.Tuning.printFloor * min(canvas.width, canvas.height)
         for featured in 1...3 {
             for (corner, seed) in samples(count, featured, Int(canvas.height)) {
-                // Faces everywhere, so prints find few clear spots and shrink where they can.
-                var input = photosWithFaces(count, featured: featured)
-                for index in 0..<featured { input[index].faces = [CGRect(x: 0.1, y: 0.1, width: 0.8, height: 0.8)] }
+                // Faces at the photos' centres, edges and corners, so prints shrink to find clear spots.
+                let input = photosWithFaces(count, featured: featured)
                 let layout = Collage.layout(input, canvas: canvas, titleCorner: corner, seed: seed)
                 for (index, print) in layout.photos.enumerated().dropFirst(featured) {
                     #expect(min(print.frame.width, print.frame.height) >= floor - 1e-6,

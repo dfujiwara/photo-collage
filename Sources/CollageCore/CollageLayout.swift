@@ -81,7 +81,8 @@ extension Collage {
     /// spot over the cluster settles for one over a neighbouring print, is straightened only as the
     /// last resort, and if even that fails keeps its tilt inside its own ring cell. The more prints,
     /// the smaller they get and the more they overlap, but no print's shorter side is less than
-    /// `Tuning.printFloor` of the canvas's short edge.
+    /// `Tuning.printFloor` of the canvas's short edge, unless a print left in its own cell can keep a
+    /// face or animal clear no other way.
     ///
     /// With 1-3 photos every photo is featured; when none is, the first one is. No photos give a
     /// layout holding only the title card. The seed fixes the structure (which sides the ring wraps,
@@ -172,9 +173,16 @@ extension Collage {
                 let faces = faceBoxes(photos[index].protected, in: candidate)
                 guard !faces.contains(where: { face in laterCells.contains(where: face.intersects) }) else { return nil }
                 return candidate
-            } ?? placement(index, frame: cell.shrunk(toHoldTilt: tilt, slack: gap / 4, border: printBorder)
-                                .grown(toShortSide: floor, border: printBorder),
-                           rotation: tilt)
+            } ?? {
+                // Its own cell, tilted inside it and grown to the floor; below the floor only where a
+                // print at the floor, in a band thinner than it, would cover a face or an animal.
+                let inCell = placement(index, frame: cell.shrunk(toHoldTilt: tilt, slack: gap / 4, border: printBorder),
+                                       rotation: tilt)
+                let atFloor = placement(index, frame: inCell.frame.grown(toShortSide: floor, border: printBorder),
+                                        rotation: tilt)
+                let outline = Self.outline(of: atFloor)
+                return covered.contains(where: outline.intersects) ? inCell : atFloor
+            }()
             covered += faceBoxes(photos[index].protected, in: placements[index])
             prints.append(placements[index])
         }
@@ -764,7 +772,10 @@ private struct Ring {
         // cluster `insetShare` of a band and its gap in from each unwrapped side.
         func layout(_ sides: Set<Side>, thickness: CGFloat, insetShare: (Side) -> CGFloat)
             -> (area: CGRect, depth: [Side: CGFloat], inset: [Side: CGFloat]) {
-            let floor = card(sides).floor
+            // No band thins below a print cell at the floor, and the card's keeps room for the card.
+            let floor = Dictionary(uniqueKeysWithValues: sides.map { side in
+                (side, max(card(sides).floor[side] ?? 0, prints > 0 ? printFloor / Self.cellSizes.lowerBound : 0))
+            })
             var depth = [Side: CGFloat]()
             for side in sides { depth[side] = max(thickness, floor[side] ?? 0) }
             var inset = [Side: CGFloat]()
