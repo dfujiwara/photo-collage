@@ -134,6 +134,30 @@ private func readEdit(_ url: URL) throws -> ReelEdit {
         #expect(json.contains(#""target":20"#) && json.contains(#""shortfall":9"#), "\(json)")
     }
 
+    @Test func whenThePlanHasMoreClipsThanFitAtTwoSecondsTheLowestScoringAreLeftOutForNoRoom() async throws {
+        let work = try ReelWork()
+        let ids = ["A", "B", "C", "D", "E", "F"]
+        for id in ids { try await work.clip("\(id).mov", seconds: 6, bands: [.red], tone: false) }
+        try work.write("clips.json", "[" + ids.map { #"{"id":"\#($0)","path":"\#($0).mov"}"# }.joined(separator: ",") + "]")
+        try work.plan(ids.map { ($0, nil, nil) })
+
+        // Nine seconds holds four clips at two seconds each, not five.
+        let result = try await work.draft("--draft --output d.mp4 --plan plan.json --inputs clips.json --duration 9",
+                                          scores: ["A.mov": everywhere(0.9), "B.mov": everywhere(0.3),
+                                                   "C.mov": everywhere(0.8), "D.mov": everywhere(0.2),
+                                                   "E.mov": everywhere(0.7), "F.mov": everywhere(0.6)]).run()
+        let edit = try readEdit(result.edit)
+        #expect(edit.ids == ["A", "C", "E", "F"])
+        #expect(edit.clips.allSatisfy { $0.duration >= 2 - 0.01 }, "\(edit.clips)")
+        #expect(abs(result.duration - 9) < 0.01)
+        #expect(result.notUsed.map(\.id) == ["B", "D"])
+        #expect(result.notUsed.map(\.reason) == ["no_room", "no_room"])
+        #expect(result.notUsed[0].message == "A 9 s reel has no room for the clip at 2 s or more a clip, and it "
+            + "scored lower than the clips kept. Leave it out, or draft a longer reel.")
+        #expect(result.failure == PhotosFailure(
+            "2 of 6 clips were left out of the draft; see notUsed in the JSON output.", exitCode: 4))
+    }
+
     @Test func clipsTooShortWithNoUsableSegmentOrUnreadableAreReportedByIDAndExitWithFour() async throws {
         let work = try ReelWork()
         try await work.clip("a.mov", seconds: 6, bands: [.red], tone: false)
@@ -328,7 +352,7 @@ private func readEdit(_ url: URL) throws -> ReelEdit {
     }
 
     @Test func helpDescribesTheDraft() {
-        for text in ["--draft", "--plan <plan.json>", "--duration <seconds>", "edit.json", "too_short", "no_usable_segment",
+        for text in ["--draft", "--plan <plan.json>", "--duration <seconds>", "edit.json", "too_short", "no_usable_segment", "no_room",
                      "shortfall", "draft.mp4.storyboard.jpg", "preview MP4", "{status, edit, storyboard, preview,"] {
             #expect(ReelInvocation.usage.contains(text), "\(text)")
         }

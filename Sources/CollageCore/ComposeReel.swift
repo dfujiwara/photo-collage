@@ -20,8 +20,10 @@ public enum ReelInvocation {
         range, within 1024 px on the long edge like a collage draft, for the agent to check. It
         divides --duration among the clips, about 2 to 5 s each and longer for better clips, and plays the
         best-scoring stretch of each: sharp, steady, and with faces, scored on this Mac. A clip is never
-        stretched past its own length; when footage runs short the shares grow to about 5 s, and then the
-        edit file describes a shorter reel. The plan is the edit file's shape, except that a clip's start
+        stretched past its own length; when the clips run short the shares grow to about 5 s, and then the
+        edit file describes a shorter reel. When the plan has more clips than fit at 2 s each, the
+        lowest-scoring ones are left out, as no_room; clips with a start and end in the plan are always
+        kept. The plan is the edit file's shape, except that a clip's start
         and end may be left out for the draft to choose; any given are kept as written:
           {"title": "...", "subtitle": "...", "canvas": "portrait", "quality": 1080,
            "clips": [{"id": "ID1"}, {"id": "ID2", "start": 1.0, "end": 4.0}, ...]}
@@ -66,7 +68,7 @@ public enum ReelInvocation {
         A draft prints {status, edit, storyboard, preview, duration, target, shortfall, used, notUsed}:
         duration is the edit file's length and shortfall how many seconds short of --duration it is. notUsed lists the plan's
         clips left out, with reason unreadable, segment_out_of_range (a plan's end past the clip),
-        too_short or no_usable_segment.
+        too_short, no_usable_segment or no_room (more clips than --duration holds at 2 s each).
 
         Exit status: 0 success; 1 the command failed; 2 invalid command line, plan, edit file or --inputs
         list; 4 the reel or edit file was written without some clips (notUsed). On failure prints a

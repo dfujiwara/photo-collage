@@ -222,6 +222,13 @@ extension ReelClipFailure {
                                         + "Choose another clip.", length, ReelSegmentChoice.shortestClip))
     }
 
+    static func noRoom(_ id: String, target: Double) -> ReelClipFailure {
+        ReelClipFailure(id: id, reason: "no_room",
+                        message: String(format: "A %g s reel has no room for the clip at %g s or more a clip, and it "
+                                        + "scored lower than the clips kept. Leave it out, or draft a longer reel.",
+                                        target, ReelSegmentChoice.shortestShare))
+    }
+
     static func noUsableSegment(_ id: String) -> ReelClipFailure {
         ReelClipFailure(id: id, reason: "no_usable_segment",
                         message: "No part of the clip is sharp and steady enough to use. Choose another clip.")
@@ -230,7 +237,7 @@ extension ReelClipFailure {
 
 /// Divides a reel's target length among its clips and picks each one's best-scoring stretch.
 enum ReelSegmentChoice {
-    /// A clip's share of the reel is about this long when there is footage to spare...
+    /// A clip's share of the reel is at least this long, or the whole clip when it is shorter...
     static let shortestShare = 2.0
     /// ...and grows up to this long when footage runs short. It never exceeds the clip itself.
     static let longestShare = 5.0
@@ -256,21 +263,36 @@ enum ReelSegmentChoice {
 
     static func choose(_ candidates: [Candidate], target: Double) -> Choice {
         var notUsed: [ReelClipFailure] = []
-        // Each scored clip's quality: the mean score of its best stretch at the shortest share.
-        var quality: [String: Double] = [:]
+        // Each scored clip's best score: the mean score of its best stretch at the shortest share.
+        var bestScore: [String: Double] = [:]
         for candidate in candidates where candidate.fixed == nil {
             let best = bestStretch(of: candidate, seconds: min(candidate.length, shortestShare))
             if best.score < lowestScore {
                 notUsed.append(.noUsableSegment(candidate.id))
             } else {
-                quality[candidate.id] = best.score
+                bestScore[candidate.id] = best.score
             }
         }
-        let usable = candidates.filter { $0.fixed != nil || quality[$0.id] != nil }
+        let fixedTotal = candidates.compactMap(\.fixed).reduce(0) { $0 + ($1.end - $1.start) }
+        let room = max(0, target - fixedTotal)
+        // Keep the best-scoring clips while they fit at the shortest share; leave out the rest.
+        let ranked = candidates.enumerated().filter { bestScore[$0.element.id] != nil }
+            .sorted { (bestScore[$0.element.id]!, -$0.offset) > (bestScore[$1.element.id]!, -$1.offset) }
+            .map(\.element)
+        var kept: Set<String> = [], needed = 0.0, full = false
+        for candidate in ranked {
+            let floor = min(candidate.length, shortestShare)
+            full = full || needed + floor > room + 1e-9
+            if full {
+                notUsed.append(.noRoom(candidate.id, target: target))
+            } else {
+                kept.insert(candidate.id)
+                needed += floor
+            }
+        }
+        let usable = candidates.filter { $0.fixed != nil || kept.contains($0.id) }
         let scored = usable.filter { $0.fixed == nil }
-        let fixedTotal = usable.compactMap(\.fixed).reduce(0) { $0 + ($1.end - $1.start) }
-        let shares = divide(max(0, target - fixedTotal),
-                            among: scored.map { (weight: 0.5 + quality[$0.id]!, length: $0.length) })
+        let shares = divide(room, among: scored.map { (weight: 0.5 + bestScore[$0.id]!, length: $0.length) })
 
         var clips: [ReelEdit.Clip] = []
         var index = 0
@@ -289,15 +311,13 @@ enum ReelSegmentChoice {
 
     /// Shares of `total` seconds in proportion to each clip's weight, each between the shortest and
     /// longest share and never longer than its clip. With too little footage every clip gets as much
-    /// as it can, and the shares fall short of `total`; with too many clips for even the shortest
-    /// share, shares go down to the shortest clip.
+    /// as it can, and the shares fall short of `total`. `choose` leaves out clips until every share
+    /// can be at least the shortest.
     static func divide(_ total: Double, among clips: [(weight: Double, length: Double)]) -> [Double] {
         guard !clips.isEmpty else { return [] }
-        var floor = shortestShare
-        if clips.reduce(0, { $0 + min($1.length, floor) }) > total { floor = shortestClip }
         func shares(_ scale: Double) -> [Double] {
             clips.map { clip in
-                min(max(scale * clip.weight, min(clip.length, floor)), min(clip.length, longestShare))
+                min(max(scale * clip.weight, min(clip.length, shortestShare)), min(clip.length, longestShare))
             }
         }
         var low = 0.0, high = longestShare / clips.map(\.weight).min()!

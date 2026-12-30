@@ -23,7 +23,7 @@ Every command prints JSON on stdout. When a command fails, it exits nonzero and 
 | 1 | The command failed (not built, folder not writable, app stopped, or no clip in a draft could be used) | Relay the message; retry once only if it says to try again. If a draft says none of the plan's clips could be used, choose other clips (step 8). |
 | 2 | Invalid command line, plan, edit file or `--inputs` list | Fix your arguments, `plan.json` or the inputs list; don't ask the user. |
 | 3 | Photos access is not allowed | Stop and relay the message: only the user can grant access. |
-| 4 | Some clips failed, but the command finished | The JSON is still complete; read each `error` or `notUsed` reason and carry on. From `photos thumbnails`, skip those clips (step 4). From `photos export-clips`, replace them (step 6). From a `compose-reel --draft`, the draft was written without them: replace them (step 8). From the final `compose-reel`, the reel was written without them: report them (step 11). |
+| 4 | Some clips failed, but the command finished | The JSON is still complete; read each `error` or `notUsed` reason and carry on. From `photos thumbnails`, skip those clips (step 4). From `photos export-clips`, replace them (step 6). From a `compose-reel --draft`, the draft was written without them: replace them, except those left out for `no_room` (step 8). From the final `compose-reel`, the reel was written without them: report them (step 11). |
 
 iCloud downloads stop on their own after a period with no progress, so a command never hangs on an offline clip; that clip gets an error saying the download stalled. If most clips in a batch fail that way, iCloud or the network is down: tell the user instead of retrying.
 
@@ -140,7 +140,7 @@ jq --slurpfile doc "$WORK/plan.json" '[.[] | select(.path and (.id | IN($doc[0].
 ./scripts/compose-reel --draft --output "$WORK/draft.mp4" --plan "$WORK/plan.json" --inputs "$WORK/draft-inputs.json" --duration SECONDS
 ```
 
-The draft divides the target length among the clips, about 2–5 s each and longer for better clips, and plays the best-scoring stretch of each, scored on this Mac. It writes three files and prints `{"status","edit","storyboard","preview","duration","target","shortfall","used","notUsed"}`:
+The draft divides the target length among the clips, about 2–5 s each and longer for better clips, and plays the best-scoring stretch of each, scored on this Mac. A clip never gets less than 2 s (or its whole length, if shorter): if the plan has more clips than that fits, the lowest-scoring ones are left out as `no_room`. It writes three files and prints `{"status","edit","storyboard","preview","duration","target","shortfall","used","notUsed"}`:
 
 - `edit`: the **edit file**, `$WORK/draft.mp4.edit.json`, with every clip it plays in order and its segment's `start` and `end`. The final reel is rendered from it.
 - `storyboard`: `$WORK/draft.mp4.storyboard.jpg`, one row per played clip in order, labelled with its number and time range, showing the first, middle and last frame of its segment.
@@ -152,7 +152,7 @@ If it exits 2 saying the `--inputs` clips do not match the plan, make `draft-inp
 
 View the storyboard, and read the edit file and `notUsed`.
 
-**Clips left out.** `notUsed` lists each plan clip the draft dropped, as `{"id","reason","message"}`: `unreadable`, `too_short`, `no_usable_segment` (nothing sharp or steady enough), or `segment_out_of_range` (a `start`/`end` you set runs past the clip's end). For `segment_out_of_range`, fix that clip's times. For the others, replace the clip with the best remaining spare in `plan.json`, export the spare as in step 6, and draft again.
+**Clips left out.** `notUsed` lists each plan clip the draft dropped, as `{"id","reason","message"}`: `unreadable`, `too_short`, `no_usable_segment` (nothing sharp or steady enough), `segment_out_of_range` (a `start`/`end` you set runs past the clip's end), or `no_room` (no room left at 2 s a clip). For `segment_out_of_range`, fix that clip's times. For `no_room`, the plan has more clips than the target length holds at 2 s each, and these scored lowest: don't replace them. Leave them out of `plan.json` if you draft again, and report them in step 11; draft longer only if the user's length allows it. For the others, replace the clip with the best remaining spare in `plan.json`, export the spare as in step 6, and draft again.
 
 **Shortfall.** `shortfall` is how many seconds short of the target the draft is. When it is more than a few seconds and spares remain, add spares to `plan.json` in flow order, export them as in step 6, and draft again. Otherwise accept the shorter reel and report it in step 11.
 
