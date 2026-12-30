@@ -187,6 +187,54 @@ private func readEdit(_ url: URL) throws -> ReelEdit {
         #expect(edit.ids == ["A"] && abs(edit.clips[0].duration - 4) < 0.01)
     }
 
+    @Test func aClipThePreviewMP4CannotRenderIsReportedAndLeftOutOfTheEditFile() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 6, bands: [.red], tone: false)
+        try await work.clip("b.mov", seconds: 6, bands: [.blue], tone: false)
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"}]"#)
+        try work.plan([("A", nil, nil), ("B", nil, nil)])
+        var request = try work.draft("--draft --output d.mp4 --plan plan.json --inputs clips.json --duration 6",
+                                     scores: [:])
+        // B passes the draft's checks and is scored, then its file stops being a video before the
+        // preview MP4 renders it.
+        let broken = work.file("b.mov")
+        request.scoreSegments = { clip, length in
+            if clip.lastPathComponent == "b.mov" { try? Data("not a video".utf8).write(to: broken) }
+            return stride(from: 0.0, through: length, by: 0.25).map { FrameScore(time: $0, score: 0.5) }
+        }
+        let result = try await request.run()
+
+        #expect(result.notUsed == [.init(id: "B", reason: "unreadable",
+            message: "The clip's file could not be read as a video. Export the clip again.")])
+        #expect(result.failure == PhotosFailure(
+            "1 of 2 clips were left out of the draft; see notUsed in the JSON output.", exitCode: 4))
+        #expect(try result.json().contains(#""notUsed":[{"id":"B","message":"#))
+        // The edit file, the result and the preview MP4 all play only what rendered.
+        let edit = try readEdit(result.edit)
+        #expect(edit.ids == ["A"])
+        #expect(result.used == 1 && abs(result.duration - edit.clips[0].duration) < 0.01)
+        #expect(abs(try await ReelReader(result.previewMP4).duration - result.duration) < 0.1)
+    }
+
+    @Test func aDraftWhosePreviewMP4CanRenderNoClipFailsWithTheReasonsAndWritesNoEditFile() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 6, bands: [.red], tone: false)
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"}]"#)
+        try work.plan([("A", nil, nil)])
+        var request = try work.draft("--draft --output d.mp4 --plan plan.json --inputs clips.json --duration 4",
+                                     scores: [:])
+        let broken = work.file("a.mov")
+        request.scoreSegments = { _, length in
+            try? Data("not a video".utf8).write(to: broken)
+            return stride(from: 0.0, through: length, by: 0.25).map { FrameScore(time: $0, score: 0.5) }
+        }
+        await #expect(throws: ReelError.noClipsUsable(.plan, [.init(id: "A", reason: "unreadable",
+            message: "The clip's file could not be read as a video. Export the clip again.")])) {
+            _ = try await request.run()
+        }
+        #expect(!FileManager.default.fileExists(atPath: work.file("d.mp4.edit.json").path))
+    }
+
     @Test func aDraftWithNoUsableClipFailsWithTheReasons() async throws {
         let work = try ReelWork()
         try work.write("d.mov", "not a video")
@@ -400,7 +448,8 @@ private func readEdit(_ url: URL) throws -> ReelEdit {
 
     @Test func helpDescribesTheDraft() {
         for text in ["--draft", "--plan <plan.json>", "--duration <seconds>", "edit.json", "too_short", "no_usable_segment", "no_room",
-                     "shortfall", "draft.mp4.storyboard.jpg", "preview MP4", "{status, edit, storyboard, previewMP4,"] {
+                     "shortfall", "draft.mp4.storyboard.jpg", "preview MP4", "{status, edit, storyboard, previewMP4,",
+                     "the preview MP4 could not render"] {
             #expect(ReelInvocation.usage.contains(text), "\(text)")
         }
     }
