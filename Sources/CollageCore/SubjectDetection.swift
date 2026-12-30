@@ -22,9 +22,10 @@ public typealias SubjectDetector = @Sendable (CGImage) -> SubjectBoxes
 
 /// A thin adapter over Vision, which runs on the Mac: nothing is sent anywhere.
 public enum VisionSubjects {
-    /// Faces, and a subject box around them all; with no faces, the subject is the area attention-based
-    /// saliency picks out, unless it covers more than half the photo, which says nothing about where
-    /// to aim (saliency on a blank image returns such a box). Anything Vision cannot do gives no boxes.
+    /// Faces, and a subject box around them all together with the area attention-based saliency picks
+    /// out, so a pet or an object beside the people counts as part of the subject. A salient area
+    /// covering more than half the photo says nothing about where to aim (saliency on a blank image
+    /// returns such a box), so it is left out. Anything Vision cannot do gives no boxes.
     public static func detect(in image: CGImage) -> SubjectBoxes {
         let faceRequest = VNDetectFaceRectanglesRequest()
         let saliencyRequest = VNGenerateAttentionBasedSaliencyImageRequest()
@@ -36,13 +37,10 @@ public enum VisionSubjects {
             let box = face.boundingBox
             return box.insetBy(dx: -box.width * 0.05, dy: -box.height * 0.05).intersection(unit)
         }.filter { !$0.isNull && !$0.isEmpty }
-        if let first = faces.first {
-            return SubjectBoxes(faces: faces, subject: faces.dropFirst().reduce(first) { $0.union($1) })
-        }
         let salient = (saliencyRequest.results?.first?.salientObjects ?? []).map(\.boundingBox)
-        guard let first = salient.first else { return .none }
-        let subject = salient.dropFirst().reduce(first) { $0.union($1) }.intersection(unit)
-        guard !subject.isNull, subject.width * subject.height <= 0.5 else { return .none }
-        return SubjectBoxes(subject: subject)
+            .reduce(CGRect.null) { $0.union($1) }.intersection(unit)
+        let telling = salient.isNull || salient.width * salient.height > 0.5 ? CGRect.null : salient
+        let subject = faces.reduce(telling) { $0.union($1) }
+        return SubjectBoxes(faces: faces, subject: subject.isNull ? nil : subject)
     }
 }
