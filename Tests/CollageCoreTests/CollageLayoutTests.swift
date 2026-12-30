@@ -641,7 +641,8 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
         // spot over a neighbouring print, still tilted. A print with no neighbour near enough, such as
         // the ring's first, may be straightened as the last resort to tuck over a featured border: one
         // print, or a third of them when there are more. A print whose every such spot would bury a
-        // neighbour, so that less than 60% of it shows, stays alone in its own cell: one print at most.
+        // neighbour, so that less than 60% of it shows, stays alone in its own cell where every candidate
+        // of its seed has such a print (ADR 0002, section 07): one print at most.
         for featured in 1...3 {
             for (corner, seed) in samples(count, featured, Int(canvas.width)) {
                 var input = photos(count, featured: featured)
@@ -699,8 +700,8 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
                     return across.max()! - across.min()! < 0.1 * thickness
                 }
                 // A deep print may give way to a shallower spot so its neighbours stay 60% visible, and
-                // so line up with them; that may straighten one short run of three, never a longer one.
-                #expect(straight.count <= 1 && straight.allSatisfy { $0.count == 3 },
+                // so line up with them, but the layout keeps a candidate that has no such run.
+                #expect(straight.isEmpty,
                         "straight runs of \(straight.map(\.count)), count \(count), featured \(featured), seed \(seed), \(corner)")
             }
         }

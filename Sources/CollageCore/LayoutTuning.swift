@@ -23,6 +23,11 @@ extension Collage {
         public static let emptyPaperWeight = 1.0
         public static let offCentreWeight = 1.0
         public static let leastVisibleWeight = 0.5
+        /// How much each photo alone, and each strip of prints lined up along a side, counts against a
+        /// candidate: more than the shares can differ between candidates, so the layout keeps one
+        /// without them where one of its candidates has none, and the fewest otherwise.
+        public static let aloneWeight = 1.0
+        public static let straightRunWeight = 0.5
 
         /// The featured cluster's target band for a collage of this many photos: from its target down
         /// to the lowest it may shrink to keep the prints at the floor.

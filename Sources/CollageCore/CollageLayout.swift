@@ -114,9 +114,9 @@ extension Collage {
     }
 
     /// The `Tuning.candidates` layouts a seed chooses among. They share the seed's structure and differ
-    /// in everything its sub-seeds draw: where the cluster sits within its room and how its photos
-    /// tilt, where the title card is nudged, how the ring is spaced, and each print's tilt, reach, size
-    /// and offset. The first candidate's sub-seed is the seed itself.
+    /// in everything its sub-seeds draw: how the featured photos tilt, where the title card is nudged,
+    /// how the ring is spaced, and each print's tilt, reach, size and offset. The first candidate's
+    /// sub-seed is the seed itself.
     public static func layoutCandidates(_ photos: [LayoutPhoto], canvas: CGSize, titleCorner: TitleCorner,
                                         seed: Int = defaultSeed) -> [CollageLayout] {
         var subSeeds = SeededRandom(seed: seed)
