@@ -246,6 +246,25 @@ private func visibleSamples(of index: Int, in layout: CollageLayout, pixels: Pix
         #expect(shown.filter { $0 == expected }.count > shown.filter { $0 == other }.count)
     }
 
+    @Test func anAnimalDetectionFindsIsKeptWholeLikeAFace() throws {
+        let fixtures = try Fixtures()
+        // A dog at the left end of a 2:1 photo, alone on a portrait page, whose frame is a little
+        // narrower than the photo: the crop keeps the dog, as it would a face there.
+        let photo = CollagePhoto(file: try fixtures.photo("wide.jpg").path, photoID: "A")
+        let plan = LayoutPlan(title: "", canvas: .portrait, printSize: .size6x4, order: ["A"], featured: ["A"],
+                              titleCorner: .bottomLeft)
+        let dog = CGRect(x: 0, y: 0.3, width: 0.1, height: 0.3)
+
+        let withDog = try Collage.render([photo], plan: plan, draft: true) { _ in SubjectBoxes(animals: [dog]) }
+        let withFace = try Collage.render([photo], plan: plan, draft: true) { _ in SubjectBoxes(faces: [dog]) }
+
+        let crop = withDog.layout.photos[0].crop
+        #expect(crop.x < 1e-9 && crop.width < 1, "crop \(crop) leaves out the dog")
+        let centred = try Collage.render([photo], plan: plan, draft: true, detectSubjects: noSubjects).layout.photos[0].crop
+        #expect(centred.x > 0, "the frame must crop the photo's width for this test")
+        #expect(withDog.layout == withFace.layout)
+    }
+
     @Test func titleAndSubtitleAreDrawnInsideTheTitleCard() throws {
         let fixtures = try Fixtures()
         let (photos, plan) = try titled("Paint, Pumpkins & Christmas", subtitle: "October – December 2026", in: fixtures)

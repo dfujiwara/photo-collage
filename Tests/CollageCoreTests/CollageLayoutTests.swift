@@ -74,6 +74,27 @@ private func photosWithFaces(_ count: Int, featured: Int) -> [LayoutPhoto] {
     }
 }
 
+/// `count` photos with faces spread over them as `photosWithFaces` has, and a cat or dog on each too,
+/// at another photo's face spots, so animals and faces share some photos and not others.
+private func photosWithAnimals(_ count: Int, featured: Int) -> [LayoutPhoto] {
+    let faces = photosWithFaces(count + 2, featured: featured).map(\.faces)
+    return photosWithFaces(count, featured: featured).enumerated().map { index, photo in
+        var photo = photo
+        photo.animals = faces[index + 2]
+        return photo
+    }
+}
+
+/// The same photos with every animal box given as a face box instead.
+private func animalsAsFaces(_ photos: [LayoutPhoto]) -> [LayoutPhoto] {
+    photos.map { photo in
+        var photo = photo
+        photo.faces += photo.animals
+        photo.animals = []
+        return photo
+    }
+}
+
 /// Where a point of the upright photo (unit coordinates) shows on the canvas, or nil when the crop
 /// leaves it out.
 private func shown(_ point: CGPoint, in placement: PhotoPlacement) -> CGPoint? {
@@ -633,5 +654,80 @@ private func inside(_ point: CGPoint, _ placement: PhotoPlacement) -> Bool {
         let layout = Collage.layout([], canvas: canvas, titleCorner: .bottomLeft)
         #expect(layout.photos.isEmpty)
         #expect(CGRect(origin: .zero, size: canvas).contains(layout.titleCard) && !layout.titleCard.isEmpty)
+    }
+
+    @Test(arguments: canvases, 1...20)
+    func noPhotoAboveNorTheTitleCardCoversAnAnimal(canvas: CGSize, count: Int) {
+        for featured in 1...min(3, count) {
+            for (corner, seed) in samples(count, featured, Int(canvas.width), 35) {
+                let input = photosWithAnimals(count, featured: featured)
+                let layout = Collage.layout(input, canvas: canvas, titleCorner: corner, seed: seed)
+                for (index, (photo, placement)) in zip(input, layout.photos).enumerated() {
+                    let above = layout.photos.filter { $0.zIndex > placement.zIndex }
+                    for animal in photo.animals {
+                        for i in 0...8 { for j in 0...8 {
+                            let point = CGPoint(x: animal.minX + animal.width * CGFloat(i) / 8,
+                                                y: animal.minY + animal.height * CGFloat(j) / 8)
+                            guard let spot = shown(point, in: placement) else { continue }
+                            #expect(!layout.titleCard.contains(spot) && !above.contains { inside(spot, $0) },
+                                    "animal of photo \(index) of \(count) covered, seed \(seed), \(corner)")
+                        } }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test(arguments: canvases, 1...20)
+    func noCropCutsThroughAnAnimal(canvas: CGSize, count: Int) {
+        for featured in 1...min(3, count) {
+            for (corner, seed) in samples(count, featured, Int(canvas.height), 35) {
+                let input = photosWithAnimals(count, featured: featured)
+                let layout = Collage.layout(input, canvas: canvas, titleCorner: corner, seed: seed)
+                for (index, (photo, placement)) in zip(input, layout.photos).enumerated() {
+                    let crop = placement.crop.insetBy(dx: -1e-9, dy: -1e-9)
+                    #expect(photo.animals.allSatisfy(crop.contains),
+                            "animal of photo \(index) of \(count) cut, crop \(placement.crop), seed \(seed), \(corner)")
+                }
+            }
+        }
+    }
+
+    @Test(arguments: canvases, 1...20)
+    func anAnimalBoxIsTreatedExactlyLikeAFaceBox(canvas: CGSize, count: Int) {
+        // The same boxes as animals or as faces give the same placements: the same crops, the same
+        // spots refused, and the same prints straightened as the last resort.
+        for featured in 1...min(3, count) {
+            for (corner, seed) in samples(count, featured, Int(canvas.width), 36) {
+                let input = photosWithAnimals(count, featured: featured)
+                #expect(Collage.layout(input, canvas: canvas, titleCorner: corner, seed: seed)
+                        == Collage.layout(animalsAsFaces(input), canvas: canvas, titleCorner: corner, seed: seed),
+                        "count \(count), featured \(featured), seed \(seed), \(corner)")
+            }
+        }
+    }
+
+    @Test(arguments: canvases)
+    func aPrintStraightensWhenThatIsTheOnlyWayToKeepAnAnimalClear(canvas: CGSize) {
+        // Featured photos that are all dog, as `printsBarredFromTheFeaturedPhotos...` makes them all
+        // face: a print with no neighbour near enough is straightened to tuck over a featured border,
+        // exactly the prints that are straightened when the same boxes are faces.
+        var straightened = 0
+        for count in 6...20 {
+            for featured in 1...3 {
+                for (corner, seed) in samples(count, featured, Int(canvas.width), 38) {
+                    var input = photos(count, featured: featured)
+                    for index in 0..<featured { input[index].animals = [CGRect(x: 0, y: 0, width: 1, height: 1)] }
+                    let layout = Collage.layout(input, canvas: canvas, titleCorner: corner, seed: seed)
+                    let context = "count \(count), featured \(featured), seed \(seed), \(corner)"
+                    let prints = layout.photos.dropFirst(featured)
+                    let straight = prints.filter { $0.rotation == 0 }.count
+                    #expect(layout == Collage.layout(animalsAsFaces(input), canvas: canvas, titleCorner: corner, seed: seed),
+                            "\(context)")
+                    straightened += straight
+                }
+            }
+        }
+        #expect(straightened > 0, "no print ever straightened, so this test shows nothing")
     }
 }
