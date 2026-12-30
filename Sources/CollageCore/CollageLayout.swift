@@ -164,8 +164,15 @@ extension Collage {
         // canvas and off the title card.
         let tilts = featured.map { _ in featuredTilt(random: &random) }
         var placements = photos.indices.map { placement($0, frame: .zero, rotation: 0) }
-        let arrangements = featuredCluster.arrangements(in: ring.room, gap: gap, seed: seed)
-        for arrangement in arrangements {
+        let arrangements = featuredCluster.arrangements(in: ring.room, gap: gap, firstCorner: ring.tuckCorner)
+        for centred in arrangements {
+            // The arrangement moved from the middle of its room to the seed's spot in the cluster area.
+            let box = centred.reduce(CGRect.null) { $0.union($1) }
+            let free = CGRect(x: ring.cluster.minX, y: ring.cluster.minY,
+                              width: max(0, ring.cluster.width - box.width), height: max(0, ring.cluster.height - box.height))
+            let shift = box.isNull ? .zero : CGVector(dx: free.minX + free.width * ring.spot.dx - box.minX,
+                                                       dy: free.minY + free.height * ring.spot.dy - box.minY)
+            let arrangement = centred.map { $0.offsetBy(dx: shift.dx, dy: shift.dy) }
             let cluster = zip(featured, zip(arrangement, tilts)).map { index, frameAndTilt in
                 placement(index, frame: frameAndTilt.0.shrunk(toHoldTilt: frameAndTilt.1, slack: gap / 2,
                                                               border: featuredBorder),
@@ -384,7 +391,7 @@ private struct FeaturedCluster {
         taller = zip(photos, safe).map { $0.aspectRatio / $1.lowerBound }.min() ?? 1
     }
 
-    func arrangements(in area: CGRect, gap: CGFloat, seed: Int) -> [[CGRect]] {
+    func arrangements(in area: CGRect, gap: CGFloat, firstCorner: Int) -> [[CGRect]] {
         guard !photos.isEmpty else { return [[]] }
         func fitted(_ tucks: [Tuck], overlap: (CGFloat) -> CGFloat,
                     span: CGFloat = Self.tuckSpan) -> (frames: [CGRect], scale: CGFloat) {
@@ -392,10 +399,10 @@ private struct FeaturedCluster {
         }
         let ranked = families(in: area)
         guard let best = ranked.first else { return [fitted([], overlap: { _ in 0 }).frames] }
-        // Each shape's corners, best shape first; the seed picks the corner tried first. Smaller tucks
-        // reach half as far and cover half as much of the side.
+        // Each shape's corners, best shape first, from `firstCorner` on. Smaller tucks reach half as far
+        // and cover half as much of the side.
         let tucked = ranked.flatMap { family -> [[CGRect]] in
-            let start = ((seed % family.count) + family.count) % family.count
+            let start = firstCorner % family.count
             let corners = Array(family[start...] + family[..<start])
             return [1, 0.5].flatMap { size in
                 corners.map { fitted($0, overlap: { size * Self.tuckDepth * $0 }, span: size * Self.tuckSpan).frames }
@@ -766,12 +773,22 @@ private struct Ring {
     /// The part of the cluster area the featured photos fill: all of it, or less, centred, where all
     /// of it would take them past their target area.
     let room: CGRect
+    /// Where in the cluster area the featured photos sit, on each axis from its low side (0) to its
+    /// high side (1), where they leave some of it free: seeded, so seeds sharing a wrap place the
+    /// cluster differently too.
+    let spot: CGVector
     let titleCard: CGRect
     let cells: [CGRect]
     /// For each cell, whether its band runs along the top or bottom rather than up a side.
     let inHorizontalBand: [Bool]
+    /// How many times the seeds have been through the list of wraps before this one: seeds sharing a
+    /// wrap differ in it, and so in which prints reach deep and the corner the featured photos tuck at.
+    let round: Int
     /// Whether the first print reaches deep, and so every other one from it; otherwise from the second.
-    let deepFirst: Bool
+    var deepFirst: Bool { round.isMultiple(of: 2) }
+    /// Which of a featured shape's corners is tried first: every round but the first two moves it on,
+    /// so that with deep and shallow swapping each round no two of the first rounds are alike.
+    var tuckCorner: Int { (abs(round) + 1) / 2 }
 
     /// The title card's width over its height: a label a little wider than a 3:2 print, so a
     /// title and a subtitle sit on it comfortably.
@@ -848,7 +865,7 @@ private struct Ring {
         // rounding error, rank and keep the wraps the same.
         func share(_ area: CGFloat) -> CGFloat { (100 * area / (bounds.width * bounds.height)).rounded() / 100 }
         let sides: Set<Side>
-        (sides, deepFirst) = Self.sides(prints: prints, corner: corners, landscape: bounds.width >= bounds.height,
+        (sides, round) = Self.sides(prints: prints, corner: corners, landscape: bounds.width >= bounds.height,
                                         seed: seed, least: share(least)) { option in
             // The most room this wrap leaves the featured photos: at its thinnest, the cluster against
             // the unwrapped sides.
@@ -857,7 +874,11 @@ private struct Ring {
         }
         let (natural, cardSide, cardSize, _) = card(sides)
         let nudge = CGVector(dx: random.unit(), dy: random.unit())
-        let insets = Dictionary(uniqueKeysWithValues: Side.allCases.map { ($0, random.unit()) })
+        // Where the cluster sits is structure, so the seed fixes it for every candidate: drawn from a
+        // stream of the seed's own, apart from the first candidate's, which is the seed itself.
+        var structure = SeededRandom(seed: ~seed)
+        let insets = Dictionary(uniqueKeysWithValues: Side.allCases.map { ($0, structure.unit()) })
+        spot = CGVector(dx: structure.unit(), dy: structure.unit())
         func seeded(_ side: Side) -> CGFloat {
             Self.unwrappedInset.lowerBound + (Self.unwrappedInset.upperBound - Self.unwrappedInset.lowerBound) * insets[side]!
         }
@@ -878,7 +899,7 @@ private struct Ring {
         }
         room = shrunk(Self.largest(in: 0...1) { featuredArea(shrunk($0)) <= target })
         (cells, inHorizontalBand) = Self.cells(prints, in: bands, corner: corners, card: titleCard, cardSide: cardSide,
-                           thickness: thickness, natural: natural, deepFirst: deepFirst, gap: gap, random: &random)
+                           thickness: thickness, natural: natural, deepFirst: round.isMultiple(of: 2), gap: gap, random: &random)
     }
 
     /// The largest value in `range` that `holds`, which holds from the range's start up to some point;
@@ -944,13 +965,13 @@ private struct Ring {
     /// structures; the list runs from the set that leaves the featured photos the most `room` to the
     /// least, so the first seeds give the best, and leaves out sets with less than `least` room, or
     /// when none has that much, all but the roomiest. Each round of the seeds through the list swaps
-    /// which prints reach deep, so seeds a round apart differ too: `deepFirst` says the first print
-    /// reaches deep. No prints get a single band, for the card.
+    /// which prints reach deep and moves the featured tuck, so seeds a round apart differ too (`round`).
+    /// No prints get a single band, for the card.
     private static func sides(prints: Int, corner: (horizontal: Side, vertical: Side, outgoing: Side),
                               landscape: Bool, seed: Int, least: CGFloat,
-                              room: (Set<Side>) -> CGFloat) -> (sides: Set<Side>, deepFirst: Bool) {
+                              room: (Set<Side>) -> CGFloat) -> (sides: Set<Side>, round: Int) {
         let (h, v) = (corner.horizontal, corner.vertical)
-        if prints == 0 { return ([landscape ? v : h], true) }
+        if prints == 0 { return ([landscape ? v : h], seed - 1) }
         let two: [Set<Side>] = [[h, v], [h, v.opposite], [v, h.opposite]]
         let three: [Set<Side>] = [[h, v, v.opposite], [h, v, h.opposite], [h, h.opposite, v.opposite],
                                   [v, v.opposite, h.opposite]]
@@ -962,7 +983,7 @@ private struct Ring {
         let options = ranked.filter { $0.1 >= enough }.map(\.2)
         let pick = ((seed - 1) % options.count + options.count) % options.count
         let round = (seed - 1 - pick) / options.count
-        return (options[pick], round.isMultiple(of: 2))
+        return (options[pick], round)
     }
 
     /// The ring's thickness, as a share of the canvas's short edge: at least enough for a readable print

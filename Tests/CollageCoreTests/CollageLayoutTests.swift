@@ -629,28 +629,33 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
         }
     }
 
-    @Test(arguments: canvases)
-    func threeSeedsGiveStructurallyDifferentArrangements(canvas: CGSize) {
+    @Test(arguments: canvases, 4...20)
+    func threeSeedsGiveStructurallyDifferentArrangements(canvas: CGSize, count: Int) {
         let shortEdge = min(canvas.width, canvas.height)
         func centre(_ r: CGRect) -> CGPoint { CGPoint(x: r.midX, y: r.midY) }
         func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat { hypot(a.x - b.x, a.y - b.y) }
-        for corner in TitleCorner.allCases {
-            let layouts = [1, 2, 3].map {
-                Collage.layout(photos(10, featured: 2), canvas: canvas, titleCorner: corner, seed: $0)
-            }
-            for i in 0..<3 { for j in (i + 1)..<3 {
-                let (a, b) = (layouts[i].photos, layouts[j].photos)
-                // The featured cluster moves or changes shape, not just its tilt.
-                let featuredMoved = (0..<2).contains { !close(a[$0].frame, b[$0].frame) }
-                // The prints sit somewhere else around it: on average most of a tenth of the short edge
-                // away. Seeds sharing a wrap differ by which prints reach deep, which moves them about a
-                // tenth, give or take what their chosen candidates draw.
-                let printsMoved = (2..<10).map { distance(centre(a[$0].frame), centre(b[$0].frame)) }
-                    .reduce(0, +) / 8
-                #expect(featuredMoved && printsMoved > 0.08 * shortEdge,
-                        "seeds \(i + 1) and \(j + 1), \(corner): prints moved \(printsMoved)")
-            } }
+        // One featured count and corner per case, so the cases between them try every one.
+        let featured = 1 + (count + Int(canvas.height) / 1200) % 3
+        let corner = TitleCorner.allCases[(count + Int(canvas.width) / 1200) % 4]
+        let layouts = [1, 2, 3].map {
+            Collage.layout(photos(count, featured: featured), canvas: canvas, titleCorner: corner, seed: $0)
         }
+        var apart = 0
+        for (i, j) in [(0, 1), (1, 2), (0, 2)] {
+            let (a, b) = (layouts[i].photos, layouts[j].photos)
+            let context = "seeds \(i + 1) and \(j + 1), count \(count), featured \(featured), \(corner)"
+            let featuredMoved = (0..<featured).map { distance(centre(a[$0].frame), centre(b[$0].frame)) }.max()!
+            let printsMoved = (featured..<count).map { distance(centre(a[$0].frame), centre(b[$0].frame)) }
+                .reduce(0, +) / CGFloat(count - featured)
+            // Seeds that wrap the ring round other sides, or tuck the featured photos at another corner,
+            // move them and put the prints somewhere else: on average a tenth of the short edge away.
+            if featuredMoved > 0.01 * shortEdge && printsMoved > 0.1 * shortEdge { apart += 1 }
+            // Seeds sharing their wrap and, where the featured photos fill the cluster area, its place
+            // too (ADR 0002, section 07) still differ in which prints reach deep: a twentieth or so.
+            #expect(printsMoved > 0.04 * shortEdge, "prints moved \(printsMoved), \(context)")
+        }
+        // At most one pair of the three seeds shares that much of its structure.
+        #expect(apart >= 2, "only \(apart) of 3 pairs of seeds differ in ring and cluster, count \(count), featured \(featured), \(corner)")
     }
 
     @Test(arguments: canvases, 4...20)
