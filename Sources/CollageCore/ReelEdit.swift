@@ -44,7 +44,7 @@ public struct ReelSettings: Codable, Equatable, Sendable {
 
 /// An edit file: the reel's title, canvas and quality, and its clips in order by Photos ID, each with
 /// the segment to play. `compose-reel --edit-from` renders it exactly as written.
-public struct ReelEdit: Codable, Equatable, Sendable {
+public struct ReelEdit: ReelRecord, Equatable, Sendable {
     public static let currentVersion = 1
 
     /// One clip's segment: the seconds from `start` to `end` of the clip.
@@ -67,11 +67,12 @@ public struct ReelEdit: Codable, Equatable, Sendable {
         public var duration: Double { segment.duration }
     }
 
-    public var version = ReelEdit.currentVersion
+    public var version: Int
     public var settings: ReelSettings
     public var clips: [Clip]
 
-    public init(settings: ReelSettings, clips: [Clip]) {
+    public init(version: Int = currentVersion, settings: ReelSettings, clips: [Clip]) {
+        self.version = version
         self.settings = settings
         self.clips = clips
     }
@@ -97,18 +98,30 @@ public struct ReelEdit: Codable, Equatable, Sendable {
         self.init(settings: document.settings,
                   clips: document.clips.map { Clip(id: $0.id, segment: $0.segment!) })
     }
+}
 
-    private enum CodingKeys: String, CodingKey { case version, clips }
+/// An edit file or a manifest: a version, the reel's settings and its clips with their segments. In
+/// JSON the settings are top-level fields beside the version and the clips, not an object of their own.
+public protocol ReelRecord: Codable {
+    var version: Int { get }
+    var settings: ReelSettings { get }
+    var clips: [ReelEdit.Clip] { get }
 
+    init(version: Int, settings: ReelSettings, clips: [ReelEdit.Clip])
+}
+
+private enum ReelRecordKeys: String, CodingKey { case version, clips }
+
+extension ReelRecord {
     public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        version = try container.decode(Int.self, forKey: .version)
-        settings = try ReelSettings(from: decoder)
-        clips = try container.decode([Clip].self, forKey: .clips)
+        let container = try decoder.container(keyedBy: ReelRecordKeys.self)
+        self.init(version: try container.decode(Int.self, forKey: .version),
+                  settings: try ReelSettings(from: decoder),
+                  clips: try container.decode([ReelEdit.Clip].self, forKey: .clips))
     }
 
     public func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
+        var container = encoder.container(keyedBy: ReelRecordKeys.self)
         try container.encode(version, forKey: .version)
         try settings.encode(to: encoder)
         try container.encode(clips, forKey: .clips)
@@ -231,34 +244,19 @@ struct ReelDocument {
 /// The record written beside a reel, named after the whole output file name (reel.mp4 gets
 /// reel.mp4.manifest.json): the title, canvas and quality, and the clips played, in order, by Photos
 /// ID with their segments.
-public struct ReelManifest: Codable, Equatable, Sendable {
+public struct ReelManifest: ReelRecord, Equatable, Sendable {
     public static let currentVersion = 1
 
     public typealias Clip = ReelEdit.Clip
 
-    public var version = ReelManifest.currentVersion
+    public var version: Int
     public var settings: ReelSettings
     public var clips: [Clip]
 
-    public init(settings: ReelSettings, clips: [Clip]) {
+    public init(version: Int = currentVersion, settings: ReelSettings, clips: [Clip]) {
+        self.version = version
         self.settings = settings
         self.clips = clips
-    }
-
-    private enum CodingKeys: String, CodingKey { case version, clips }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        version = try container.decode(Int.self, forKey: .version)
-        settings = try ReelSettings(from: decoder)
-        clips = try container.decode([Clip].self, forKey: .clips)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(version, forKey: .version)
-        try settings.encode(to: encoder)
-        try container.encode(clips, forKey: .clips)
     }
 
     public static func read(from file: URL) throws -> ReelManifest {

@@ -163,6 +163,7 @@ final class ReelWork {
         #expect(manifest.settings.title == "Spring" && manifest.settings.subtitle == "April 2026")
         #expect(manifest.settings.canvas == .square && manifest.settings.quality == .hd1080)
         #expect(text.contains(#""quality" : 1080"#) && text.contains(#""canvas" : "square""#))
+        #expect(!text.contains(#""settings""#))  // Settings are top-level fields beside the clips.
         #expect(manifest.clips.map(\.id) == ["B", "A"])
         #expect(manifest.clips.map(\.start) == [0.25, 0] && manifest.clips.map(\.end) == [0.75, 0.5])
         // Clips by Photos ID alone: no paths to the exported files, which the skill deletes.
