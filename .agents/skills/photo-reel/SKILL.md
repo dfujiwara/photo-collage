@@ -129,7 +129,7 @@ Write `$WORK/plan.json` with your file tool (not a shell command, since it holds
 ```
 
 - **clips:** every clip that exported in step 6, in flow order, each once. Leave out `start` and `end`: the draft chooses each segment.
-- **title:** a short title from the dates plus themes you saw in the previews, for example "Snow Days & Sledding" or "A Summer of Lakes". Use only dates and general themes. Never use names, places, schools, teams or any text read from the clips (signs, shirts, cakes, documents).
+- **title:** a short title from the dates plus themes you saw in the previews, for example "Snow Days & Sledding" or "A Summer of Lakes". Keep it to about 5 words or 35 characters; a longer title breaks onto more lines and is set smaller. Use only dates and general themes. Never use names, places, schools, teams or any text read from the clips (signs, shirts, cakes, documents).
 - **subtitle:** the date range, for example "December 20–28, 2026" or "October 10–11, 2026".
 - **canvas** and **quality:** from step 1. The quality must be the one the clips were exported at.
 

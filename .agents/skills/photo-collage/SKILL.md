@@ -101,7 +101,7 @@ Write `$WORK/plan.json` with your file tool (not a shell command, since it holds
 
 - **order:** every chosen ID, in reading order. For a year, a season or any span of weeks, go chronological by the `date` from step 3. For a single event, such as a party, a trip day or a weekend, put the best photo first.
 - **featured:** the 1–3 strongest photos, drawn large; each must also be in `order`. With 1–3 photos in `order`, the renderer draws every photo large whatever `featured` says, but `featured` still needs 1–3 IDs: list the strongest first.
-- **title:** a short title from the dates plus themes you saw in the previews, for example "Paint, Pumpkins & Christmas" or "A Summer of Lakes". Use only dates and general themes. Never use names, places, schools, teams or any text read from the photos (signs, shirts, cakes, documents).
+- **title:** a short title from the dates plus themes you saw in the previews, for example "Paint, Pumpkins & Christmas" or "A Summer of Lakes". Keep it to about 5 words or 35 characters; a longer title breaks onto more lines and is set smaller. Use only dates and general themes. Never use names, places, schools, teams or any text read from the photos (signs, shirts, cakes, documents).
 - **subtitle:** the date range, for example "January – December 2026" or "October 10–11, 2026".
 - **canvas:** the shape the user named, if any. Otherwise choose it from the chosen photos' `width` and `height`: `portrait` when most are taller than wide, `landscape` when most are wider than tall, `square` for an even mix.
 - **printSize:** `6x4`, `12x8` or `18x12`, from the request; default `12x8`.
