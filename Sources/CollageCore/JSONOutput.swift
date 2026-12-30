@@ -10,6 +10,15 @@ enum JSONOutput {
         return try encoder.encode(value)
     }
 
+    /// Writes `value` to `file` as pretty-printed JSON, replacing it whole.
+    static func write<T: Encodable>(_ value: T, to file: URL) throws {
+        do {
+            try data(value, pretty: true).write(to: file, options: .atomic)
+        } catch {
+            throw CollageError.cannotWrite(file.path)
+        }
+    }
+
     static func string<T: Encodable>(_ value: T) throws -> String {
         String(decoding: try data(value), as: UTF8.self)
     }

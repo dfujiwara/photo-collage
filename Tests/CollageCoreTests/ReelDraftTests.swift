@@ -193,11 +193,11 @@ private func readEdit(_ url: URL) throws -> ReelEdit {
         try work.write("clips.json", #"[{"id":"D","path":"d.mov"}]"#)
         try work.plan([("D", nil, nil)])
         let request = try work.draft("--draft --output d.mp4 --plan plan.json --inputs clips.json", scores: [:])
-        await #expect(throws: ReelDraftError.noClipsUsable([.init(id: "D", reason: "unreadable",
+        await #expect(throws: ReelError.noClipsUsable(.plan, [.init(id: "D", reason: "unreadable",
             message: "The clip's file could not be read as a video. Export the clip again.")])) {
             _ = try await request.run()
         }
-        #expect(ReelDraftError.noClipsUsable([.init(id: "D", reason: "unreadable", message: "")]).localizedDescription
+        #expect(ReelError.noClipsUsable(.plan, [.init(id: "D", reason: "unreadable", message: "")]).localizedDescription
             == "None of the plan's clips could be used: D (unreadable). Choose other clips and draft again.")
         #expect(!FileManager.default.fileExists(atPath: work.file("d.mp4.edit.json").path))
     }

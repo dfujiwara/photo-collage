@@ -132,14 +132,14 @@ struct ReelCommandLine {
     }
 
     func quality(default fallback: ClipQuality) throws -> ClipQuality {
-        try ReelEdit.quality(options.values["--quality"], default: fallback, for: "--quality")
+        try ClipQuality.parse(options.values["--quality"], default: fallback, for: "--quality")
     }
 
-    /// The --inputs list's files by Photos ID, which must be for exactly `ids`. `document` names the
-    /// edit file or plan the IDs come from, in full and in short.
-    func files(for ids: [String], missing: String, document: String, documentShort: String) throws -> [String: URL] {
+    /// The --inputs list's files by Photos ID, which must be for exactly `ids`, the clips of the edit
+    /// file or plan.
+    func files(for ids: [String], of kind: ReelDocumentKind) throws -> [String: URL] {
         guard let inputsPath = options.values["--inputs"], let inputsData = try contents("--inputs") else {
-            throw UsageError(missing)
+            throw UsageError(kind.missing)
         }
         // The export report's shape: an entry with an error has no file and is left out.
         struct Entry: Decodable {
@@ -163,10 +163,11 @@ struct ReelCommandLine {
         let missing = ids.filter { files[$0] == nil }
         let extra = listed.filter { !ids.contains($0) }
         guard missing.isEmpty, extra.isEmpty else {
-            var parts = ["The --inputs clips do not match \(document)."]
+            let name = kind.name
+            var parts = ["The --inputs clips do not match \(name) \(options.values[kind.option] ?? "")."]
             if !missing.isEmpty { parts.append("Missing: \(missing.joined(separator: ", ")).") }
-            if !extra.isEmpty { parts.append("Not in \(documentShort): \(extra.joined(separator: ", ")).") }
-            parts.append("Export exactly \(documentShort)'s clips, or take the missing ones out of \(documentShort).")
+            if !extra.isEmpty { parts.append("Not in \(name): \(extra.joined(separator: ", ")).") }
+            parts.append("Export exactly \(name)'s clips, or take the missing ones out of \(name).")
             throw UsageError(parts.joined(separator: " "))
         }
         return files
@@ -204,17 +205,15 @@ public struct ReelRequest: Sendable {
                              + "Set the \(field) in the plan and draft again.")
         }
         guard let editPath = line.options.values["--edit-from"], let editData = try line.contents("--edit-from") else {
-            throw UsageError("Give an --edit-from file and the --inputs list of files for its clips.")
+            throw UsageError(ReelDocumentKind.editFile.missing)
         }
         do {
             edit = try ReelEdit(json: editData)
         } catch let error as UsageError {
             throw UsageError("Invalid --edit-from file \(editPath): \(error.message)")
         }
-        let files = try line.files(for: edit.ids, missing: "Give an --edit-from file and the --inputs list of files for its clips.",
-                                   document: "the edit file \(editPath)", documentShort: "the edit file")
-        segments = edit.clips.map { ReelSegment(id: $0.id, file: files[$0.id]!, start: $0.start, end: $0.end) }
-        overlay = ReelTitle.overlay(title: edit.title, subtitle: edit.subtitle)
+        segments = edit.segments(files: try line.files(for: edit.ids, of: .editFile))
+        overlay = edit.titleOverlay
     }
 
     /// Renders the reel and writes it with its manifest.
@@ -224,9 +223,7 @@ public struct ReelRequest: Sendable {
                                                   detectSubjects: detectSubjects, overlay: overlay)
         let record = ReelManifest(title: edit.title, subtitle: edit.subtitle, canvas: edit.canvas,
                                   quality: edit.quality,
-                                  clips: outcome.used.map {
-                                      ReelManifest.Clip(id: $0.id, start: $0.start, end: $0.end)
-                                  })
+                                  clips: outcome.used.map { ReelManifest.Clip(id: $0.id, start: $0.start, end: $0.end) })
         try record.write(to: manifest)
         return ReelResult(output: output, manifest: manifest, width: size.width, height: size.height,
                           duration: outcome.duration, used: outcome.used.count, notUsed: outcome.notUsed)
@@ -261,7 +258,7 @@ public struct ReelResult: Equatable {
             enum CodingKeys: CodingKey { case status, output, manifest, width, height, duration, used, notUsed }
         }
         return try JSONOutput.string(Result(output: output.path, manifest: manifest.path, width: width,
-                                            height: height, duration: (duration * 1000).rounded() / 1000,
+                                            height: height, duration: duration.toMilliseconds,
                                             used: used, notUsed: notUsed))
     }
 

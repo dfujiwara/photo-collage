@@ -4,6 +4,16 @@ import Foundation
 public enum ClipQuality: Int, Sendable, CaseIterable {
     case hd1080 = 1080
     case uhd2160 = 2160
+
+    /// Parses a quality given as its number, or `fallback` when none is given. `name` is the option
+    /// or field the value came from, for the error.
+    static func parse(_ value: String?, default fallback: ClipQuality, for name: String) throws -> ClipQuality {
+        guard let value else { return fallback }
+        guard let number = Int(value), let quality = ClipQuality(rawValue: number) else {
+            throw UsageError("\(name) must be one of: \(allCases.map { String($0.rawValue) }.joined(separator: ", ")).")
+        }
+        return quality
+    }
 }
 
 /// `photos export-clips`: which clips (videos and Live Photo motion) to export, with the user's
@@ -27,9 +37,7 @@ public struct ClipExportRequest {
         guard let output = options.values["--output"] else {
             throw UsageError("Give a folder to export into with --output DIR.")
         }
-        guard let quality = ClipQuality(rawValue: Int(options.values["--quality"] ?? "1080") ?? 0) else {
-            throw UsageError("Use 1080 or 2160 for --quality.")
-        }
+        let quality = try ClipQuality.parse(options.values["--quality"], default: .hd1080, for: "--quality")
         self.init(ids: ids, quality: quality, output: Options.folder(output, in: workingDirectory))
     }
 }

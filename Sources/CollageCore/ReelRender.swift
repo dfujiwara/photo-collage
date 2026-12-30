@@ -111,15 +111,15 @@ public struct ReelClipFailure: Codable, Equatable, Sendable {
 }
 
 public enum ReelError: LocalizedError, Equatable {
-    /// Every clip was left out; the reasons, since no JSON result is printed.
-    case noClipsUsable([ReelClipFailure])
+    /// Every clip of the plan or edit file was left out; the reasons, since no JSON result is printed.
+    case noClipsUsable(ReelDocumentKind, [ReelClipFailure])
     case exportFailed(String)
 
     public var errorDescription: String? {
         switch self {
-        case .noClipsUsable(let failures):
+        case .noClipsUsable(let kind, let failures):
             let reasons = failures.map { "\($0.id) (\($0.reason))" }.joined(separator: ", ")
-            return "None of the edit file's clips could be used: \(reasons). Export the clips again or choose others."
+            return "None of \(kind.name)'s clips could be used: \(reasons). \(kind.noClipsAdvice)"
         case .exportFailed(let reason): return "Could not write the reel: \(reason)"
         }
     }
@@ -209,7 +209,7 @@ enum ReelRender {
             placedRanges.append(placed.start.seconds...placed.end.seconds)
             cursor = placed.end
         }
-        guard !used.isEmpty else { throw ReelError.noClipsUsable(notUsed) }
+        guard !used.isEmpty else { throw ReelError.noClipsUsable(.editFile, notUsed) }
         if !hasAudio { composition.removeTrack(audio) }
 
         let videoComposition = AVMutableVideoComposition()

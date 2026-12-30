@@ -7,8 +7,7 @@ public struct ReelPlan: Equatable, Sendable {
     public struct Clip: Equatable, Sendable {
         public var id: String
         /// The segment the plan asks for, kept as written; nil leaves it to the draft.
-        public var start: Double?
-        public var end: Double?
+        public var segment: Segment?
     }
 
     public var title: String
@@ -29,7 +28,7 @@ public struct ReelPlan: Equatable, Sendable {
         subtitle = document.subtitle
         canvas = document.canvas
         quality = document.quality
-        clips = document.clips.map { Clip(id: $0.id, start: $0.segment?.start, end: $0.segment?.end) }
+        clips = document.clips.map { Clip(id: $0.id, segment: $0.segment) }
     }
 }
 
@@ -70,9 +69,8 @@ public struct ReelDraftRequest: Sendable {
         guard line.options.values["--edit-from"] == nil else {
             throw UsageError("--draft chooses the segments from a --plan; give --edit-from only for the final reel.")
         }
-        let missing = "Give a --plan file and the --inputs list of files for its clips."
         guard let planPath = line.options.values["--plan"], let planData = try line.contents("--plan") else {
-            throw UsageError(missing)
+            throw UsageError(ReelDocumentKind.plan.missing)
         }
         do {
             plan = try ReelPlan(json: planData)
@@ -89,8 +87,7 @@ public struct ReelDraftRequest: Sendable {
         } else {
             duration = Self.defaultDuration
         }
-        files = try line.files(for: plan.ids, missing: missing, document: "the plan \(planPath)",
-                               documentShort: "the plan")
+        files = try line.files(for: plan.ids, of: .plan)
     }
 
     /// Chooses the segments and writes the edit file.
@@ -103,13 +100,13 @@ public struct ReelDraftRequest: Sendable {
                 notUsed.append(.unreadable(clip.id))
                 continue
             }
-            if let start = clip.start, let end = clip.end {
+            if let segment = clip.segment {
                 // Allow for a clip's length ending between frames, as the final render does.
-                guard end <= length + 0.05 else {
-                    notUsed.append(.segmentOutOfRange(clip.id, end: end, length: length))
+                guard segment.end <= length + 0.05 else {
+                    notUsed.append(.segmentOutOfRange(clip.id, end: segment.end, length: length))
                     continue
                 }
-                candidates.append(.init(id: clip.id, length: length, fixed: (start, end), scores: []))
+                candidates.append(.init(id: clip.id, length: length, fixed: segment, scores: []))
                 continue
             }
             guard length >= ReelSegmentChoice.shortestClip else {
@@ -123,21 +120,14 @@ public struct ReelDraftRequest: Sendable {
         notUsed += choice.notUsed
         // Report in the plan's order.
         notUsed.sort { plan.ids.firstIndex(of: $0.id)! < plan.ids.firstIndex(of: $1.id)! }
-        guard !choice.clips.isEmpty else { throw ReelDraftError.noClipsUsable(notUsed) }
+        guard !choice.clips.isEmpty else { throw ReelError.noClipsUsable(.plan, notUsed) }
 
         let record = ReelEdit(title: plan.title, subtitle: plan.subtitle, canvas: plan.canvas, quality: plan.quality,
                               clips: choice.clips)
-        do {
-            try JSONOutput.data(record, pretty: true).write(to: edit, options: .atomic)
-        } catch {
-            throw CollageError.cannotWrite(edit.path)
-        }
+        try record.write(to: edit)
         // The preview MP4 renders the way the final reel will: the same fit, subjects and title.
-        let segments = record.clips.map { ReelSegment(id: $0.id, file: files[$0.id]!, start: $0.start, end: $0.end) }
-        let outcome = try await ReelRender.render(segments, to: output, size: previewMP4Size,
-                                                  detectSubjects: detectSubjects,
-                                                  overlay: ReelTitle.overlay(title: record.title,
-                                                                             subtitle: record.subtitle))
+        let outcome = try await ReelRender.render(record.segments(files: files), to: output, size: previewMP4Size,
+                                                  detectSubjects: detectSubjects, overlay: record.titleOverlay)
         // The storyboard's frames come from the preview MP4, so the agent sees them as the reel shows them.
         try await ReelStoryboard.write(from: output, rows: zip(outcome.used, outcome.placed).map {
             ReelStoryboard.Row(start: $0.start, end: $0.end, placed: $1)
@@ -173,7 +163,7 @@ public struct ReelDraftResult: Equatable {
     public let notUsed: [ReelClipFailure]
 
     /// How many seconds short of the target the reel is, when the usable clips run short.
-    public var shortfall: Double { max(0, ((target - duration) * 1000).rounded() / 1000) }
+    public var shortfall: Double { max(0, (target - duration).toMilliseconds) }
 
     /// `{status, edit, storyboard, previewMP4, duration, target, shortfall, used, notUsed}`.
     public func json() throws -> String {
@@ -190,7 +180,8 @@ public struct ReelDraftResult: Equatable {
 
             enum CodingKeys: CodingKey { case status, edit, storyboard, previewMP4, duration, target, shortfall, used, notUsed }
         }
-        return try JSONOutput.string(Result(edit: edit.path, storyboard: storyboard.path, previewMP4: previewMP4.path, duration: (duration * 1000).rounded() / 1000,
+        return try JSONOutput.string(Result(edit: edit.path, storyboard: storyboard.path, previewMP4: previewMP4.path,
+                                            duration: duration.toMilliseconds,
                                             target: target, shortfall: shortfall, used: used, notUsed: notUsed))
     }
 
@@ -199,19 +190,6 @@ public struct ReelDraftResult: Equatable {
         guard !notUsed.isEmpty else { return nil }
         return .partial("\(notUsed.count) of \(used + notUsed.count) clips were left out of the draft; "
                         + "see notUsed in the JSON output.")
-    }
-}
-
-public enum ReelDraftError: LocalizedError, Equatable {
-    /// Every clip was left out; the reasons, since no JSON result is printed.
-    case noClipsUsable([ReelClipFailure])
-
-    public var errorDescription: String? {
-        switch self {
-        case .noClipsUsable(let failures):
-            let reasons = failures.map { "\($0.id) (\($0.reason))" }.joined(separator: ", ")
-            return "None of the plan's clips could be used: \(reasons). Choose other clips and draft again."
-        }
     }
 }
 
@@ -252,7 +230,7 @@ enum ReelSegmentChoice {
         var id: String
         var length: Double
         /// The plan's own segment, kept as written.
-        var fixed: (start: Double, end: Double)?
+        var fixed: Segment?
         var scores: [FrameScore]
     }
 
@@ -273,7 +251,7 @@ enum ReelSegmentChoice {
                 bestScore[candidate.id] = best.score
             }
         }
-        let fixedTotal = candidates.compactMap(\.fixed).reduce(0) { $0 + ($1.end - $1.start) }
+        let fixedTotal = candidates.compactMap(\.fixed).reduce(0) { $0 + $1.duration }
         let room = max(0, target - fixedTotal)
         // Keep the best-scoring clips while they fit at the shortest share; leave out the rest.
         let ranked = candidates.enumerated().filter { bestScore[$0.element.id] != nil }
@@ -298,13 +276,14 @@ enum ReelSegmentChoice {
         var index = 0
         for candidate in usable {
             if let fixed = candidate.fixed {
-                clips.append(ReelEdit.Clip(id: candidate.id, start: fixed.start, end: fixed.end))
+                clips.append(ReelEdit.Clip(id: candidate.id, segment: fixed))
                 continue
             }
             let seconds = shares[index]
             index += 1
             let start = bestStretch(of: candidate, seconds: seconds).start
-            clips.append(ReelEdit.Clip(id: candidate.id, start: rounded(start), end: rounded(start + seconds)))
+            clips.append(ReelEdit.Clip(id: candidate.id, start: start.toMilliseconds,
+                                       end: (start + seconds).toMilliseconds))
         }
         return Choice(clips: clips, notUsed: notUsed)
     }
@@ -345,6 +324,4 @@ enum ReelSegmentChoice {
         }
         return best
     }
-
-    private static func rounded(_ seconds: Double) -> Double { (seconds * 1000).rounded() / 1000 }
 }

@@ -93,11 +93,7 @@ public struct LayoutFile: Codable, Equatable, Sendable {
     }
 
     public func write(to file: URL) throws {
-        do {
-            try JSONOutput.data(self, pretty: true).write(to: file, options: .atomic)
-        } catch {
-            throw CollageError.cannotWrite(file.path)
-        }
+        try JSONOutput.write(self, to: file)
     }
 
     /// Reads a layout file; anything else is a `UsageError` naming `name`.

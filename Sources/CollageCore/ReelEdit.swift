@@ -3,6 +3,11 @@ import Foundation
 /// Written as its number, 1080 or 2160, in edit files and manifests.
 extension ClipQuality: Codable {}
 
+extension Double {
+    /// These seconds rounded to the nearest millisecond, as edit files and reel JSON give times.
+    var toMilliseconds: Double { (self * 1000).rounded() / 1000 }
+}
+
 /// A reel's frame size in pixels: portrait 1080×1920, landscape 1920×1080 and square 1080×1080 at
 /// quality 1080, doubled at 2160.
 public func reelPixelSize(canvas: CollageCanvas, quality: ClipQuality) -> PixelSize {
@@ -31,7 +36,12 @@ public struct ReelEdit: Codable, Equatable, Sendable {
             self.end = end
         }
 
-        public var duration: Double { end - start }
+        public init(id: String, segment: Segment) {
+            self.init(id: id, start: segment.start, end: segment.end)
+        }
+
+        public var segment: Segment { Segment(start: start, end: end) }
+        public var duration: Double { segment.duration }
     }
 
     public var version = ReelEdit.currentVersion
@@ -55,37 +65,80 @@ public struct ReelEdit: Codable, Equatable, Sendable {
     static let shape = #"{"title": "...", "subtitle": "...", "canvas": "portrait", "quality": 1080, "#
         + #""clips": [{"id": "ID1", "start": 0.0, "end": 3.0}, ...]}"#
 
+    /// The clips in order, each with its file from `files` (which has every clip's), ready to render.
+    func segments(files: [String: URL]) -> [ReelSegment] {
+        clips.map { ReelSegment(id: $0.id, file: files[$0.id]!, start: $0.start, end: $0.end) }
+    }
+
+    /// The title drawn over the reel's opening clip, or nil when there is none.
+    var titleOverlay: ReelOverlay? { ReelTitle.overlay(title: title, subtitle: subtitle) }
+
+    func write(to file: URL) throws {
+        try JSONOutput.write(self, to: file)
+    }
+
     /// Parses and checks an edit file. Every problem is a `UsageError` saying what to fix. `subtitle`,
     /// `canvas` (portrait) and `quality` (1080) may be left out.
     public init(json data: Data) throws {
         let document = try ReelDocument(json: data, kind: .editFile)
         self.init(title: document.title, subtitle: document.subtitle, canvas: document.canvas,
                   quality: document.quality,
-                  clips: document.clips.map { Clip(id: $0.id, start: $0.segment!.start, end: $0.segment!.end) })
+                  clips: document.clips.map { Clip(id: $0.id, segment: $0.segment!) })
+    }
+}
+
+/// A stretch of a clip, from `start` to `end` in seconds, that plays in the reel.
+public struct Segment: Equatable, Sendable {
+    public var start: Double
+    public var end: Double
+
+    public init(start: Double, end: Double) {
+        self.start = start
+        self.end = end
     }
 
-    static func quality(_ value: String?, default fallback: ClipQuality, for name: String) throws -> ClipQuality {
-        guard let value else { return fallback }
-        guard let number = Int(value), let quality = ClipQuality(rawValue: number) else {
-            throw UsageError("\(name) must be one of: 1080, 2160.")
-        }
-        return quality
+    public var duration: Double { end - start }
+}
+
+/// Which document `compose-reel` reads a reel from: the edit file of a final run, or a draft's plan.
+public enum ReelDocumentKind: Sendable {
+    case editFile, plan
+
+    /// "the edit file" or "the plan", for messages.
+    var name: String { self == .editFile ? "the edit file" : "the plan" }
+    var capitalName: String { self == .editFile ? "The edit file" : "The plan" }
+    /// The option that names the document's file.
+    var option: String { self == .editFile ? "--edit-from" : "--plan" }
+    var shape: String { self == .editFile ? ReelEdit.shape : ReelPlan.shape }
+    /// Whether a clip may leave its segment out, for the draft to choose.
+    var segmentsOptional: Bool { self == .plan }
+
+    /// What to give when the document or the --inputs list is missing.
+    var missing: String {
+        self == .editFile ? "Give an --edit-from file and the --inputs list of files for its clips."
+                          : "Give a --plan file and the --inputs list of files for its clips."
+    }
+    var clipsShape: String {
+        self == .editFile ? "{\"id\", \"start\", \"end\"}" : "{\"id\"}, with an optional \"start\" and \"end\""
+    }
+    func segmentNeeded(_ id: String) -> String {
+        self == .editFile ? "Clip \(id) in the edit file needs a start and an end, in seconds."
+                          : "Clip \(id) in the plan needs both a start and an end, in seconds, or neither."
+    }
+    /// What to do when none of the document's clips could be used.
+    var noClipsAdvice: String {
+        self == .editFile ? "Export the clips again or choose others." : "Choose other clips and draft again."
     }
 }
 
 /// The fields an edit file and a reel plan share, checked: title, subtitle, canvas, quality, and the
 /// clips in order, each once, with a segment that an edit file must give and a plan may.
 struct ReelDocument {
-    enum Kind {
-        case editFile, plan
-
-        var name: String { self == .editFile ? "the edit file" : "the plan" }
-        var shape: String { self == .editFile ? ReelEdit.shape : ReelPlan.shape }
-    }
+    typealias Kind = ReelDocumentKind
 
     struct Clip {
         var id: String
-        var segment: (start: Double, end: Double)?
+        var segment: Segment?
     }
 
     var title: String
@@ -108,51 +161,44 @@ struct ReelDocument {
             let quality: Int?
             let clips: [Clip]?
         }
-        let name = kind.name, capitalName = kind == .editFile ? "The edit file" : "The plan"
         guard let fields = try? JSONDecoder().decode(Fields.self, from: data) else {
-            throw UsageError("\(capitalName) must be a JSON object: \(kind.shape)")
+            throw UsageError("\(kind.capitalName) must be a JSON object: \(kind.shape)")
         }
-        if kind == .editFile {
-            guard fields.version == nil || fields.version == ReelEdit.currentVersion else {
-                throw UsageError("The edit file is version \(fields.version!); this compose-reel reads version "
-                                 + "\(ReelEdit.currentVersion). Draft the reel again.")
-            }
+        if kind == .editFile, let version = fields.version, version != ReelEdit.currentVersion {
+            throw UsageError("The edit file is version \(version); this compose-reel reads version "
+                             + "\(ReelEdit.currentVersion). Draft the reel again.")
         }
-        guard let title = fields.title else { throw UsageError("\(capitalName) needs a title.") }
+        guard let title = fields.title else { throw UsageError("\(kind.capitalName) needs a title.") }
         guard let entries = fields.clips, !entries.isEmpty else {
-            throw UsageError(kind == .editFile
-                ? "The edit file's clips must list at least one clip: {\"id\", \"start\", \"end\"}."
-                : "The plan's clips must list at least one clip: {\"id\"}, with an optional \"start\" and \"end\".")
+            throw UsageError("\(kind.capitalName)'s clips must list at least one clip: \(kind.clipsShape).")
         }
         var clips: [Clip] = []
         for (index, entry) in entries.enumerated() {
             guard let id = entry.id, !id.isEmpty else {
-                throw UsageError("Clip \(index + 1) in \(name) needs an id: its Photos ID.")
+                throw UsageError("Clip \(index + 1) in \(kind.name) needs an id: its Photos ID.")
             }
-            var segment: (start: Double, end: Double)?
+            var segment: Segment?
             switch (entry.start, entry.end) {
             case let (start?, end?):
                 guard start >= 0, end > start else {
-                    throw UsageError("Clip \(id) in \(name) must start at 0 s or later and end after it starts; "
+                    throw UsageError("Clip \(id) in \(kind.name) must start at 0 s or later and end after it starts; "
                                      + "it runs from \(start) to \(end).")
                 }
-                segment = (start, end)
-            case (nil, nil) where kind == .plan:
+                segment = Segment(start: start, end: end)
+            case (nil, nil) where kind.segmentsOptional:
                 segment = nil
             default:
-                throw UsageError(kind == .editFile
-                    ? "Clip \(id) in the edit file needs a start and an end, in seconds."
-                    : "Clip \(id) in the plan needs both a start and an end, in seconds, or neither.")
+                throw UsageError(kind.segmentNeeded(id))
             }
             guard !clips.contains(where: { $0.id == id }) else {
-                throw UsageError("\(capitalName) lists clip \(id) more than once; a reel plays each clip once.")
+                throw UsageError("\(kind.capitalName) lists clip \(id) more than once; a reel plays each clip once.")
             }
             clips.append(Clip(id: id, segment: segment))
         }
         self.title = title
         subtitle = fields.subtitle ?? ""
         canvas = try LayoutPlan.choice(fields.canvas, default: .portrait, for: "canvas")
-        quality = try ReelEdit.quality(fields.quality.map(String.init), default: .hd1080, for: "quality")
+        quality = try ClipQuality.parse(fields.quality.map(String.init), default: .hd1080, for: "quality")
         self.clips = clips
     }
 }
@@ -181,10 +227,6 @@ public struct ReelManifest: Codable, Equatable, Sendable {
     }
 
     func write(to file: URL) throws {
-        do {
-            try JSONOutput.data(self, pretty: true).write(to: file, options: .atomic)
-        } catch {
-            throw CollageError.cannotWrite(file.path)
-        }
+        try JSONOutput.write(self, to: file)
     }
 }

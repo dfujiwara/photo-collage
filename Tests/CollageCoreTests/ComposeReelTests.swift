@@ -405,11 +405,11 @@ final class ReelWork {
         try work.write("clips.json", #"[{"id":"B","path":"broken.mov"}]"#)
         try work.edit([("B", 0, 1)])
         let request = try work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
-        await #expect(throws: ReelError.noClipsUsable([.init(id: "B", reason: "unreadable",
+        await #expect(throws: ReelError.noClipsUsable(.editFile, [.init(id: "B", reason: "unreadable",
             message: "The clip's file could not be read as a video. Export the clip again.")])) {
             _ = try await request.run()
         }
-        #expect(ReelError.noClipsUsable([.init(id: "B", reason: "unreadable", message: "")]).localizedDescription
+        #expect(ReelError.noClipsUsable(.editFile, [.init(id: "B", reason: "unreadable", message: "")]).localizedDescription
             == "None of the edit file's clips could be used: B (unreadable). Export the clips again or choose others.")
         #expect(!FileManager.default.fileExists(atPath: work.file("reel.mp4.manifest.json").path))
     }
