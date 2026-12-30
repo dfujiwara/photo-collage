@@ -3,17 +3,14 @@ import Foundation
 
 /// The agent's reel plan: the title, canvas and quality, and the clips by Photos ID in the order they
 /// play. A clip may give its segment as `start` and `end`; the draft chooses the others.
-public struct ReelPlan: Equatable, Sendable {
+public struct ReelPlan: ReelSettingsHolder, Equatable, Sendable {
     public struct Clip: Equatable, Sendable {
         public var id: String
         /// The segment the plan asks for, kept as written; nil leaves it to the draft.
         public var segment: Segment?
     }
 
-    public var title: String
-    public var subtitle: String
-    public var canvas: CollageCanvas
-    public var quality: ClipQuality
+    public var settings: ReelSettings
     public var clips: [Clip]
 
     public var ids: [String] { clips.map(\.id) }
@@ -24,10 +21,7 @@ public struct ReelPlan: Equatable, Sendable {
     /// Parses and checks a plan. Every problem is a `UsageError` saying what to fix.
     public init(json data: Data) throws {
         let document = try ReelDocument(json: data, kind: .plan)
-        title = document.title
-        subtitle = document.subtitle
-        canvas = document.canvas
-        quality = document.quality
+        settings = document.settings
         clips = document.clips.map { Clip(id: $0.id, segment: $0.segment) }
     }
 }
@@ -55,7 +49,7 @@ public struct ReelDraftRequest: Sendable {
 
     /// The preview MP4's dimensions: the canvas's shape, `previewMP4LongEdge` pixels on the long edge.
     public var previewMP4Size: PixelSize {
-        reelPixelSize(canvas: plan.canvas, quality: plan.quality).scaled(toLongEdge: Self.previewMP4LongEdge)
+        plan.settings.pixelSize.scaled(toLongEdge: Self.previewMP4LongEdge)
     }
 
     /// The edit file beside the output: draft.mp4 gets draft.mp4.edit.json.
@@ -122,15 +116,14 @@ public struct ReelDraftRequest: Sendable {
         notUsed.sort { plan.ids.firstIndex(of: $0.id)! < plan.ids.firstIndex(of: $1.id)! }
         guard !choice.clips.isEmpty else { throw ReelError.noClipsUsable(.plan, notUsed) }
 
-        let record = ReelEdit(title: plan.title, subtitle: plan.subtitle, canvas: plan.canvas, quality: plan.quality,
-                              clips: choice.clips)
+        let record = ReelEdit(settings: plan.settings, clips: choice.clips)
         try record.write(to: edit)
         // The preview MP4 renders the way the final reel will: the same fit, subjects and title.
         let outcome = try await ReelRender.render(record.segments(files: files), to: output, size: previewMP4Size,
-                                                  detectSubjects: detectSubjects, overlay: record.titleOverlay)
+                                                  detectSubjects: detectSubjects, overlay: record.settings.titleOverlay)
         // The storyboard's frames come from the preview MP4, so the agent sees them as the reel shows them.
         try await ReelStoryboard.write(from: output, rows: zip(outcome.used, outcome.placed).map {
-            ReelStoryboard.Row(start: $0.start, end: $0.end, placed: $1)
+            ReelStoryboard.Row(start: $0.segment.start, end: $0.segment.end, placed: $1)
         }, frameSize: previewMP4Size, to: storyboard)
         let total = choice.clips.reduce(0) { $0 + $1.duration }
         return ReelDraftResult(edit: edit, storyboard: storyboard, previewMP4: output, duration: total,

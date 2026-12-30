@@ -6,14 +6,13 @@ import Foundation
 public struct ReelSegment: Equatable, Sendable {
     public var id: String
     public var file: URL
-    public var start: Double
-    public var end: Double
+    /// The seconds of the clip to play.
+    public var segment: Segment
 
-    public init(id: String, file: URL, start: Double, end: Double) {
+    public init(id: String, file: URL, segment: Segment) {
         self.id = id
         self.file = file
-        self.start = start
-        self.end = end
+        self.segment = segment
     }
 }
 
@@ -164,26 +163,26 @@ enum ReelRender {
         var hasAudio = false
         var cursor = CMTime.zero
 
-        for segment in segments {
-            let asset = AVURLAsset(url: segment.file)
+        for clip in segments {
+            let asset = AVURLAsset(url: clip.file)
             guard let source = try? await asset.loadTracks(withMediaType: .video).first,
                   let length = try? await asset.load(.duration),
                   let transform = try? await source.load(.preferredTransform),
                   let natural = try? await source.load(.naturalSize) else {
-                notUsed.append(.unreadable(segment.id))
+                notUsed.append(.unreadable(clip.id))
                 continue
             }
             // Allow for a clip's length ending between frames.
-            guard segment.end <= length.seconds + 0.05 else {
-                notUsed.append(.segmentOutOfRange(segment.id, end: segment.end, length: length.seconds))
+            guard clip.segment.end <= length.seconds + 0.05 else {
+                notUsed.append(.segmentOutOfRange(clip.id, end: clip.segment.end, length: length.seconds))
                 continue
             }
-            let range = CMTimeRange(start: CMTime(seconds: segment.start, preferredTimescale: 600),
-                                    end: CMTimeMinimum(CMTime(seconds: segment.end, preferredTimescale: 600), length))
+            let range = CMTimeRange(start: CMTime(seconds: clip.segment.start, preferredTimescale: 600),
+                                    end: CMTimeMinimum(CMTime(seconds: clip.segment.end, preferredTimescale: 600), length))
             do {
                 try video.insertTimeRange(range, of: source, at: cursor)
             } catch {
-                notUsed.append(.unreadable(segment.id))
+                notUsed.append(.unreadable(clip.id))
                 continue
             }
             let placed = CMTimeRange(start: cursor, duration: range.duration)
@@ -202,10 +201,10 @@ enum ReelRender {
                 subject = await self.subject(of: asset, at: (range.start + range.end).seconds / 2, detect: detectSubjects)
             }
             // The overlay draws over the opening clip alone.
-            instructions.append(ReelInstruction(timeRange: placed, trackID: video.trackID, segment: segment,
+            instructions.append(ReelInstruction(timeRange: placed, trackID: video.trackID, segment: clip,
                                                 transform: transform, canvas: canvas, subject: subject, fit: fit,
                                                 overlay: instructions.isEmpty ? overlay : nil))
-            used.append(segment)
+            used.append(clip)
             placedRanges.append(placed.start.seconds...placed.end.seconds)
             cursor = placed.end
         }
