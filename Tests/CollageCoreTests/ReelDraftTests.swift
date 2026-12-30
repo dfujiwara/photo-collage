@@ -649,17 +649,33 @@ private func readEdit(_ url: URL) throws -> ReelEdit {
         }
     }
 
-    @Test func aStoryboardRowShowsItsClipsDateLabelBesideItsNumberAndTimeRange() async throws {
+    @Test func aStoryboardRowShowsItsClipsDateLabelOnTheSameLineAsItsNumberAndTimeRange() async throws {
         // Labelled as in the multi-day test: the third clip "Dec 25" and the fifth "Dec 27".
         let work = try ReelWork()
         let draft = try await work.draftLabelled(["2026-12-24", "2026-12-24", "2026-12-25", "2026-12-25", "2026-12-27"])
-        let labels = try StoryboardReader(draft.storyboard).labels()
-        #expect(labels.count == 5, "\(labels)")
-        for (index, label) in labels.enumerated() {
-            #expect(label.contains("\(index + 1)") && label.contains("0.50") && label.contains("5.00"), "\(labels)")
+        let rows = try StoryboardReader(draft.storyboard).labelLines()
+        #expect(rows.count == 5, "\(rows)")
+        for (index, lines) in rows.enumerated() {
+            #expect(lines.count == 1, "\(rows)")
+            let line = lines.joined(separator: " ")
+            #expect(line.contains("\(index + 1)") && line.contains("0.50") && line.contains("5.00"), "\(rows)")
         }
-        #expect(labels[2].contains("Dec 25") && labels[4].contains("Dec 27"), "\(labels)")
-        for row in [0, 1, 3] { #expect(!labels[row].contains("Dec"), "\(labels)") }
+        #expect(rows[2].first?.hasSuffix("Dec 25") == true && rows[4].first?.hasSuffix("Dec 27") == true, "\(rows)")
+        for row in [0, 1, 3] { #expect(!rows[row].joined().contains("Dec"), "\(rows)") }
+    }
+
+    @Test func aStoryboardRowPutsADateLabelTooLongForItsLineUnderItsNumberAndTimeRange() async throws {
+        // Labelled as in the New Year test: the third clip "Dec 31, 2025" and the fifth "Jan 2, 2026".
+        let work = try ReelWork()
+        let draft = try await work.draftLabelled(["2025-12-30", "2025-12-30", "2025-12-31", "2026-01-01", "2026-01-02"])
+        let rows = try StoryboardReader(draft.storyboard).labelLines()
+        #expect(rows.count == 5, "\(rows)")
+        for row in [2, 4] {
+            #expect(rows[row].count == 2, "\(rows)")
+            #expect(rows[row].first?.contains("0.50") == true && rows[row].first?.contains("Dec") == false
+                    && rows[row].first?.contains("Jan") == false, "\(rows)")
+        }
+        #expect(rows[2].last == "Dec 31, 2025" && rows[4].last == "Jan 2, 2026", "\(rows)")
     }
 
     @Test func aStoryboardOfManyClipsStaysWithinTheCollageDraftSize() async throws {
