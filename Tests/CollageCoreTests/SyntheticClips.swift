@@ -392,7 +392,9 @@ struct ReelReader {
         try await pixels(at: seconds, rows: rows, columns: columns) { $0 < 200 && $1 < 200 && $2 < 200 }
     }
 
-    private func pixels(at seconds: Double, rows: ClosedRange<Double>, columns: ClosedRange<Double>,
+    /// How many pixels in a stretch of the frame at `seconds` match `matching`, given their red, green
+    /// and blue, and where they lie, as `lettering` gives it.
+    func pixels(at seconds: Double, rows: ClosedRange<Double>, columns: ClosedRange<Double>,
                         matching: (UInt8, UInt8, UInt8) -> Bool) async throws
         -> (count: Int, top: Double, bottom: Double) {
         let generator = AVAssetImageGenerator(asset: asset)
@@ -543,20 +545,38 @@ struct StoryboardReader {
         }
     }
 
-    /// The text on-device Vision reads in the storyboard.
     /// The text beside each row, in playing order: each piece of text read is given to the row whose
     /// band holds it and whose frames start nearest to its right.
     func labels() throws -> [String] {
+        try labelLines().map { $0.joined(separator: " ") }
+    }
+
+    /// The text beside each row, in playing order, line by line from the top: pieces read side by side,
+    /// their middles within half a line of each other, are one line, joined left to right. Text read
+    /// inside a frame, such as the title, is no row's.
+    func labelLines() throws -> [[String]] {
         let rows = frames()
-        var found = Array(repeating: [(y: Double, text: String)](), count: rows.count)
+        var found = Array(repeating: [(x: Double, y: Double, height: Double, text: String)](), count: rows.count)
         for (text, box) in try read() {
             let x = box.midX * Double(width), y = (1 - box.midY) * Double(height)
+            let inFrame = rows.joined().contains { $0.x.contains(Int(x)) && $0.y.contains(Int(y)) }
+            guard !inFrame else { continue }
             let beside = rows.indices.filter { rows[$0].first.map { Double($0.x.lowerBound) > x
                 && Double($0.y.lowerBound) <= y && y < Double($0.y.upperBound) } ?? false }
             guard let row = beside.min(by: { rows[$0][0].x.lowerBound < rows[$1][0].x.lowerBound }) else { continue }
-            found[row].append((y, text))
+            found[row].append((box.minX, y, box.height * Double(height), text))
         }
-        return found.map { $0.sorted { $0.y < $1.y }.map(\.text).joined(separator: " ") }
+        return found.map { pieces in
+            var lines: [[(x: Double, y: Double, height: Double, text: String)]] = []
+            for piece in pieces.sorted(by: { $0.y < $1.y }) {
+                if let last = lines.last?.last, abs(piece.y - last.y) < max(piece.height, last.height) / 2 {
+                    lines[lines.count - 1].append(piece)
+                } else {
+                    lines.append([piece])
+                }
+            }
+            return lines.map { $0.sorted { $0.x < $1.x }.map(\.text).joined(separator: " ") }
+        }
     }
 
     func text() throws -> [String] { try read().map(\.text) }
