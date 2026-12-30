@@ -106,13 +106,14 @@ extension Collage {
         var random = SeededRandom(seed: seed)
         let (printBorder, featuredBorder) = (unit * 22, unit * 12)
         let featuredPhotos = featured.map { photos[$0] }
+        let featuredCluster = FeaturedCluster(featuredPhotos, border: featuredBorder)
         let canvasArea = canvas.width * canvas.height
         let ring = Ring(prints: small.count, in: bounds, gap: gap, corner: titleCorner, seed: seed, random: &random,
                         clusterArea: Tuning.clusterShare(photoCount: photos.count).upperBound * canvasArea,
                         leastClusterArea: Tuning.clusterShare(photoCount: photos.count).lowerBound * canvasArea,
                         printFloor: Tuning.printFloor * min(canvas.width, canvas.height),
-                        clusterShapes: { FeaturedCluster.shapes(featuredPhotos, in: $0, border: featuredBorder) },
-                        featuredArea: { FeaturedCluster.filledArea(featuredPhotos, in: $0, border: featuredBorder) })
+                        clusterShapes: { featuredCluster.shapes(in: $0) },
+                        featuredArea: { featuredCluster.filledArea(in: $0) })
 
         func placement(_ index: Int, frame: CGRect, rotation: CGFloat) -> PhotoPlacement {
             let edge = featured.contains(index) ? featuredBorder : printBorder
@@ -129,8 +130,7 @@ extension Collage {
         // canvas and off the title card.
         let tilts = featured.map { _ in featuredTilt(random: &random) }
         var placements = photos.indices.map { placement($0, frame: .zero, rotation: 0) }
-        let arrangements = FeaturedCluster.arrangements(featuredPhotos, in: ring.room,
-                                                        gap: gap, border: featuredBorder, seed: seed)
+        let arrangements = featuredCluster.arrangements(in: ring.room, gap: gap, seed: seed)
         for arrangement in arrangements {
             let cluster = zip(featured, zip(arrangement, tilts)).map { index, frameAndTilt in
                 placement(index, frame: frameAndTilt.0.shrunk(toHoldTilt: frameAndTilt.1, slack: gap / 2,
@@ -338,13 +338,29 @@ private struct Showing {
         let (c, s) = (cos(placement.rotation), sin(placement.rotation))
         self.placement = placement
         outline = Collage.outline(of: placement)
-        points = (0..<n * n).map { k in
-            let x = (CGFloat(k / n) + 0.5) / CGFloat(n) * frame.width - frame.width / 2
-            let y = (CGFloat(k % n) + 0.5) / CGFloat(n) * frame.height - frame.height / 2
-            return CGPoint(x: frame.midX + x * c - y * s, y: frame.midY + x * s + y * c)
+        // Plain loops, as in `newlyHidden`: this runs for every photo placed.
+        var points: [CGPoint] = []
+        points.reserveCapacity(n * n)
+        var i = 0
+        while i < n {
+            let x = (CGFloat(i) + 0.5) / CGFloat(n) * frame.width - frame.width / 2
+            var j = 0
+            while j < n {
+                let y = (CGFloat(j) + 0.5) / CGFloat(n) * frame.height - frame.height / 2
+                points.append(CGPoint(x: frame.midX + x * c - y * s, y: frame.midY + x * s + y * c))
+                j += 1
+            }
+            i += 1
         }
-        hidden = Array(repeating: false, count: points.count)
-        for k in points.indices where card.contains(points[k]) { hide(k) }
+        self.points = points
+        hidden = Array(repeating: false, count: n * n)
+        if outline.intersects(card) {
+            var k = 0
+            while k < n * n {
+                if card.contains(points[k]) { hide(k) }
+                k += 1
+            }
+        }
     }
 
     /// Marks the points this placement, drawn above, covers.
@@ -372,28 +388,36 @@ private struct Showing {
         let n = Self.lattice
         let (frame, angle) = (placement.frame, placement.rotation)
         let (c, s) = (cos(angle), sin(angle))
-        // Its corners on this photo's lattice, in cells from the frame's bottom-left corner.
-        let corners = Self.corners(of: above).map { p -> CGPoint in
+        // Its corners on this photo's lattice, in cells from the frame's bottom-left corner. The loops
+        // below avoid generic sequences: they run for every spot tried, and unoptimised builds (the
+        // tests) are slow through them.
+        var (lowX, highX, lowY, highY) = (CGFloat.infinity, -CGFloat.infinity, CGFloat.infinity, -CGFloat.infinity)
+        for p in Self.corners(of: above) {
             let (dx, dy) = (p.x - frame.midX, p.y - frame.midY)
-            return CGPoint(x: (dx * c + dy * s + frame.width / 2) / frame.width * CGFloat(n),
-                           y: (-dx * s + dy * c + frame.height / 2) / frame.height * CGFloat(n))
+            let x = (dx * c + dy * s + frame.width / 2) / frame.width * CGFloat(n)
+            let y = (-dx * s + dy * c + frame.height / 2) / frame.height * CGFloat(n)
+            (lowX, highX, lowY, highY) = (min(lowX, x), max(highX, x), min(lowY, y), max(highY, y))
         }
-        func span(_ values: [CGFloat]) -> ClosedRange<Int>? {
-            let low = max(0, Int((values.min()! - 0.5).rounded(.up)))
-            let high = min(n - 1, Int((values.max()! - 0.5).rounded(.down)))
-            return low <= high ? low...high : nil
-        }
-        guard let across = span(corners.map(\.x)), let up = span(corners.map(\.y)) else { return [] }
-        let (aboveFrame, ac, as_) = (above.frame, cos(above.rotation), sin(above.rotation))
+        let firstI = max(0, Int((lowX - 0.5).rounded(.up))), lastI = min(n - 1, Int((highX - 0.5).rounded(.down)))
+        let firstJ = max(0, Int((lowY - 0.5).rounded(.up))), lastJ = min(n - 1, Int((highY - 0.5).rounded(.down)))
+        guard firstI <= lastI, firstJ <= lastJ else { return [] }
+        let aboveFrame = above.frame
+        let (ac, as_) = (cos(above.rotation), sin(above.rotation))
+        let (halfWidth, halfHeight) = (aboveFrame.width / 2, aboveFrame.height / 2)
         var found: [Int] = []
-        for i in across { for j in up {
-            let k = i * n + j
-            guard !hidden[k] else { continue }
-            let (dx, dy) = (points[k].x - aboveFrame.midX, points[k].y - aboveFrame.midY)
-            if abs(dx * ac + dy * as_) <= aboveFrame.width / 2 && abs(-dx * as_ + dy * ac) <= aboveFrame.height / 2 {
-                found.append(k)
+        var i = firstI
+        while i <= lastI {
+            var j = firstJ
+            while j <= lastJ {
+                let k = i * n + j
+                if !hidden[k] {
+                    let dx = points[k].x - aboveFrame.midX, dy = points[k].y - aboveFrame.midY
+                    if abs(dx * ac + dy * as_) <= halfWidth && abs(-dx * as_ + dy * ac) <= halfHeight { found.append(k) }
+                }
+                j += 1
             }
-        } }
+            i += 1
+        }
         return found
     }
 
@@ -415,7 +439,7 @@ private struct Showing {
 /// side of the first. The
 /// arrangement that fills the area best is tried at each of its corners, then with smaller tucks, and
 /// last with the photos a gap apart, which is always usable.
-private enum FeaturedCluster {
+private struct FeaturedCluster {
     /// How far a tuck reaches over the neighbouring photo, as a share of the shorter of the two along
     /// the line joining them: slight, so neither loses much.
     private static let tuckDepth: CGFloat = 0.06
@@ -431,15 +455,33 @@ private enum FeaturedCluster {
         let horizontal: Bool, after: Bool, high: Bool
     }
 
-    static func arrangements(_ photos: [LayoutPhoto], in area: CGRect, gap: CGFloat, border: CGFloat,
-                             seed: Int) -> [[CGRect]] {
+    private let photos: [LayoutPhoto]
+    private let border: CGFloat
+    /// Each photo at its own shape and the same area, before an arrangement is fitted to the space.
+    private let sizes: [CGSize]
+    /// Every shape on both axes, each at those of its four corners where only the photos meant to
+    /// tuck overlap; that holds at any size, so it is found once, and ranked for each area.
+    private let valid: [[[Tuck]]]
+    /// How far the frames may stretch wider, and taller: stretching wider crops a photo's height, and
+    /// taller its width, so every photo's faces cap both.
+    private let wider: CGFloat, taller: CGFloat
+
+    init(_ photos: [LayoutPhoto], border: CGFloat) {
+        let sizes = photos.map { CGSize(width: $0.aspectRatio.squareRoot(), height: 1 / $0.aspectRatio.squareRoot()) }
+        (self.photos, self.border, self.sizes) = (photos, border, sizes)
+        valid = photos.count > 1 ? Self.validFamilies(photos.count, sizes: sizes) : []
+        let safe = photos.map(Collage.faceSafeRatios)
+        wider = zip(photos, safe).map { $1.upperBound / $0.aspectRatio }.min() ?? 1
+        taller = zip(photos, safe).map { $0.aspectRatio / $1.lowerBound }.min() ?? 1
+    }
+
+    func arrangements(in area: CGRect, gap: CGFloat, seed: Int) -> [[CGRect]] {
         guard !photos.isEmpty else { return [[]] }
-        let sizes = referenceSizes(photos)
         func fitted(_ tucks: [Tuck], overlap: (CGFloat) -> CGFloat,
-                    span: CGFloat = tuckSpan) -> (frames: [CGRect], scale: CGFloat) {
-            fit(build(tucks, sizes: sizes, overlap: overlap, span: span), photos: photos, in: area, border: border)
+                    span: CGFloat = Self.tuckSpan) -> (frames: [CGRect], scale: CGFloat) {
+            fit(Self.build(tucks, sizes: sizes, overlap: overlap, span: span), in: area)
         }
-        let ranked = photos.count > 1 ? families(photos, in: area, border: border) : []
+        let ranked = families(in: area)
         guard let best = ranked.first else { return [fitted([], overlap: { _ in 0 }).frames] }
         // Each shape's corners, best shape first; the seed picks the corner tried first. Smaller tucks
         // reach half as far and cover half as much of the side.
@@ -447,7 +489,7 @@ private enum FeaturedCluster {
             let start = ((seed % family.count) + family.count) % family.count
             let corners = Array(family[start...] + family[..<start])
             return [1, 0.5].flatMap { size in
-                corners.map { fitted($0, overlap: { size * tuckDepth * $0 }, span: size * tuckSpan).frames }
+                corners.map { fitted($0, overlap: { size * Self.tuckDepth * $0 }, span: size * Self.tuckSpan).frames }
             }
         }
         // Apart: a gap in the best arrangement, set a little wide since the gap shrinks with it.
@@ -458,53 +500,51 @@ private enum FeaturedCluster {
 
     /// The shapes (width over height) the cluster area may take for the featured photos to fill it:
     /// their best arrangement's shape, give or take the stretch allowed.
-    static func shapes(_ photos: [LayoutPhoto], in area: CGRect, border: CGFloat) -> ClosedRange<CGFloat> {
-        let sizes = referenceSizes(photos)
-        let tucks = photos.count > 1 ? families(photos, in: area, border: border).first?[0] ?? [] : []
-        let group = build(tucks, sizes: sizes, overlap: { tuckDepth * $0 }).reduce(CGRect.null) { $0.union($1) }
+    func shapes(in area: CGRect) -> ClosedRange<CGFloat> {
+        let tucks = families(in: area).first?[0] ?? []
+        let group = Self.build(tucks, sizes: sizes, overlap: { Self.tuckDepth * $0 }).reduce(CGRect.null) { $0.union($1) }
         guard !group.isNull, group.height > 0 else { return 0...CGFloat.infinity }
         let shape = group.width / group.height
-        return shape / maxStretch...shape * maxStretch
+        return shape / Self.maxStretch...shape * Self.maxStretch
     }
 
     /// The area of the box round the featured frames in their preferred arrangement, filling the area.
-    static func filledArea(_ photos: [LayoutPhoto], in area: CGRect, border: CGFloat) -> CGFloat {
+    func filledArea(in area: CGRect) -> CGFloat {
         guard !photos.isEmpty, area.width > 2 * border, area.height > 2 * border else { return 0 }
-        let tucks = photos.count > 1 ? families(photos, in: area, border: border).first?[0] ?? [] : []
-        let box = fit(build(tucks, sizes: referenceSizes(photos), overlap: { tuckDepth * $0 }), photos: photos, in: area,
-                      border: border).frames.reduce(CGRect.null) { $0.union($1) }
+        let tucks = families(in: area).first?[0] ?? []
+        let box = fit(Self.build(tucks, sizes: sizes, overlap: { Self.tuckDepth * $0 }), in: area)
+            .frames.reduce(CGRect.null) { $0.union($1) }
         return box.width * box.height
     }
 
-    /// Each photo at its own shape and the same area, before an arrangement is fitted to the space.
-    private static func referenceSizes(_ photos: [LayoutPhoto]) -> [CGSize] {
-        photos.map { CGSize(width: $0.aspectRatio.squareRoot(), height: 1 / $0.aspectRatio.squareRoot()) }
+    /// The valid shapes, the one filling the area best first.
+    private func families(in area: CGRect) -> [[[Tuck]]] {
+        let fills = valid.map { family in
+            fit(Self.build(family[0], sizes: sizes, overlap: { Self.tuckDepth * $0 }), in: area)
+                .frames.reduce(0) { $0 + $1.width * $1.height }
+        }
+        return valid.indices.sorted { fills[$0] > fills[$1] || (fills[$0] == fills[$1] && $0 < $1) }.map { valid[$0] }
     }
 
     /// Every shape on both axes, each at those of its four corners where only the photos meant to tuck
-    /// overlap, the shape filling the area best first.
-    private static func families(_ photos: [LayoutPhoto], in area: CGRect, border: CGFloat) -> [[[Tuck]]] {
-        let sizes = referenceSizes(photos)
+    /// overlap; shapes with no such corner are left out.
+    private static func validFamilies(_ count: Int, sizes: [CGSize]) -> [[[Tuck]]] {
         let families: [[[Tuck]]] = [true, false].flatMap { horizontal in
-            shapes(photos.count).map { shape in
+            shapes(count).map { shape in
                 [(true, true), (true, false), (false, true), (false, false)].map { after, high in
                     shape(horizontal, after, high)
                 }
             }
         }
-        func filled(_ tucks: [Tuck]) -> CGFloat? {
+        func valid(_ tucks: [Tuck]) -> Bool {
             let rects = build(tucks, sizes: sizes, overlap: { tuckDepth * $0 })
             let meant = Set(tucks.map { [min($0.photo, $0.to), max($0.photo, $0.to)] })
             for i in rects.indices { for j in rects.indices where i < j && !meant.contains([i, j]) {
-                if rects[i].intersects(rects[j]) { return nil }
+                if rects[i].intersects(rects[j]) { return false }
             } }
-            return fit(rects, photos: photos, in: area, border: border).frames.map { $0.width * $0.height }.reduce(0, +)
+            return true
         }
-        return families.compactMap { family -> ([[Tuck]], CGFloat)? in
-            let valid = family.compactMap { tucks in filled(tucks).map { (tucks, $0) } }
-            guard let fill = valid.first?.1 else { return nil }
-            return (valid.map(\.0), fill)
-        }.enumerated().sorted { ($0.1.1, -$0.0) > ($1.1.1, -$1.0) }.map(\.1.0)
+        return families.map { $0.filter(valid) }.filter { !$0.isEmpty }
     }
 
     /// The shapes for this many photos, each given its axis, side and corner.
@@ -550,17 +590,12 @@ private enum FeaturedCluster {
     /// The rectangles scaled as one to fill the area (borders added round each), centred, then
     /// stretched along the axis with room left by up to `maxStretch`, as far as every photo's faces
     /// allow. Returns the frames and the uniform scale.
-    private static func fit(_ rects: [CGRect], photos: [LayoutPhoto], in area: CGRect,
-                            border: CGFloat) -> (frames: [CGRect], scale: CGFloat) {
+    private func fit(_ rects: [CGRect], in area: CGRect) -> (frames: [CGRect], scale: CGFloat) {
         let group = rects.reduce(CGRect.null) { $0.union($1) }
         let room = area.insetBy(dx: border, dy: border)
         let scale = min(room.width / group.width, room.height / group.height)
-        // Stretching wider crops the photo's height, and taller its width; the faces cap both.
-        let safe = photos.map(Collage.faceSafeRatios)
-        let wider = zip(photos, safe).map { $1.upperBound / $0.aspectRatio }.min()!
-        let taller = zip(photos, safe).map { $0.aspectRatio / $1.lowerBound }.min()!
-        let sx = scale * max(1, min(maxStretch, room.width / (group.width * scale), wider))
-        let sy = scale * max(1, min(maxStretch, room.height / (group.height * scale), taller))
+        let sx = scale * max(1, min(Self.maxStretch, room.width / (group.width * scale), wider))
+        let sy = scale * max(1, min(Self.maxStretch, room.height / (group.height * scale), taller))
         let origin = CGPoint(x: room.midX - group.width * sx / 2, y: room.midY - group.height * sy / 2)
         let frames = rects.map { rect in
             CGRect(x: origin.x + (rect.minX - group.minX) * sx, y: origin.y + (rect.minY - group.minY) * sy,
