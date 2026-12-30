@@ -25,9 +25,10 @@ final class ReelWork {
 
     /// Writes a synthetic clip into the folder.
     func clip(_ name: String, width: Int = 320, height: Int = 180, seconds: Double, bands: [RGB],
-              scenes: [(from: Double, bands: [RGB])] = [], tone: Bool = true) async throws {
+              scenes: [(from: Double, bands: [RGB])] = [], top: RGB? = nil, rotation: Rotation = .none,
+              tone: Bool = true) async throws {
         try await SyntheticClip.write(to: file(name), width: width, height: height, seconds: seconds,
-                                      bands: bands, scenes: scenes, tone: tone)
+                                      bands: bands, scenes: scenes, top: top, rotation: rotation, tone: tone)
     }
 
     /// Writes a synthetic HDR (HLG) clip into the folder.
@@ -324,6 +325,102 @@ final class ReelWork {
         for (x, color) in [(0.05, RGB.red), (0.95, RGB.blue)] {
             for y in [0.05, 0.5, 0.95] { #expect(try await landscape.color(at: 0.5, x: x, y: y).matches(color)) }
         }
+    }
+
+    /// A clip stored 320 by 240 pixels, green with a blue left quarter and a red top quarter, that plays
+    /// upright by `rotation`.
+    private func sideways(_ work: ReelWork, _ rotation: Rotation, name: String = "a.mov") async throws {
+        try await work.clip(name, width: 320, height: 240, seconds: 1, bands: [.blue, .green, .green, .green],
+                            top: .red, rotation: rotation)
+    }
+
+    @Test func aClipShotSidewaysPlaysUprightAndIsCroppedByItsUprightShape() async throws {
+        let work = try ReelWork()
+        // Turned a quarter clockwise, the stored top is upright at the right and the stored left at the
+        // top. Upright 3:4, close to the portrait canvas: cropped to fill, three quarters of its width.
+        try await sideways(work, .quarter)
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"}]"#)
+        try work.edit([("A", 0, 1)])
+        let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
+            .run().output)
+        #expect(try await reel.color(at: 0.5, x: 0.95, y: 0.5).matches(.red))
+        #expect(try await reel.color(at: 0.5, x: 0.5, y: 0.05).matches(.blue))
+        #expect(try await reel.color(at: 0.5, x: 0.05, y: 0.5).matches(.green))
+        #expect(try await reel.color(at: 0.5, x: 0.5, y: 0.95).matches(.green))
+        #expect(try await reel.color(at: 0.5, x: 0.5, y: 0.5).matches(.green))
+    }
+
+    @Test func aClipShotUpsideDownPlaysUpright() async throws {
+        let work = try ReelWork()
+        // Turned half round, the stored top is upright at the bottom and the stored left at the right.
+        // Upright 4:3, close to the landscape canvas: cropped to fill, three quarters of its height.
+        try await sideways(work, .half)
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"}]"#)
+        try work.edit([("A", 0, 1)], canvas: "landscape")
+        let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
+            .run().output)
+        #expect(try await reel.color(at: 0.5, x: 0.5, y: 0.95).matches(.red))
+        #expect(try await reel.color(at: 0.5, x: 0.95, y: 0.5).matches(.blue))
+        #expect(try await reel.color(at: 0.5, x: 0.05, y: 0.5).matches(.green))
+        #expect(try await reel.color(at: 0.5, x: 0.5, y: 0.05).matches(.green))
+    }
+
+    @Test func aClipShotSidewaysTheOtherWayPlaysUpright() async throws {
+        let work = try ReelWork()
+        // Turned three quarters clockwise, the stored top is upright at the left and the stored left at
+        // the bottom.
+        try await sideways(work, .threeQuarters)
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"}]"#)
+        try work.edit([("A", 0, 1)])
+        let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
+            .run().output)
+        #expect(try await reel.color(at: 0.5, x: 0.05, y: 0.5).matches(.red))
+        #expect(try await reel.color(at: 0.5, x: 0.5, y: 0.95).matches(.blue))
+        #expect(try await reel.color(at: 0.5, x: 0.95, y: 0.5).matches(.green))
+        #expect(try await reel.color(at: 0.5, x: 0.5, y: 0.05).matches(.green))
+    }
+
+    @Test func aClipStoredTallButPlayedWideIsShownWholeOverABlurredFillOnAPortraitCanvas() async throws {
+        let work = try ReelWork()
+        // Stored 240 by 320, close to the portrait canvas, but a quarter turn plays it 320 by 240: too
+        // far from the canvas's shape to crop, so drawn whole across the middle and no subject is asked for.
+        try await work.clip("a.mov", width: 240, height: 320, seconds: 1, bands: [.blue, .green, .green, .green],
+                            top: .red, rotation: .quarter)
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"}]"#)
+        try work.edit([("A", 0, 1)])
+        let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json",
+                                                     detectSubjects: { _ in
+            Issue.record("a clip drawn whole needs no subject")
+            return .none
+        }).run().output)
+        // The whole upright clip, 1080 by 810, centred: red at its right, blue along its top.
+        #expect(try await reel.color(at: 0.5, x: 0.95, y: 0.5).matches(.red))
+        #expect(try await reel.color(at: 0.5, x: 0.05, y: 0.5).matches(.green))
+        #expect(try await reel.color(at: 0.5, x: 0.5, y: 0.33).matches(.blue))
+        #expect(try await reel.color(at: 0.5, x: 0.5, y: 0.6).matches(.green))
+    }
+
+    @Test func aSubjectAwareCropOnASidewaysClipAimsAtTheSubjectInItsUprightFrame() async throws {
+        let work = try ReelWork()
+        try await sideways(work, .quarter)
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"}]"#)
+        try work.edit([("A", 0, 1)])
+        let line = "--output reel.mp4 --edit-from edit.json --inputs clips.json"
+        func reel(subject: CGRect) async throws -> ReelReader {
+            ReelReader(try await work.request(line, detectSubjects: { frame in
+                // The detector is shown the upright frame: taller than wide.
+                #expect(frame.height > frame.width, "\(frame.width)x\(frame.height)")
+                return SubjectBoxes(subject: subject)
+            }).run().output)
+        }
+        // Upright, red fills the right quarter. A subject at the left edge drops it from the crop...
+        let left = try await reel(subject: CGRect(x: 0, y: 0.4, width: 0.2, height: 0.2))
+        #expect(try await left.color(at: 0.5, x: 0.95, y: 0.5).matches(.green))
+        #expect(try await left.color(at: 0.5, x: 0.05, y: 0.5).matches(.green))
+        // ...and one at the right edge keeps all of it: a third of the canvas's width.
+        let right = try await reel(subject: CGRect(x: 0.85, y: 0.4, width: 0.15, height: 0.2))
+        #expect(try await right.color(at: 0.5, x: 0.7, y: 0.5).matches(.red))
+        #expect(try await right.color(at: 0.5, x: 0.6, y: 0.5).matches(.green))
     }
 
     @Test func theFinalReelTakesItsCanvasAndQualityFromTheEditFile() async throws {

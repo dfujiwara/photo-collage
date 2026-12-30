@@ -112,22 +112,35 @@ public struct ReelDraftRequest: Sendable {
         }
         let choice = ReelSegmentChoice.choose(candidates, target: duration)
         notUsed += choice.notUsed
-        // Report in the plan's order.
-        notUsed.sort { plan.ids.firstIndex(of: $0.id)! < plan.ids.firstIndex(of: $1.id)! }
-        guard !choice.clips.isEmpty else { throw ReelError.noClipsUsable(.plan, notUsed) }
+        guard !choice.clips.isEmpty else { throw ReelError.noClipsUsable(.plan, inPlanOrder(notUsed)) }
 
-        let record = ReelEdit(settings: plan.settings, clips: choice.clips)
-        try record.write(to: edit)
         // The preview MP4 renders the way the final reel will: the same fit, subjects and title.
-        let outcome = try await ReelRender.render(record.segments(files: files), to: output, size: previewMP4Size,
-                                                  detectSubjects: detectSubjects, overlay: record.settings.titleOverlay)
+        let chosen = ReelEdit(settings: plan.settings, clips: choice.clips)
+        let outcome: ReelRender.Outcome
+        do {
+            outcome = try await ReelRender.render(chosen.segments(files: files), to: output, size: previewMP4Size,
+                                                  detectSubjects: detectSubjects, overlay: chosen.settings.titleOverlay)
+        } catch ReelError.noClipsUsable(_, let dropped) {
+            throw ReelError.noClipsUsable(.plan, inPlanOrder(notUsed + dropped))
+        }
+        // A clip the preview MP4 could not render is left out with the render's reason, so the edit
+        // file, and the final reel, play what the user watched.
+        notUsed += outcome.notUsed
+        let rendered = Set(outcome.used.map(\.id))
+        let record = ReelEdit(settings: plan.settings, clips: choice.clips.filter { rendered.contains($0.id) })
+        try record.write(to: edit)
         // The storyboard's frames come from the preview MP4, so the agent sees them as the reel shows them.
         try await ReelStoryboard.write(from: output, rows: zip(outcome.used, outcome.placed).map {
             ReelStoryboard.Row(start: $0.segment.start, end: $0.segment.end, placed: $1)
         }, frameSize: previewMP4Size, to: storyboard)
-        let total = choice.clips.reduce(0) { $0 + $1.duration }
+        let total = record.clips.reduce(0) { $0 + $1.duration }
         return ReelDraftResult(edit: edit, storyboard: storyboard, previewMP4: output, duration: total,
-                               target: duration, used: choice.clips.count, notUsed: notUsed)
+                               target: duration, used: record.clips.count, notUsed: inPlanOrder(notUsed))
+    }
+
+    /// Clips left out, reported in the plan's order.
+    private func inPlanOrder(_ failures: [ReelClipFailure]) -> [ReelClipFailure] {
+        failures.sorted { plan.ids.firstIndex(of: $0.id)! < plan.ids.firstIndex(of: $1.id)! }
     }
 
     private static func length(of file: URL) async -> Double? {
