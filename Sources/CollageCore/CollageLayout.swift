@@ -42,6 +42,10 @@ public struct PhotoPlacement: Equatable, Sendable {
     /// The white print border, drawn inside the frame; 0 for a borderless photo.
     public var border: CGFloat = 0
 
+    public init(frame: CGRect, rotation: CGFloat, crop: CGRect, zIndex: Int, border: CGFloat = 0) {
+        (self.frame, self.rotation, self.crop, self.zIndex, self.border) = (frame, rotation, crop, zIndex, border)
+    }
+
     /// The part of the frame the photo fills, inside its border.
     public var imageFrame: CGRect { frame.insetBy(dx: border, dy: border) }
 }
@@ -51,6 +55,10 @@ public struct PhotoPlacement: Equatable, Sendable {
 public struct CollageLayout: Equatable, Sendable {
     public var photos: [PhotoPlacement]
     public var titleCard: CGRect
+
+    public init(photos: [PhotoPlacement], titleCard: CGRect) {
+        (self.photos, self.titleCard) = (photos, titleCard)
+    }
 }
 
 extension Collage {
