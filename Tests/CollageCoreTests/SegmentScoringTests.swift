@@ -41,11 +41,27 @@ private func plain() throws -> CGImage {
 @Suite struct SegmentScoringTests {
     /// Vision blocks its thread while it works, so run it on a thread of its own, never one of the
     /// Swift concurrency pool's threads that the other tests need.
-    private func scoreOnOwnThread(_ frame: CGImage, after previous: CGImage? = nil) async -> Double {
+    private func scoreOnOwnThread(_ frame: CGImage, after previous: CGImage? = nil,
+                                  findFaces: FaceFinder? = nil) async -> Double {
         nonisolated(unsafe) let frame = frame, previous = previous
         return await withCheckedContinuation { continuation in
-            Thread { continuation.resume(returning: VisionSegmentScorer.score(frame, after: previous)) }.start()
+            Thread {
+                let score = findFaces.map { VisionSegmentScorer.score(frame, after: previous, findFaces: $0) }
+                    ?? VisionSegmentScorer.score(frame, after: previous)
+                continuation.resume(returning: score)
+            }.start()
         }
+    }
+
+    /// A face finder that always reports one face in the middle of the frame.
+    private let oneFace: FaceFinder = { _ in [CGRect(x: 0.4, y: 0.4, width: 0.2, height: 0.2)] }
+    /// A face finder that never reports a face.
+    private let noFaces: FaceFinder = { _ in [] }
+
+    @Test func aFrameWithAReportedFaceOutscoresTheSameFrameWithoutOne() async throws {
+        let withFace = await scoreOnOwnThread(try texture(), findFaces: oneFace)
+        let without = await scoreOnOwnThread(try texture(), findFaces: noFaces)
+        #expect(withFace > without, "with a face \(withFace), without \(without)")
     }
 
     @Test func aSharpFrameScoresHigherThanTheSameFrameBlurred() async throws {

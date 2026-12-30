@@ -17,6 +17,20 @@ public struct FrameScore: Equatable, Sendable {
 /// no scores.
 public typealias SegmentScorer = @Sendable (_ clip: URL, _ length: Double) async -> [FrameScore]
 
+/// Finds the faces in a decoded, upright frame, as rectangles in unit coordinates (0...1 on both
+/// axes). An empty list means no face.
+public typealias FaceFinder = @Sendable (CGImage) -> [CGRect]
+
+/// A thin adapter over Vision's face rectangles, which run on the Mac: nothing is sent anywhere.
+public enum VisionFaces {
+    /// The faces Vision finds in `frame`; none when Vision cannot look.
+    public static func find(in frame: CGImage) -> [CGRect] {
+        let request = VNDetectFaceRectanglesRequest()
+        try? VNImageRequestHandler(cgImage: frame, orientation: .up, options: [:]).perform([request])
+        return (request.results ?? []).map(\.boundingBox)
+    }
+}
+
 /// The segment scorer `compose-reel --draft` uses: frames scored for faces, sharpness and steadiness on
 /// the Mac, with Vision for faces and frame-to-frame motion. Nothing is sent anywhere.
 public enum VisionSegmentScorer {
@@ -25,7 +39,8 @@ public enum VisionSegmentScorer {
     /// The long edge, in pixels, frames are scored at.
     static let frameSize = 256
 
-    public static func score(_ clip: URL, length: Double) async -> [FrameScore] {
+    public static func score(_ clip: URL, length: Double,
+                             findFaces: @escaping FaceFinder = { VisionFaces.find(in: $0) }) async -> [FrameScore] {
         let generator = AVAssetImageGenerator(asset: AVURLAsset(url: clip))
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: frameSize, height: frameSize)
@@ -44,16 +59,15 @@ public enum VisionSegmentScorer {
         var previous: CGImage?
         return frames.map { frame in
             defer { previous = frame.image }
-            return FrameScore(time: frame.time, score: score(frame.image, after: previous))
+            return FrameScore(time: frame.time, score: score(frame.image, after: previous, findFaces: findFaces))
         }
     }
 
     /// One frame's score: sharpness, lowered when the frame has moved a lot since `previous` (a
     /// shaky or swung camera) and raised when it shows a face. A blank frame scores 0.
-    public static func score(_ frame: CGImage, after previous: CGImage? = nil) -> Double {
-        let faces = VNDetectFaceRectanglesRequest()
-        try? VNImageRequestHandler(cgImage: frame, orientation: .up, options: [:]).perform([faces])
-        let hasFace = !(faces.results ?? []).isEmpty
+    public static func score(_ frame: CGImage, after previous: CGImage? = nil,
+                             findFaces: FaceFinder = { VisionFaces.find(in: $0) }) -> Double {
+        let hasFace = !findFaces(frame).isEmpty
 
         var steadiness = 1.0
         if let previous {
