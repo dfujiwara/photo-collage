@@ -17,6 +17,11 @@ extension Collage {
         public static let visibleShare: CGFloat = 0.6
         /// How many candidate layouts each seed tries, keeping the best-scoring one.
         public static let candidates = 4
+        /// How much each part of a candidate's `LayoutScore` weighs: its empty paper and how far off
+        /// centre the page is count against it, and its most hidden photo's visible share for it.
+        public static let emptyPaperWeight = 1.0
+        public static let offCentreWeight = 1.0
+        public static let leastVisibleWeight = 0.5
 
         /// The featured cluster's target band for a collage of this many photos: from its target down
         /// to the lowest it may shrink to keep the prints at the floor.
