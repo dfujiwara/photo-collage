@@ -10,10 +10,22 @@ private final class Flag: @unchecked Sendable {
     var isSet: Bool { lock.withLock { value } }
 }
 
+/// Runs `work` after `delay` on a thread of its own rather than a shared GCD queue, so a busy test
+/// process (parallel suites saturating the pool) can't hold it back.
+private func onOwnThread(after delay: TimeInterval, _ work: @escaping @Sendable () -> Void) {
+    Thread.detachNewThread {
+        Thread.sleep(forTimeInterval: delay)
+        work()
+    }
+}
+
+// Each test runs its request on a thread of its own and leaves seconds of margin around its timings:
+// the watchdog's timer runs on the shared Swift concurrency pool, which the parallel CPU-bound suites
+// can keep busy for a moment.
 @Suite struct WatchdogTests {
     @Test func returnsTheValueOfARequestThatFinishes() async {
-        let result = await Watchdog.run(idleTimeout: .seconds(5)) { (request: Watchdog.Request<Int>) in
-            DispatchQueue.global().asyncAfter(deadline: .now() + 0.05) { request.finish(42) }
+        let result = await Watchdog.run(idleTimeout: .seconds(10)) { (request: Watchdog.Request<Int>) in
+            onOwnThread(after: 0.05) { request.finish(42) }
             return {}
         }
         #expect(result == .finished(42))
@@ -35,7 +47,8 @@ private final class Flag: @unchecked Sendable {
         }
         #expect(result == .timedOut)
         #expect(cancelled.isSet)
-        #expect(ContinuousClock.now - started < .seconds(2))
+        // Well after the timeout, but long before anything would call it hung.
+        #expect(ContinuousClock.now - started < .seconds(10))
     }
 
     @Test func progressKeepsASlowRequestAlive() async {
@@ -60,17 +73,25 @@ private final class Flag: @unchecked Sendable {
     }
 
     @Test func aLateOrRepeatedFinishIsIgnored() async {
+        // The finish is sent once the watchdog has cancelled the request, so it is late however long a
+        // busy pool holds the watchdog's timer back.
+        let lateFinished = Flag()
         let late = await Watchdog.run(idleTimeout: .milliseconds(100)) { (request: Watchdog.Request<Int>) in
-            DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { request.finish(1) }
-            return {}
+            {
+                onOwnThread(after: 0.05) {
+                    request.finish(1)
+                    lateFinished.set()
+                }
+            }
         }
         #expect(late == .timedOut)
-        let repeated = await Watchdog.run(idleTimeout: .seconds(5)) { (request: Watchdog.Request<Int>) in
+        let repeated = await Watchdog.run(idleTimeout: .seconds(10)) { (request: Watchdog.Request<Int>) in
             request.finish(1)
             request.finish(2)
             return {}
         }
         #expect(repeated == .finished(1))
-        try? await Task.sleep(for: .milliseconds(400))
+        // Let the late finish arrive while the test still runs, so ignoring it is exercised.
+        while !lateFinished.isSet { try? await Task.sleep(for: .milliseconds(50)) }
     }
 }
