@@ -125,6 +125,22 @@ private func photosFacing(_ canvas: CGSize, _ count: Int, featured: Int) -> [Lay
     }
 }
 
+/// The share of a placement's frame left showing by the photos drawn above it and the title card:
+/// the share of a fine lattice of points over its turned frame that nothing above covers.
+private func visibleShare(_ placement: PhotoPlacement, in layout: CollageLayout) -> CGFloat {
+    let above = layout.photos.filter { $0.zIndex > placement.zIndex }
+    let f = placement.frame, n = 40
+    let (c, s) = (cos(placement.rotation), sin(placement.rotation))
+    var shown = 0
+    for i in 0..<n { for j in 0..<n {
+        let x = (CGFloat(i) + 0.5) / CGFloat(n) * f.width - f.width / 2
+        let y = (CGFloat(j) + 0.5) / CGFloat(n) * f.height - f.height / 2
+        let point = CGPoint(x: f.midX + x * c - y * s, y: f.midY + x * s + y * c)
+        if !layout.titleCard.contains(point) && !above.contains(where: { inside(point, $0) }) { shown += 1 }
+    } }
+    return CGFloat(shown) / CGFloat(n * n)
+}
+
 /// The area of the box round the featured frames over the canvas's.
 private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize) -> CGFloat {
     area(layout.photos.prefix(featured).reduce(CGRect.null) { $0.union($1.frame) }) / area(CGRect(origin: .zero, size: canvas))
@@ -457,6 +473,31 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
         }
     }
 
+    @Test(arguments: canvases + [CGSize(width: 1800, height: 1200)], 1...20)
+    func everyPrintShowsAtLeastItsVisibleShare(canvas: CGSize, count: Int) {
+        // Plain photos, photos with faces spread over them, and featured photos that are all face, so
+        // prints crowd onto each other: whatever lies above, every photo keeps 60% of itself showing.
+        let least = Collage.Tuning.visibleShare
+        for featured in 1...min(3, count) {
+            var allFace = photos(count, featured: featured)
+            for index in 0..<featured { allFace[index].faces = [CGRect(x: 0, y: 0, width: 1, height: 1)] }
+            let inputs = [("plain", photos(count, featured: featured)),
+                          ("faces", photosWithFaces(count, featured: featured)),
+                          ("animals", photosWithAnimals(count, featured: featured)),
+                          ("all-face featured", allFace)]
+            for (kind, input) in inputs {
+                for (corner, seed) in samples(count, featured, Int(canvas.width), kind.count) {
+                    let layout = Collage.layout(input, canvas: canvas, titleCorner: corner, seed: seed)
+                    for (index, placement) in layout.photos.enumerated() {
+                        let share = visibleShare(placement, in: layout)
+                        #expect(share >= least - 0.01,
+                                "photo \(index) of \(count) shows \(share), \(kind), featured \(featured), seed \(seed), \(corner)")
+                    }
+                }
+            }
+        }
+    }
+
     @Test(arguments: canvases, 4...20)
     func noPrintCoversMoreThanAQuarterOfAFeaturedPhoto(canvas: CGSize, count: Int) {
         for featured in 1...3 {
@@ -514,7 +555,8 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
         // Featured photos that are all face, so no print can reach over one: each falls back to a
         // spot over a neighbouring print, still tilted. A print with no neighbour near enough, such as
         // the ring's first, may be straightened as the last resort to tuck over a featured border: one
-        // print, or a third of them when there are more.
+        // print, or a third of them when there are more. A print whose every such spot would bury a
+        // neighbour, so that less than 60% of it shows, stays alone in its own cell: one print at most.
         for featured in 1...3 {
             for (corner, seed) in samples(count, featured, Int(canvas.width)) {
                 var input = photos(count, featured: featured)
@@ -525,7 +567,7 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
                 let straightened = prints.filter { $0.rotation == 0 }.count
                 #expect(straightened <= max(1, prints.count / 3), "\(straightened) untilted prints, \(context)")
                 let alone = everyPrintOverlapsAnother(layout, featured: featured)
-                #expect(alone.isEmpty, "prints \(alone) overlap nothing, \(context)")
+                #expect(alone.count <= 1, "prints \(alone) overlap nothing, \(context)")
             }
         }
     }
@@ -563,14 +605,18 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
                     if let last = runs.last?.last, nearestSide(last, on: canvas) == side { runs[runs.count - 1].append(frame) }
                     else { runs.append([frame]) }
                 }
-                for run in runs where run.count >= 3 {
+                let straight = runs.filter { run in
+                    guard run.count >= 3 else { return false }
                     // Across the band: height for the top and bottom, width for the sides.
                     let horizontal = [0, 2].contains(nearestSide(run[0], on: canvas))
                     let across = run.map { horizontal ? $0.midY : $0.midX }
                     let thickness = run.map { horizontal ? $0.height : $0.width }.reduce(0, +) / CGFloat(run.count)
-                    #expect(across.max()! - across.min()! >= 0.1 * thickness,
-                            "a straight run of \(run.count), count \(count), featured \(featured), seed \(seed), \(corner)")
+                    return across.max()! - across.min()! < 0.1 * thickness
                 }
+                // A deep print may give way to a shallower spot so its neighbours stay 60% visible, and
+                // so line up with them; that may straighten one short run of three, never a longer one.
+                #expect(straight.count <= 1 && straight.allSatisfy { $0.count == 3 },
+                        "straight runs of \(straight.map(\.count)), count \(count), featured \(featured), seed \(seed), \(corner)")
             }
         }
     }
