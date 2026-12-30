@@ -239,8 +239,8 @@ public struct SearchRequest {
         return try JSONOutput.string(results.map {
             Result(id: $0.id, date: formatter.string(from: $0.date), width: $0.width, height: $0.height,
                    favorite: $0.favorite, kind: showKind ? $0.kind : nil,
-                   duration: showKind && $0.kind.isClip ? $0.duration : nil,
-                   durationEstimated: showKind && $0.kind == .live ? $0.durationEstimated : nil)
+                   duration: showKind ? $0.length?.seconds : nil,
+                   durationEstimated: showKind ? $0.length?.estimatedFlag(for: $0.kind) : nil)
         })
     }
 

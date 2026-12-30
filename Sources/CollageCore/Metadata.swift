@@ -11,14 +11,12 @@ public struct PhotoMetadata {
     public let longitude: Double?
     /// `.photo` for a still image; `.video` or `.live` for a clip.
     public let kind: MediaKind
-    /// A clip's length in seconds; nil for a photo.
-    public let duration: Double?
-    /// Whether a live clip's `duration` is the fixed estimate because its motion could not be measured.
-    public let durationEstimated: Bool
+    /// A clip's length; nil for a photo. A live clip's is estimated only when its motion could not be
+    /// measured.
+    public let length: ClipLength?
 
     public init(id: String, date: Date, width: Int, height: Int, favorite: Bool,
-                latitude: Double? = nil, longitude: Double? = nil, kind: MediaKind = .photo, duration: Double? = nil,
-                durationEstimated: Bool = false) {
+                latitude: Double? = nil, longitude: Double? = nil, kind: MediaKind = .photo, length: ClipLength? = nil) {
         self.id = id
         self.date = date
         self.width = width
@@ -27,8 +25,7 @@ public struct PhotoMetadata {
         self.latitude = latitude
         self.longitude = longitude
         self.kind = kind
-        self.duration = duration
-        self.durationEstimated = durationEstimated
+        self.length = length
     }
 
     /// As printed by `photos metadata`: `{id, date, width, height, favorite, latitude, longitude}`,
@@ -41,8 +38,8 @@ public struct PhotoMetadata {
         return try JSONOutput.string(Result(id: id, date: formatter.string(from: date), width: width,
                                             height: height, favorite: favorite,
                                             latitude: latitude, longitude: longitude,
-                                            kind: kind.isClip ? kind : nil, duration: kind.isClip ? duration : nil,
-                                            durationEstimated: kind == .live ? durationEstimated : nil))
+                                            kind: kind.isClip ? kind : nil, duration: length?.seconds,
+                                            durationEstimated: length?.estimatedFlag(for: kind)))
     }
 
     private struct Result: Encodable {

@@ -10,7 +10,8 @@ private func photo(_ id: String, _ iso: String, favorite: Bool = false) -> Candi
 
 private func clip(_ id: String, _ iso: String, _ kind: MediaKind, seconds: Double = 3,
                   favorite: Bool = false) -> Candidate {
-    Candidate(id: id, date: date(iso), favorite: favorite, width: 1920, height: 1080, kind: kind, duration: seconds)
+    Candidate(id: id, date: date(iso), favorite: favorite, width: 1920, height: 1080, kind: kind,
+              length: ClipLength(seconds: seconds))
 }
 
 @Suite struct SearchTests {
@@ -68,7 +69,7 @@ private func clip(_ id: String, _ iso: String, _ kind: MediaKind, seconds: Doubl
         let items = [
             clip("movie", "2026-04-11T12:00:00Z", .video, seconds: 12.5),
             Candidate(id: "screen", date: date("2026-04-12T12:00:00Z"), width: 1170, height: 2532,
-                      kind: .video, duration: 40, screenRecording: true),
+                      kind: .video, length: ClipLength(seconds: 40), screenRecording: true),
             clip("motion", "2026-04-13T12:00:00Z", .live),
         ]
         #expect(SearchRequest(window: april, media: [.video]).results(items).map(\.id) == ["movie"])
@@ -122,7 +123,7 @@ private func clip(_ id: String, _ iso: String, _ kind: MediaKind, seconds: Doubl
         let items = [
             clip("movie", "2026-04-11T12:00:00Z", .video, seconds: 12.5),
             Candidate(id: "motion", date: date("2026-04-12T12:00:00Z"), width: 1440, height: 1920, kind: .live,
-                      duration: 3, durationEstimated: true),
+                      length: ClipLength(seconds: 3, estimated: true)),
         ]
         #expect(try SearchRequest.json(items, media: [.video, .live], timeZone: utc) == """
             [{"date":"2026-04-11","duration":12.5,"favorite":false,"height":1080,"id":"movie","kind":"video",\
