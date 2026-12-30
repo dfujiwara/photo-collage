@@ -21,7 +21,7 @@ extension Collage {
         /// centre the page is count against it, and its most hidden photo's visible share for it.
         public static let emptyPaperWeight = 1.0
         public static let offCentreWeight = 1.0
-        public static let leastVisibleWeight = 0.25
+        public static let leastVisibleWeight = 0.5
 
         /// The featured cluster's target band for a collage of this many photos: from its target down
         /// to the lowest it may shrink to keep the prints at the floor.
