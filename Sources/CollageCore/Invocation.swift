@@ -36,8 +36,9 @@ public enum PhotosInvocation {
               image, including a Live Photo's still; video is a video; live is a Live Photo's
               motion. Videos and Live Photo motion are clips. With anything but photo alone,
               results are {id, date, width, height, favorite, kind, duration}: kind is photo,
-              video or live, and each clip has duration in seconds. A live clip's duration is
-              an estimate, about 3, not its motion's measured length, which may be shorter or longer.
+              video or live, and each clip has duration in seconds. A live clip also has
+              durationEstimated true: its duration is an estimate, about 3, not its motion's
+              measured length, which may be shorter or longer (photos metadata measures it).
               A Live Photo is listed once for each of photo and live asked for. Filters and
               --limit apply to every kind.
           photos thumbnails --ids ID1,ID2 [--size 512] [--media photo|live] --output DIR
@@ -64,8 +65,9 @@ public enum PhotosInvocation {
               Print one photo as JSON {id, date, width, height, favorite, latitude, longitude}.
               date is the capture time in ISO 8601 with the Mac's UTC offset; latitude and
               longitude are null when the photo has no location. A clip also has kind and duration
-              as in photos search, a live clip's duration being the same estimate; a Live Photo is
-              described as a live clip.
+              as in photos search; a Live Photo is described as a live clip, whose duration is its
+              motion's measured length, with durationEstimated false. If the motion can't be
+              loaded, duration is the estimate and durationEstimated is true.
           photos fingerprint
               Print a summary of the whole library as JSON {albums, assets, digest, lastModified}.
               Run it before and after other commands: the output is the same unless something
@@ -212,7 +214,8 @@ public struct SearchRequest {
 
     /// The results as printed by `photos search`: `[{id, date, width, height, favorite}]`,
     /// with `date` as YYYY-MM-DD in the given (local) calendar. When `media` is anything but photos
-    /// alone, every result also has `kind`, and each clip its `duration` in seconds.
+    /// alone, every result also has `kind`, each clip its `duration` in seconds, and each live clip
+    /// `durationEstimated`.
     public static func json(_ results: [Candidate], media: Set<MediaKind> = [.photo],
                             timeZone: TimeZone = .current) throws -> String {
         struct Result: Encodable {
@@ -223,6 +226,7 @@ public struct SearchRequest {
             let favorite: Bool
             let kind: MediaKind?
             let duration: Double?
+            let durationEstimated: Bool?
         }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -234,7 +238,8 @@ public struct SearchRequest {
         return try JSONOutput.string(results.map {
             Result(id: $0.id, date: formatter.string(from: $0.date), width: $0.width, height: $0.height,
                    favorite: $0.favorite, kind: showKind ? $0.kind : nil,
-                   duration: showKind && $0.kind.isClip ? $0.duration : nil)
+                   duration: showKind && $0.kind.isClip ? $0.duration : nil,
+                   durationEstimated: showKind && $0.kind == .live ? $0.durationEstimated : nil)
         })
     }
 

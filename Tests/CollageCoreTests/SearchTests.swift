@@ -101,8 +101,22 @@ private func clip(_ id: String, _ iso: String, _ kind: MediaKind, seconds: Doubl
             [{"date":"2026-04-10","favorite":false,"height":3024,"id":"still","kind":"photo","width":4032},\
             {"date":"2026-04-11","duration":12.5,"favorite":false,"height":1080,"id":"movie","kind":"video",\
             "width":1920},\
-            {"date":"2026-04-12","duration":2.8,"favorite":false,"height":1080,"id":"motion","kind":"live",\
-            "width":1920}]
+            {"date":"2026-04-12","duration":2.8,"durationEstimated":false,"favorite":false,"height":1080,\
+            "id":"motion","kind":"live","width":1920}]
+            """)
+    }
+
+    @Test func aLiveClipFlagsItsDurationAsEstimatedAndAVideoGainsNoFlag() throws {
+        let items = [
+            clip("movie", "2026-04-11T12:00:00Z", .video, seconds: 12.5),
+            Candidate(id: "motion", date: date("2026-04-12T12:00:00Z"), width: 1440, height: 1920, kind: .live,
+                      duration: 3, durationEstimated: true),
+        ]
+        #expect(try SearchRequest.json(items, media: [.video, .live], timeZone: utc) == """
+            [{"date":"2026-04-11","duration":12.5,"favorite":false,"height":1080,"id":"movie","kind":"video",\
+            "width":1920},\
+            {"date":"2026-04-12","duration":3,"durationEstimated":true,"favorite":false,"height":1920,"id":"motion",\
+            "kind":"live","width":1440}]
             """)
     }
 

@@ -65,9 +65,11 @@ public struct Candidate: Encodable {
     public let kind: MediaKind
     /// A clip's length in seconds; nil for a photo.
     public let duration: Double?
+    /// Whether a live clip's `duration` is the fixed estimate rather than its motion's measured length.
+    public let durationEstimated: Bool
 
     public init(id: String, date: Date, favorite: Bool = false, width: Int = 0, height: Int = 0,
-                kind: MediaKind = .photo, duration: Double? = nil) {
+                kind: MediaKind = .photo, duration: Double? = nil, durationEstimated: Bool = false) {
         self.id = id
         self.date = date
         self.favorite = favorite
@@ -75,6 +77,7 @@ public struct Candidate: Encodable {
         self.height = height
         self.kind = kind
         self.duration = duration
+        self.durationEstimated = durationEstimated
     }
 
     /// A Live Photo's still and its motion share an ID, so an ID and a kind together name one candidate.
