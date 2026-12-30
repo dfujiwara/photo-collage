@@ -134,7 +134,8 @@ final class ReelWork {
         #expect(text.contains(#""quality" : 1080"#) && text.contains(#""canvas" : "square""#))
         #expect(manifest.clips.map(\.id) == ["B", "A"])
         #expect(manifest.clips.map(\.start) == [0.25, 0] && manifest.clips.map(\.end) == [0.75, 0.5])
-        #expect(manifest.clips.map(\.file) == [work.file("b.mov").path, work.file("a.mov").path])
+        // Clips by Photos ID alone: no paths to the exported files, which the skill deletes.
+        #expect(!text.contains("b.mov") && !text.contains(#""file""#))
 
         let json = try result.json()
         #expect(json.contains(#""status":"ok""#))

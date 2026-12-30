@@ -158,17 +158,12 @@ struct ReelDocument {
 }
 
 /// The record written beside a reel, named after the whole output file name (reel.mp4 gets
-/// reel.mp4.manifest.json): the title, canvas and quality, and the clips played, in order, with their
-/// segments and files.
+/// reel.mp4.manifest.json): the title, canvas and quality, and the clips played, in order, by Photos
+/// ID with their segments.
 public struct ReelManifest: Codable, Equatable, Sendable {
     public static let currentVersion = 1
 
-    public struct Clip: Codable, Equatable, Sendable {
-        public var id: String
-        public var file: String
-        public var start: Double
-        public var end: Double
-    }
+    public typealias Clip = ReelEdit.Clip
 
     public var version = ReelManifest.currentVersion
     public var title: String

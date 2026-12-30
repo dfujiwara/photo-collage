@@ -222,7 +222,7 @@ public struct ReelRequest: Sendable {
         let record = ReelManifest(title: edit.title, subtitle: edit.subtitle, canvas: edit.canvas,
                                   quality: edit.quality,
                                   clips: outcome.used.map {
-                                      ReelManifest.Clip(id: $0.id, file: $0.file.path, start: $0.start, end: $0.end)
+                                      ReelManifest.Clip(id: $0.id, start: $0.start, end: $0.end)
                                   })
         try record.write(to: manifest)
         return ReelResult(output: output, manifest: manifest, width: size.width, height: size.height,
