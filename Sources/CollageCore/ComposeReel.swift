@@ -23,16 +23,17 @@ public enum ReelInvocation {
         stretched past its own length; when the clips run short the shares grow to about 5 s, and then the
         edit file describes a shorter reel. When the plan has more clips than fit at 2 s each, the
         lowest-scoring ones are left out, as no_room; clips with a start and end in the plan are always
-        kept. The plan is the edit file's shape, except that a clip's start
-        and end may be left out for the draft to choose; any given are kept as written:
+        kept. The plan is the edit file's shape, except that a clip's start and end may be left out for
+        the draft to choose; any given are kept as written:
           {"title": "...", "subtitle": "...", "canvas": "portrait", "quality": 1080,
            "clips": [{"id": "ID1"}, {"id": "ID2", "start": 1.0, "end": 4.0}, ...]}
 
         The final run renders the clips an edit file names, in its order, into one reel: hard cuts at
         30 fps, as an SDR H.264 MP4, with each clip's own sound fading in and out at every cut. It scores
         nothing: it plays the edit file's segments as written, at its canvas and quality, so it takes no
-        --canvas or --quality; to change them, set them in the plan and draft again. Writes a manifest beside it, named after
-        the whole output file: reel.mp4 gets reel.mp4.manifest.json.
+        --canvas or --quality; to change them, set them in the plan and draft again. Writes a manifest
+        beside it, named after the whole output file: reel.mp4 gets reel.mp4.manifest.json, recording
+        the clips by Photos ID with their segments, the order, canvas, quality and title.
 
         The edit file is a JSON object:
           {"title": "...", "subtitle": "...", "canvas": "portrait", "quality": 1080,
@@ -65,10 +66,11 @@ public enum ReelInvocation {
         duration, used, notUsed}. duration is in seconds; notUsed lists the clips left out, each as
         {id, reason, message}, with reason unreadable or segment_out_of_range.
 
-        A draft prints {status, edit, storyboard, previewMP4, duration, target, shortfall, used, notUsed}:
-        duration is the edit file's length and shortfall how many seconds short of --duration it is. notUsed lists the plan's
-        clips left out, with reason unreadable, segment_out_of_range (a plan's end past the clip),
-        too_short, no_usable_segment or no_room (more clips than --duration holds at 2 s each).
+        A draft prints {status, edit, storyboard, previewMP4, duration, target, shortfall, used,
+        notUsed}: duration is the edit file's length and shortfall how many seconds short of --duration
+        it is. notUsed lists the plan's clips left out, with reason unreadable, segment_out_of_range (a
+        plan's end past the clip), too_short, no_usable_segment or no_room (more clips than --duration
+        holds at 2 s each).
 
         Exit status: 0 success; 1 the command failed; 2 invalid command line, plan, edit file or --inputs
         list; 4 the reel or edit file was written without some clips (notUsed). On failure prints a
