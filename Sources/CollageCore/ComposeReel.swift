@@ -72,7 +72,7 @@ public enum ReelInvocation {
         it is. notUsed lists the plan's clips left out, with reason unreadable, segment_out_of_range (a
         plan's end past the clip), too_short, no_usable_segment or no_room (more clips than --duration
         holds at 2 s each). A clip the preview MP4 could not render is listed too, with the render's
-        reason, and left out of the edit file, so the final plays what the preview showed.
+        reason, and left out of the edit file, so the final plays what the preview MP4 showed.
 
         Exit status: 0 success; 1 the command failed; 2 invalid command line, plan, edit file or --inputs
         list; 4 the reel or edit file was written without some clips (notUsed). On failure prints a

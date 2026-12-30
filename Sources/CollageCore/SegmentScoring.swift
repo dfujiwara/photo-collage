@@ -14,7 +14,7 @@ public struct FrameScore: Equatable, Sendable {
 
     /// The unusable threshold: a clip whose best stretch scores below this, on average, has nothing
     /// worth playing and is left out of the reel. 0.05 sits just above what a blank or fully blurred
-    /// frame scores (a flat grey frame comes out under it), so only footage with next to no detail
+    /// frame scores (a flat grey frame comes out under it), so only clips with next to no detail
     /// falls under it; dim or soft but watchable seconds stay in, and lose to better ones on rank.
     public static let unusable = 0.05
 }
@@ -57,7 +57,7 @@ public enum VisionSegmentScorer {
     /// `variance / (variance + sharpnessScale)`, so it rises steeply through soft frames and levels
     /// off towards 1 for crisp ones. At 50, a detailed frame at `frameSize` scores above a half and the
     /// same frame under a few pixels of blur less than half of that. A first guess, to be tuned on
-    /// real footage.
+    /// real clips.
     static let sharpnessScale = 50.0
     /// The shake limit: how far a frame may move since the one before, as a fraction of its long
     /// edge, before steadiness reaches 0. A tenth of the frame in `interval` (a quarter second) is a
