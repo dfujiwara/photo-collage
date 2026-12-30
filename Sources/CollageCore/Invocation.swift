@@ -38,8 +38,8 @@ public enum PhotosInvocation {
               results are {id, date, width, height, favorite, kind, duration}: kind is photo,
               video or live, and each clip has duration in seconds. A live clip's duration is
               an estimate, about 3, not its motion's measured length, which may be shorter or longer.
-              A Live Photo is listed once for each of photo and live asked for. Filters and
-              --limit apply to every kind.
+              A Live Photo is listed once for each of photo and live asked for.
+              Screen recordings are never listed as videos. Filters and --limit apply to every kind.
           photos thumbnails --ids ID1,ID2 [--size 512] [--media photo|live] --output DIR
               Write a small, upright JPEG preview of each photo's original, unedited image to DIR
               (longest edge at most --size pixels, 16-2048) and print a JSON array of {id, path}
@@ -200,10 +200,11 @@ public struct SearchRequest {
         self.media = media
     }
 
-    /// The matching photos in date order. `albumMembers` holds the IDs of the photos in `album`, when set.
+    /// The matching photos in date order, never screen recordings. `albumMembers` holds the IDs of
+    /// the photos in `album`, when set.
     public func results(_ candidates: [Candidate], albumMembers: Set<String>? = nil) -> [Candidate] {
         let matches = candidates.filter {
-            media.contains($0.kind) && window.contains($0.date) && (!favoritesOnly || $0.favorite)
+            media.contains($0.kind) && !$0.screenRecording && window.contains($0.date) && (!favoritesOnly || $0.favorite)
                 && albumMembers?.contains($0.id) != false
         }
         guard let limit else { return matches.sorted(by: Candidate.byDate) }

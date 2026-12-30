@@ -65,9 +65,11 @@ public struct Candidate: Encodable {
     public let kind: MediaKind
     /// A clip's length in seconds; nil for a photo.
     public let duration: Double?
+    /// A video recorded from a device's screen, never wanted in a reel, so search leaves it out.
+    public let screenRecording: Bool
 
     public init(id: String, date: Date, favorite: Bool = false, width: Int = 0, height: Int = 0,
-                kind: MediaKind = .photo, duration: Double? = nil) {
+                kind: MediaKind = .photo, duration: Double? = nil, screenRecording: Bool = false) {
         self.id = id
         self.date = date
         self.favorite = favorite
@@ -75,6 +77,7 @@ public struct Candidate: Encodable {
         self.height = height
         self.kind = kind
         self.duration = duration
+        self.screenRecording = screenRecording
     }
 
     /// What names one candidate: a Live Photo's still and its motion share a Photos ID, so it takes
