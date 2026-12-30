@@ -19,14 +19,14 @@ Clips are different:
 
 One **`--quality 1080|2160`** setting (default 1080) sets both the size requested from Photos and the reel's output resolution: portrait 1080×1920, landscape 1920×1080 or square 1080×1080 at 1080, doubled at 2160. The same value is passed to clip export and to `compose-reel`, so the source is never much smaller than the output (soft) or much larger (wasted download). The user can try 2160 if 1080 doesn't look good enough.
 
-The final reel is SDR H.264 at 30 fps, so HDR sources are converted to SDR.
+The final reel is SDR H.264 at 30 fps, so HDR sources (HLG, as iPhones record, and PQ) are converted to SDR: their reference white becomes SDR white, so colours up to it keep their SDR look. From macOS 15 the highlights above reference white are rolled off into the top of the SDR range. Before macOS 15 (the tools run from macOS 13) they are not: highlights above reference white clip to white, such as a bright sky losing its detail, while everything up to reference white stays correct. We accept that rather than write our own tone-mapping for older systems.
 
 ## 03 Privacy boundary
 
 Using edited versions changes what is read from the library, not what the model sees. The boundary of ADR 0001 still holds:
 
 - The agent sees only one middle-frame preview per clip, at the preview size it already uses for photos, and the low-resolution storyboard of a draft, built from frames of those same clips.
-- Exported clips, the preview MP4 and the final reel are file paths only. The agent never opens, views, attaches, uploads or publishes them. The user watches the preview and the reel on their Mac.
+- Exported clips, the preview MP4 and the final reel are file paths only. The agent never opens, views, attaches, uploads or publishes them. The user watches the preview MP4 and the reel on their Mac.
 - Segment scoring and subject detection run with Vision on the Mac, on frames `compose-reel` has already decoded. Nothing leaves the Mac.
 - The title is limited to dates and general themes, so private details seen in previews are not shown in the reel.
 - Exporting is still read-only: requesting an edited version renders a copy and never writes back to the library, which stays unchanged as in ADR 0001, section 07.

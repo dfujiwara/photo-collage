@@ -17,6 +17,20 @@ public struct FrameScore: Equatable, Sendable {
 /// no scores.
 public typealias SegmentScorer = @Sendable (_ clip: URL, _ length: Double) async -> [FrameScore]
 
+/// Finds the faces in a decoded, upright frame, as rectangles in unit coordinates (0...1 on both
+/// axes). An empty list means no face.
+public typealias FaceFinder = @Sendable (CGImage) -> [CGRect]
+
+/// A thin adapter over Vision's face rectangles, which run on the Mac: nothing is sent anywhere.
+public enum VisionFaces {
+    /// The faces Vision finds in `frame`; none when Vision cannot look.
+    public static func find(in frame: CGImage) -> [CGRect] {
+        let request = VNDetectFaceRectanglesRequest()
+        try? VNImageRequestHandler(cgImage: frame, orientation: .up, options: [:]).perform([request])
+        return (request.results ?? []).map(\.boundingBox)
+    }
+}
+
 /// The segment scorer `compose-reel --draft` uses: frames scored for faces, sharpness and steadiness on
 /// the Mac, with Vision for faces and frame-to-frame motion. Nothing is sent anywhere.
 public enum VisionSegmentScorer {
@@ -25,7 +39,35 @@ public enum VisionSegmentScorer {
     /// The long edge, in pixels, frames are scored at.
     static let frameSize = 256
 
-    public static func score(_ clip: URL, length: Double) async -> [FrameScore] {
+    // A frame's score is
+    //
+    //     sharpness × (1 − steadinessWeight + steadinessWeight × steadiness) × (face ? 1 : 1 − faceWeight)
+    //
+    // Each part is 0...1, so the score is too. The parts multiply rather than add: a blurred frame
+    // stays poor however steady it is or whoever is in it, and a missing face or a shake takes the
+    // same share off every frame.
+
+    /// The sharpness scale: the Laplacian variance at which sharpness is one half. Sharpness is
+    /// `variance / (variance + sharpnessScale)`, so it rises steeply through soft frames and levels
+    /// off towards 1 for crisp ones. At 50, a detailed frame at `frameSize` scores above a half and the
+    /// same frame under a few pixels of blur less than half of that. A first guess, to be tuned on
+    /// real clips.
+    static let sharpnessScale = 50.0
+    /// The shake limit: how far a frame may move since the one before, as a fraction of its long
+    /// edge, before steadiness reaches 0. A tenth of the frame in `interval` (a quarter second) is a
+    /// swung camera rather than a pan; steadiness falls linearly from 1 (still) to 0 at this limit.
+    static let shakeLimit = 0.1
+    /// How much of a frame's score steadiness controls: a frame at the shake limit keeps
+    /// 1 − 0.6 = 0.4 of its score. Not 0, because a moving camera often catches the moment worth
+    /// keeping, but enough that a steady second of the same scene wins.
+    static let steadinessWeight = 0.6
+    /// The face weight: the share of a frame's score a face is worth. A frame without one keeps
+    /// 1 − 0.3 = 0.7 of the score it would have with one. Enough that seconds with people beat empty
+    /// ones of the same quality, not so much that a blurred face beats a sharp landscape.
+    static let faceWeight = 0.3
+
+    public static func score(_ clip: URL, length: Double,
+                             findFaces: @escaping FaceFinder = { VisionFaces.find(in: $0) }) async -> [FrameScore] {
         let generator = AVAssetImageGenerator(asset: AVURLAsset(url: clip))
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: frameSize, height: frameSize)
@@ -44,16 +86,15 @@ public enum VisionSegmentScorer {
         var previous: CGImage?
         return frames.map { frame in
             defer { previous = frame.image }
-            return FrameScore(time: frame.time, score: score(frame.image, after: previous))
+            return FrameScore(time: frame.time, score: score(frame.image, after: previous, findFaces: findFaces))
         }
     }
 
-    /// One frame's score: sharpness, lowered when the frame has moved a lot since `previous` (a
+    /// One frame's score (the formula above): sharpness, lowered when the frame has moved a lot since `previous` (a
     /// shaky or swung camera) and raised when it shows a face. A blank frame scores 0.
-    public static func score(_ frame: CGImage, after previous: CGImage? = nil) -> Double {
-        let faces = VNDetectFaceRectanglesRequest()
-        try? VNImageRequestHandler(cgImage: frame, orientation: .up, options: [:]).perform([faces])
-        let hasFace = !(faces.results ?? []).isEmpty
+    public static func score(_ frame: CGImage, after previous: CGImage? = nil,
+                             findFaces: FaceFinder = { VisionFaces.find(in: $0) }) -> Double {
+        let hasFace = !findFaces(frame).isEmpty
 
         var steadiness = 1.0
         if let previous {
@@ -62,11 +103,10 @@ public enum VisionSegmentScorer {
             if let alignment = registration.results?.first {
                 let shift = hypot(alignment.alignmentTransform.tx, alignment.alignmentTransform.ty)
                 let fraction = Double(shift) / Double(max(frame.width, frame.height))
-                // A tenth of the frame in a quarter second is as shaky as it gets.
-                steadiness = max(0, 1 - fraction / 0.1)
+                steadiness = max(0, 1 - fraction / shakeLimit)
             }
         }
-        return sharpness(frame) * (0.4 + 0.6 * steadiness) * (hasFace ? 1 : 0.7)
+        return sharpness(frame) * (1 - steadinessWeight + steadinessWeight * steadiness) * (hasFace ? 1 : 1 - faceWeight)
     }
 
     /// From 0 (flat, or blurred) towards 1 (crisp detail): the variance of the Laplacian of the frame's
@@ -92,6 +132,6 @@ public enum VisionSegmentScorer {
         }
         let count = Double((width - 2) * (height - 2))
         let variance = sumOfSquares / count - (sum / count) * (sum / count)
-        return variance / (variance + 50)
+        return variance / (variance + sharpnessScale)
     }
 }

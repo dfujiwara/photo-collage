@@ -48,8 +48,8 @@ public enum ReelInvocation {
         Vision finds in the middle of its segment (else its centre). One far from it, such as a
         landscape clip on a portrait canvas, is drawn whole over a blurred, enlarged copy of itself.
         The title and subtitle are drawn over the opening clip, in the collage title card's lettering,
-        and fade out between 2 and 2.75 s, or sooner over a shorter opening clip, so they are gone
-        before it ends.
+        on a soft shade. They fade in over the first 0.25 s and out between 2 and 2.75 s, or sooner
+        over a shorter opening clip, so they are gone before it ends.
 
         Options:
           --draft                             choose the segments and write the edit file, storyboard
@@ -71,7 +71,8 @@ public enum ReelInvocation {
         notUsed}: duration is the edit file's length and shortfall how many seconds short of --duration
         it is. notUsed lists the plan's clips left out, with reason unreadable, segment_out_of_range (a
         plan's end past the clip), too_short, no_usable_segment or no_room (more clips than --duration
-        holds at 2 s each).
+        holds at 2 s each). A clip the preview MP4 could not render is listed too, with the render's
+        reason, and left out of the edit file, so the final plays what the preview MP4 showed.
 
         Exit status: 0 success; 1 the command failed; 2 invalid command line, plan, edit file or --inputs
         list; 4 the reel or edit file was written without some clips (notUsed). On failure prints a
@@ -131,7 +132,7 @@ struct ReelCommandLine {
     }
 
     func canvas(default fallback: CollageCanvas) throws -> CollageCanvas {
-        try LayoutPlan.choice(options.values["--canvas"], default: fallback, for: "--canvas")
+        try CollageCanvas.parse(options.values["--canvas"], default: fallback, for: "--canvas")
     }
 
     func quality(default fallback: ClipQuality) throws -> ClipQuality {
@@ -183,7 +184,7 @@ public struct ReelRequest: Sendable {
     /// The edit file as read: the final reel is rendered exactly as it says.
     public var edit: ReelEdit
     /// The edit file's clips in order, each with its file.
-    public var segments: [ReelSegment]
+    public var clips: [ReelClip]
     /// Draws each clip's frame onto the canvas; `ReelFitting.canvasFit` unless replaced.
     public var fit: ReelFit = ReelFitting.canvasFit
     /// Finds the subject a clip's crop aims at; on-device Vision unless replaced.
@@ -192,7 +193,7 @@ public struct ReelRequest: Sendable {
     /// The draft's preview MP4 renders with the same overlay, so it shows the title too.
     public var overlay: ReelOverlay?
 
-    public var pixelSize: PixelSize { reelPixelSize(canvas: edit.canvas, quality: edit.quality) }
+    public var pixelSize: PixelSize { edit.settings.pixelSize }
 
     /// The manifest written beside the reel, named after the whole output file name.
     public var manifest: URL { output.appendingPathExtension("manifest.json") }
@@ -215,18 +216,17 @@ public struct ReelRequest: Sendable {
         } catch let error as UsageError {
             throw UsageError("Invalid --edit-from file \(editPath): \(error.message)")
         }
-        segments = edit.segments(files: try line.files(for: edit.ids, of: .editFile))
-        overlay = edit.titleOverlay
+        clips = edit.reelClips(files: try line.files(for: edit.ids, of: .editFile))
+        overlay = edit.settings.titleOverlay
     }
 
     /// Renders the reel and writes it with its manifest.
     public func run() async throws -> ReelResult {
         let size = pixelSize
-        let outcome = try await ReelRender.render(segments, to: output, size: size, fit: fit,
+        let outcome = try await ReelRender.render(clips, to: output, size: size, fit: fit,
                                                   detectSubjects: detectSubjects, overlay: overlay)
-        let record = ReelManifest(title: edit.title, subtitle: edit.subtitle, canvas: edit.canvas,
-                                  quality: edit.quality,
-                                  clips: outcome.used.map { ReelManifest.Clip(id: $0.id, start: $0.start, end: $0.end) })
+        let record = ReelManifest(settings: edit.settings,
+                                  clips: outcome.used.map { ReelManifest.Clip(id: $0.id, segment: $0.segment) })
         try record.write(to: manifest)
         return ReelResult(output: output, manifest: manifest, width: size.width, height: size.height,
                           duration: outcome.duration, used: outcome.used.count, notUsed: outcome.notUsed)

@@ -207,7 +207,7 @@ struct PhotosCommand {
 
     private static func metadata(_ id: String) async {
         await requireAccess()
-        guard let photo = PhotosSource().metadata(id: id) else {
+        guard let photo = await PhotosSource().metadata(id: id) else {
             fail("No photo has ID \(id). Use an ID printed by photos search.")
         }
         do {

@@ -10,7 +10,8 @@ private func photo(_ id: String, _ iso: String, favorite: Bool = false) -> Candi
 
 private func clip(_ id: String, _ iso: String, _ kind: MediaKind, seconds: Double = 3,
                   favorite: Bool = false) -> Candidate {
-    Candidate(id: id, date: date(iso), favorite: favorite, width: 1920, height: 1080, kind: kind, duration: seconds)
+    Candidate(id: id, date: date(iso), favorite: favorite, width: 1920, height: 1080, kind: kind,
+              length: ClipLength(seconds: seconds))
 }
 
 @Suite struct SearchTests {
@@ -64,6 +65,18 @@ private func clip(_ id: String, _ iso: String, _ kind: MediaKind, seconds: Doubl
         #expect(SearchRequest(window: april, media: [.video, .live]).results(items).map(\.id) == ["movie", "motion"])
     }
 
+    @Test func screenRecordingsAreLeftOutOfVideos() {
+        let items = [
+            clip("movie", "2026-04-11T12:00:00Z", .video, seconds: 12.5),
+            Candidate(id: "screen", date: date("2026-04-12T12:00:00Z"), width: 1170, height: 2532,
+                      kind: .video, length: ClipLength(seconds: 40), screenRecording: true),
+            clip("motion", "2026-04-13T12:00:00Z", .live),
+        ]
+        #expect(SearchRequest(window: april, media: [.video]).results(items).map(\.id) == ["movie"])
+        #expect(SearchRequest(window: april, limit: 10, media: [.video, .live]).results(items).map(\.id)
+            == ["movie", "motion"])
+    }
+
     @Test func aLivePhotoCanBeListedAsBothItsStillAndItsMotion() {
         let items = [photo("LP", "2026-04-10T12:00:00Z"), clip("LP", "2026-04-10T12:00:00Z", .live)]
         let results = SearchRequest(window: april, limit: 10, media: [.photo, .live]).results(items)
@@ -101,9 +114,33 @@ private func clip(_ id: String, _ iso: String, _ kind: MediaKind, seconds: Doubl
             [{"date":"2026-04-10","favorite":false,"height":3024,"id":"still","kind":"photo","width":4032},\
             {"date":"2026-04-11","duration":12.5,"favorite":false,"height":1080,"id":"movie","kind":"video",\
             "width":1920},\
-            {"date":"2026-04-12","duration":2.8,"favorite":false,"height":1080,"id":"motion","kind":"live",\
-            "width":1920}]
+            {"date":"2026-04-12","duration":2.8,"durationEstimated":false,"favorite":false,"height":1080,\
+            "id":"motion","kind":"live","width":1920}]
             """)
+    }
+
+    @Test func aLiveClipFlagsItsDurationAsEstimatedAndAVideoGainsNoFlag() throws {
+        let items = [
+            clip("movie", "2026-04-11T12:00:00Z", .video, seconds: 12.5),
+            Candidate(id: "motion", date: date("2026-04-12T12:00:00Z"), width: 1440, height: 1920, kind: .live,
+                      length: ClipLength(seconds: 3, estimated: true)),
+        ]
+        #expect(try SearchRequest.json(items, media: [.video, .live], timeZone: utc) == """
+            [{"date":"2026-04-11","duration":12.5,"favorite":false,"height":1080,"id":"movie","kind":"video",\
+            "width":1920},\
+            {"date":"2026-04-12","duration":3,"durationEstimated":true,"favorite":false,"height":1920,"id":"motion",\
+            "kind":"live","width":1440}]
+            """)
+    }
+
+    @Test func searchAlwaysGivesALiveClipTheEstimatedLengthWhateverPhotoKitReports() {
+        // Only metadata measures a Live Photo's motion; search never loads it, so a length PhotoKit
+        // reports for the asset is not trusted as the motion's.
+        let estimate = ClipLength(seconds: 3, estimated: true)
+        #expect(ClipLength.withoutLoading(.live, reported: 2.8) == estimate)
+        #expect(ClipLength.withoutLoading(.live, reported: 0) == estimate)
+        #expect(ClipLength.withoutLoading(.video, reported: 12.5) == ClipLength(seconds: 12.5, estimated: false))
+        #expect(ClipLength.withoutLoading(.photo, reported: 0) == nil)
     }
 
     @Test func askingForPhotosByNamePrintsTheSameAsTheDefault() throws {

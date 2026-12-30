@@ -1,5 +1,7 @@
 import CollageCore
+import CoreGraphics
 import Foundation
+import os
 import Testing
 
 /// A stub segment scorer: each clip, by file name, scores `score(t)` at every quarter second.
@@ -56,8 +58,8 @@ private func readEdit(_ url: URL) throws -> ReelEdit {
 
         #expect(result.edit == work.file("draft.mp4.edit.json"))
         let edit = try readEdit(result.edit)
-        #expect(edit.title == "Spring" && edit.subtitle == "April 2026")
-        #expect(edit.canvas == .square && edit.quality == .uhd2160)
+        #expect(edit.settings.title == "Spring" && edit.settings.subtitle == "April 2026")
+        #expect(edit.settings.canvas == .square && edit.settings.quality == .uhd2160)
         #expect(edit.ids == ["B", "A", "C"])
         // Equal scores: equal shares, each from the middle of its clip.
         for clip in edit.clips {
@@ -187,6 +189,54 @@ private func readEdit(_ url: URL) throws -> ReelEdit {
         #expect(edit.ids == ["A"] && abs(edit.clips[0].duration - 4) < 0.01)
     }
 
+    @Test func aClipThePreviewMP4CannotRenderIsReportedAndLeftOutOfTheEditFile() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 6, bands: [.red], tone: false)
+        try await work.clip("b.mov", seconds: 6, bands: [.blue], tone: false)
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"}]"#)
+        try work.plan([("A", nil, nil), ("B", nil, nil)])
+        var request = try work.draft("--draft --output d.mp4 --plan plan.json --inputs clips.json --duration 6",
+                                     scores: [:])
+        // B passes the draft's checks and is scored, then its file stops being a video before the
+        // preview MP4 renders it.
+        let broken = work.file("b.mov")
+        request.scoreSegments = { clip, length in
+            if clip.lastPathComponent == "b.mov" { try? Data("not a video".utf8).write(to: broken) }
+            return stride(from: 0.0, through: length, by: 0.25).map { FrameScore(time: $0, score: 0.5) }
+        }
+        let result = try await request.run()
+
+        #expect(result.notUsed == [.init(id: "B", reason: "unreadable",
+            message: "The clip's file could not be read as a video. Export the clip again.")])
+        #expect(result.failure == PhotosFailure(
+            "1 of 2 clips were left out of the draft; see notUsed in the JSON output.", exitCode: 4))
+        #expect(try result.json().contains(#""notUsed":[{"id":"B","message":"#))
+        // The edit file, the result and the preview MP4 all play only what rendered.
+        let edit = try readEdit(result.edit)
+        #expect(edit.ids == ["A"])
+        #expect(result.used == 1 && abs(result.duration - edit.clips[0].duration) < 0.01)
+        #expect(abs(try await ReelReader(result.previewMP4).duration - result.duration) < 0.1)
+    }
+
+    @Test func aDraftWhosePreviewMP4CanRenderNoClipFailsWithTheReasonsAndWritesNoEditFile() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 6, bands: [.red], tone: false)
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"}]"#)
+        try work.plan([("A", nil, nil)])
+        var request = try work.draft("--draft --output d.mp4 --plan plan.json --inputs clips.json --duration 4",
+                                     scores: [:])
+        let broken = work.file("a.mov")
+        request.scoreSegments = { _, length in
+            try? Data("not a video".utf8).write(to: broken)
+            return stride(from: 0.0, through: length, by: 0.25).map { FrameScore(time: $0, score: 0.5) }
+        }
+        await #expect(throws: ReelError.noClipsUsable(.plan, [.init(id: "A", reason: "unreadable",
+            message: "The clip's file could not be read as a video. Export the clip again.")])) {
+            _ = try await request.run()
+        }
+        #expect(!FileManager.default.fileExists(atPath: work.file("d.mp4.edit.json").path))
+    }
+
     @Test func aDraftWithNoUsableClipFailsWithTheReasons() async throws {
         let work = try ReelWork()
         try work.write("d.mov", "not a video")
@@ -200,6 +250,29 @@ private func readEdit(_ url: URL) throws -> ReelEdit {
         #expect(ReelError.noClipsUsable(.plan, [.init(id: "D", reason: "unreadable", message: "")]).localizedDescription
             == "None of the plan's clips could be used: D (unreadable). Choose other clips and draft again.")
         #expect(!FileManager.default.fileExists(atPath: work.file("d.mp4.edit.json").path))
+    }
+
+    @Test func theDraftsOwnScorerLooksForFacesWithTheFaceFinderTheRequestIsGiven() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 3, bands: [.green, .red, .green], tone: false)
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"}]"#)
+        try work.plan([("A", nil, nil)])
+        guard case .draft(var request) = try work.parse("--draft --output d.mp4 --plan plan.json --inputs clips.json "
+                                                        + "--duration 2") else {
+            Issue.record("expected a draft request")
+            return
+        }
+        request.detectSubjects = noSubjects
+        // The scorer's own steadiness check makes synthetic clips' scores too uneven to tell a face's
+        // share apart, so the finder reports what it was shown instead: frames of the clip.
+        let shown = OSAllocatedUnfairLock<[RGB]>(initialState: [])
+        request.findFaces = { frame in
+            shown.withLock { $0.append(middleColor(of: frame)) }
+            return []
+        }
+        _ = try await request.run()
+        let middles = shown.withLock { $0 }
+        #expect(middles.count >= 6 && middles.allSatisfy { $0.matches(.red) }, "\(middles)")
     }
 
     @Test func theFinalReelRenderedFromTheDraftsEditFilePlaysItsSegmentsExactly() async throws {
@@ -218,7 +291,7 @@ private func readEdit(_ url: URL) throws -> ReelEdit {
         #expect(manifest.clips.map(\.id) == edit.ids)
         #expect(manifest.clips.map(\.start) == edit.clips.map(\.start))
         #expect(manifest.clips.map(\.end) == edit.clips.map(\.end))
-        #expect(manifest.canvas == .landscape && final.width == 1920)
+        #expect(manifest.settings.canvas == .landscape && final.width == 1920)
         #expect(abs(try await ReelReader(final.output).duration - draft.duration) < 0.1)
         #expect(try await ReelReader(final.output).color(at: 0.5).matches(.blue))
     }
@@ -337,6 +410,54 @@ private func readEdit(_ url: URL) throws -> ReelEdit {
         #expect(try result.json().contains(#""storyboard":"\#(result.storyboard.path)""#))
     }
 
+    @Test func aDraftsPreviewMP4AndStoryboardShowAnHDRClipInTheSDRColoursOfTheFinal() async throws {
+        let work = try ReelWork()
+        let orange = RGB(red: 230, green: 140, blue: 20)
+        try await work.hdrClip("hdr.mov", seconds: 6, bands: [orange])
+        try await work.clip("sdr.mov", seconds: 6, bands: [.blue], tone: false)
+        try work.write("clips.json", #"[{"id":"H","path":"hdr.mov"},{"id":"S","path":"sdr.mov"}]"#)
+        try work.plan([("S", 0, 3), ("H", 1, 5)])
+
+        let result = try await work.draft("--draft --output draft.mp4 --plan plan.json --inputs clips.json --duration 7",
+                                          scores: [:]).run()
+        #expect(result.used == 2 && result.notUsed.isEmpty)
+
+        let preview = try await ReelReader(result.previewMP4).color(at: 5, y: 0.1)
+        #expect(preview.matches(orange, tolerance: 30), "\(preview)")
+        let rows = try StoryboardReader(result.storyboard).rows()
+        #expect(rows.count == 2 && rows[1].count == 3, "\(rows)")
+        for frame in rows.last ?? [] { #expect(frame.matches(orange, tolerance: 30), "\(rows)") }
+
+        let final = try await work.request("--output reel.mp4 --edit-from draft.mp4.edit.json --inputs clips.json").run()
+        let shown = try await ReelReader(final.output).color(at: 5, y: 0.1)
+        #expect(shown.matches(orange, tolerance: 30) && shown.matches(preview, tolerance: 20), "\(shown) \(preview)")
+    }
+
+    @Test func aSidewaysClipPlaysUprightInTheDraftsPreviewMP4AndStoryboardAsInTheFinal() async throws {
+        let work = try ReelWork()
+        // Stored 320 by 240, green with a blue left quarter and a red top quarter, turned a quarter
+        // clockwise: upright 3:4, red at the right and blue along the top, cropped to the portrait canvas.
+        try await work.clip("a.mov", width: 320, height: 240, seconds: 3, bands: [.blue, .green, .green, .green],
+                            top: .red, rotation: .quarter, tone: false)
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"}]"#)
+        try work.plan([("A", 0, 3)])
+        let draft = try await work.draft("--draft --output d.mp4 --plan plan.json --inputs clips.json --duration 3",
+                                         scores: [:]).run()
+
+        let preview = ReelReader(draft.previewMP4)
+        let final = ReelReader(try await work.request("--output r.mp4 --edit-from d.mp4.edit.json --inputs clips.json")
+            .run().output)
+        let storyboard = try StoryboardReader(draft.storyboard)
+        for (x, y, expected) in [(0.95, 0.5, RGB.red), (0.5, 0.05, .blue), (0.05, 0.5, .green), (0.5, 0.95, .green)] {
+            #expect(try await preview.color(at: 1.5, x: x, y: y).matches(expected), "preview \(x), \(y)")
+            #expect(try await final.color(at: 1.5, x: x, y: y).matches(expected), "final \(x), \(y)")
+            for frame in 0..<3 {
+                #expect(storyboard.color(row: 0, frame: frame, x: x, y: y).matches(expected),
+                        "storyboard frame \(frame) at \(x), \(y)")
+            }
+        }
+    }
+
     @Test func aStoryboardOfManyClipsStaysWithinTheCollageDraftSize() async throws {
         let work = try ReelWork()
         let ids = (1...12).map { "C\($0)" }
@@ -375,7 +496,8 @@ private func readEdit(_ url: URL) throws -> ReelEdit {
 
     @Test func helpDescribesTheDraft() {
         for text in ["--draft", "--plan <plan.json>", "--duration <seconds>", "edit.json", "too_short", "no_usable_segment", "no_room",
-                     "shortfall", "draft.mp4.storyboard.jpg", "preview MP4", "{status, edit, storyboard, previewMP4,"] {
+                     "shortfall", "draft.mp4.storyboard.jpg", "preview MP4", "{status, edit, storyboard, previewMP4,",
+                     "the preview MP4 could not render"] {
             #expect(ReelInvocation.usage.contains(text), "\(text)")
         }
     }
