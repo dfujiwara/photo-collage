@@ -522,15 +522,15 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
 
     @Test(arguments: canvases + [CGSize(width: 1800, height: 1200)], 1...20)
     func everyPrintShowsAtLeastItsVisibleShare(canvas: CGSize, count: Int) {
-        // Plain photos, photos with faces spread over them, and featured photos that are all face, so
-        // prints crowd onto each other: whatever lies above, every photo keeps 60% of itself showing.
+        // Plain photos, photos with faces and animals spread over them, and featured photos that are all
+        // face, so prints crowd onto each other: whatever lies above, every photo keeps 60% showing.
         let least = Collage.Tuning.visibleShare
         for featured in [featuredCount(count, canvas, 14)] {
             var allFace = photos(count, featured: featured)
             for index in 0..<featured { allFace[index].faces = [CGRect(x: 0, y: 0, width: 1, height: 1)] }
+            // Animals come with faces too, at other spots of each photo.
             let inputs = [("plain", photos(count, featured: featured)),
-                          ("faces", photosWithFaces(count, featured: featured)),
-                          ("animals", photosWithAnimals(count, featured: featured)),
+                          ("faces and animals", photosWithAnimals(count, featured: featured)),
                           ("all-face featured", allFace)]
             for (kind, input) in inputs {
                 for (corner, seed) in samples(count, featured, Int(canvas.width), kind.count) {
