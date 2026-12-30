@@ -12,6 +12,7 @@ struct RGB: Equatable {
     static let red = RGB(red: 230, green: 20, blue: 20)
     static let green = RGB(red: 20, green: 200, blue: 20)
     static let blue = RGB(red: 20, green: 20, blue: 230)
+    static let white = RGB(red: 255, green: 255, blue: 255)
 
     /// Whether `other` is this colour, give or take what video compression does to it.
     func matches(_ other: RGB, tolerance: Int = 60) -> Bool {
@@ -207,8 +208,10 @@ struct ReelReader {
     }
 
     /// Where near-white pixels (lettering) are in the frame at `seconds`: how many there are, and
-    /// the fractions of the frame's height (from the top) between which they lie.
-    func lettering(at seconds: Double) async throws -> (count: Int, top: Double, bottom: Double) {
+    /// the fractions of the frame's height (from the top) between which they lie. `rows` limits the
+    /// count to a stretch of the frame's height, as fractions from the top.
+    func lettering(at seconds: Double, rows: ClosedRange<Double> = 0...1) async throws
+        -> (count: Int, top: Double, bottom: Double) {
         let generator = AVAssetImageGenerator(asset: asset)
         generator.requestedTimeToleranceBefore = .zero
         generator.requestedTimeToleranceAfter = .zero
@@ -222,7 +225,8 @@ struct ReelReader {
             context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         }
         var count = 0, top = height, bottom = -1
-        for y in 0..<height {
+        let first = Int(rows.lowerBound * Double(height)), last = Int(rows.upperBound * Double(height))
+        for y in max(0, first)..<min(height, last) {
             for x in 0..<width {
                 let pixel = (y * width + x) * 4
                 guard pixels[pixel] > 215, pixels[pixel + 1] > 215, pixels[pixel + 2] > 215 else { continue }
