@@ -128,9 +128,14 @@ private func photosFacing(_ canvas: CGSize, _ count: Int, featured: Int) -> [Lay
 /// The share of a placement's frame left showing by the photos drawn above it and the title card:
 /// the share of a fine lattice of points over its turned frame that nothing above covers.
 private func visibleShare(_ placement: PhotoPlacement, in layout: CollageLayout) -> CGFloat {
+    visibleShare(placement, under: layout.photos.filter { $0.zIndex > placement.zIndex }, card: layout.titleCard)
+}
+
+/// The share of a placement's frame left showing by these photos and the title card above it.
+private func visibleShare(_ placement: PhotoPlacement, under photos: [PhotoPlacement], card: CGRect) -> CGFloat {
     // Only photos whose turned frames' boxes meet this one's can cover any of it.
     let box = outline(placement)
-    let above = layout.photos.filter { $0.zIndex > placement.zIndex && outline($0).intersects(box) }
+    let above = photos.filter { outline($0).intersects(box) }
     let f = placement.frame, n = 40
     let (c, s) = (cos(placement.rotation), sin(placement.rotation))
     var shown = 0
@@ -138,9 +143,36 @@ private func visibleShare(_ placement: PhotoPlacement, in layout: CollageLayout)
         let x = (CGFloat(i) + 0.5) / CGFloat(n) * f.width - f.width / 2
         let y = (CGFloat(j) + 0.5) / CGFloat(n) * f.height - f.height / 2
         let point = CGPoint(x: f.midX + x * c - y * s, y: f.midY + x * s + y * c)
-        if !layout.titleCard.contains(point) && !above.contains(where: { inside(point, $0) }) { shown += 1 }
+        if !card.contains(point) && !above.contains(where: { inside(point, $0) }) { shown += 1 }
     } }
     return CGFloat(shown) / CGFloat(n * n)
+}
+
+/// The box round a face (unit coordinates of the upright photo) as drawn on the canvas, turned with
+/// its placement: the whole face, even where the crop leaves part of it out.
+private func faceBox(_ face: CGRect, in placement: PhotoPlacement) -> CGRect {
+    let crop = placement.crop, image = placement.imageFrame, frame = placement.frame
+    let (c, s) = (cos(placement.rotation), sin(placement.rotation))
+    let corners = [(face.minX, face.minY), (face.maxX, face.minY), (face.minX, face.maxY), (face.maxX, face.maxY)].map { x, y in
+        let px = image.minX + (x - crop.minX) / crop.width * image.width - frame.midX
+        let py = image.minY + (y - crop.minY) / crop.height * image.height - frame.midY
+        return CGPoint(x: frame.midX + px * c - py * s, y: frame.midY + px * s + py * c)
+    }
+    let xs = corners.map(\.x), ys = corners.map(\.y)
+    return CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
+}
+
+/// A print grown about its centre until its shorter side is `side`, its photo growing inside the
+/// border, which keeps its width.
+private func grown(_ print: PhotoPlacement, toShortSide side: CGFloat) -> PhotoPlacement {
+    let short = min(print.frame.width, print.frame.height), b = print.border
+    let k = (side - 2 * b) / (short - 2 * b)
+    let image = print.imageFrame
+    let size = CGSize(width: image.width * k + 2 * b, height: image.height * k + 2 * b)
+    var grown = print
+    grown.frame = CGRect(x: print.frame.midX - size.width / 2, y: print.frame.midY - size.height / 2,
+                         width: size.width, height: size.height)
+    return grown
 }
 
 /// The area of the box round the featured frames over the canvas's.
@@ -250,16 +282,33 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
     }
 
     @Test(arguments: canvases + [CGSize(width: 1800, height: 1200), CGSize(width: 1200, height: 1800)], 4...20)
-    func noPrintShrinksBelowTheSizeFloor(canvas: CGSize, count: Int) {
+    func noPrintShrinksBelowTheSizeFloorUnlessAFaceOrAPhotoBelowNeedsIt(canvas: CGSize, count: Int) {
         let floor = Collage.Tuning.printFloor * min(canvas.width, canvas.height)
-        for featured in 1...3 {
-            for (corner, seed) in samples(count, featured, Int(canvas.height)) {
-                // Faces at the photos' centres, edges and corners, so prints shrink to find clear spots.
-                let input = photosWithFaces(count, featured: featured)
+        // One featured count per case, so the canvases and photo counts between them try every one.
+        let featured = 1 + (count + Int(canvas.width) / 600 + Int(canvas.height) / 1200) % 3
+        // Faces at the photos' centres, edges and corners, so prints shrink to find clear spots; and
+        // featured photos that are all face, so prints crowd into their own cells.
+        var allFace = photosWithFaces(count, featured: featured)
+        for index in 0..<featured { allFace[index].faces = [CGRect(x: 0, y: 0, width: 1, height: 1)] }
+        for (kind, input) in [("faces", photosWithFaces(count, featured: featured)), ("all-face featured", allFace)] {
+            for (corner, seed) in samples(count, featured, Int(canvas.height), kind.count) {
                 let layout = Collage.layout(input, canvas: canvas, titleCorner: corner, seed: seed)
-                for (index, print) in layout.photos.enumerated().dropFirst(featured) {
-                    #expect(min(print.frame.width, print.frame.height) >= floor - 1e-6,
-                            "print \(index) of \(count) is \(print.frame.size), floor \(floor), featured \(featured), seed \(seed), \(corner)")
+                for (index, print) in layout.photos.enumerated().dropFirst(featured)
+                    where min(print.frame.width, print.frame.height) < floor - 1e-6 {
+                    // The one exception: a print left in its own cell, which at the floor would cover a
+                    // face or an animal of a photo below it, or leave one under 60% showing.
+                    let atFloor = grown(print, toShortSide: floor)
+                    let below = zip(input, layout.photos).filter { $0.1.zIndex < print.zIndex }
+                    let coversAFace = below.contains { photo, placement in
+                        (photo.faces + photo.animals).contains { faceBox($0, in: placement).intersects(outline(atFloor)) }
+                    }
+                    let buries = below.contains { _, placement in
+                        let others = layout.photos.filter { $0.zIndex > placement.zIndex && $0.zIndex < print.zIndex }
+                        let share = visibleShare(placement, under: others + [atFloor], card: layout.titleCard)
+                        return share < Collage.Tuning.visibleShare + 0.01
+                    }
+                    #expect(coversAFace || buries,
+                            "print \(index) of \(count) is \(print.frame.size) under the floor \(floor) for nothing, \(kind), featured \(featured), seed \(seed), \(corner)")
                 }
             }
         }
