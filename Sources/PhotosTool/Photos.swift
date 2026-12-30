@@ -37,7 +37,8 @@ struct PhotosSource {
             for kind in Self.kinds(of: asset) where media.contains(kind) {
                 candidates.append(Candidate(id: asset.localIdentifier, date: date, favorite: asset.isFavorite,
                                             width: asset.pixelWidth, height: asset.pixelHeight,
-                                            kind: kind, length: Self.length(of: asset, as: kind),
+                                            kind: kind,
+                                            length: ClipLength.withoutLoading(kind, reported: asset.duration),
                                             screenRecording: asset.mediaSubtypes.contains(.videoScreenRecording)))
             }
         }
@@ -55,20 +56,6 @@ struct PhotosSource {
             return [.video]
         default:
             return []
-        }
-    }
-
-    /// A Live Photo's motion lasts about this long. PhotoKit reports no length for it without
-    /// loading the motion itself, which would be too slow for a search.
-    static let liveMotionSeconds = 3.0
-
-    /// The clip's length as PhotoKit knows it without loading the motion, or nil for a photo.
-    static func length(of asset: PHAsset, as kind: MediaKind) -> ClipLength? {
-        switch kind {
-        case .photo: return nil
-        case .video: return ClipLength(seconds: asset.duration)
-        case .live: return asset.duration > 0 ? ClipLength(seconds: asset.duration)
-                                              : ClipLength(seconds: liveMotionSeconds, estimated: true)
         }
     }
 
@@ -136,8 +123,10 @@ struct PhotosSource {
         case .video: kind = .video
         default: return nil
         }
-        var length = Self.length(of: asset, as: kind)
-        if kind == .live, let measured = await measuredMotionSeconds(of: asset) { length = ClipLength(seconds: measured) }
+        var length = ClipLength.withoutLoading(kind, reported: asset.duration)
+        if kind == .live, let measured = await measuredMotionSeconds(of: asset) {
+            length = ClipLength(seconds: measured)
+        }
         let coordinate = asset.location?.coordinate
         return PhotoMetadata(id: asset.localIdentifier, date: date, width: asset.pixelWidth,
                              height: asset.pixelHeight, favorite: asset.isFavorite,

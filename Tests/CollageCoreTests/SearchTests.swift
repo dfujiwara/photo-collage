@@ -133,6 +133,16 @@ private func clip(_ id: String, _ iso: String, _ kind: MediaKind, seconds: Doubl
             """)
     }
 
+    @Test func searchAlwaysGivesALiveClipTheEstimatedLengthWhateverPhotoKitReports() {
+        // Only metadata measures a Live Photo's motion; search never loads it, so a length PhotoKit
+        // reports for the asset is not trusted as the motion's.
+        let estimate = ClipLength(seconds: 3, estimated: true)
+        #expect(ClipLength.withoutLoading(.live, reported: 2.8) == estimate)
+        #expect(ClipLength.withoutLoading(.live, reported: 0) == estimate)
+        #expect(ClipLength.withoutLoading(.video, reported: 12.5) == ClipLength(seconds: 12.5, estimated: false))
+        #expect(ClipLength.withoutLoading(.photo, reported: 0) == nil)
+    }
+
     @Test func askingForPhotosByNamePrintsTheSameAsTheDefault() throws {
         let items = [photo("ABC-123", "2026-04-10T12:00:00Z")]
         #expect(try SearchRequest.json(items, media: [.photo], timeZone: utc)
