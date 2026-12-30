@@ -173,13 +173,12 @@ extension Collage {
     }
 
     /// The tilt of the print at this position around the ring, clockwise from the title card: 3-8
-    /// degrees by a seeded amount, leaning the other way from its neighbours so the page doesn't lean.
-    /// Every other print, from the first, tilts at least 5 degrees, so the prints average at least 4.
+    /// degrees by a seeded amount spread evenly over that range, leaning the other way from its
+    /// neighbours so the page doesn't lean.
     private static func printTilt(at position: Int, random: inout SeededRandom) -> CGFloat {
         let degree = CGFloat.pi / 180
-        let even = position.isMultiple(of: 2)
-        let minTilt = (even ? 5 : 3) * degree, maxTilt = 8 * degree
-        return (minTilt + (maxTilt - minTilt) * random.unit()) * (even ? 1 : -1)
+        let minTilt = 3 * degree, maxTilt = 8 * degree
+        return (minTilt + (maxTilt - minTilt) * random.unit()) * (position.isMultiple(of: 2) ? 1 : -1)
     }
 
     /// The tilt of a featured photo: a seeded 0-1.5 degrees either way, so it stays a calm anchor.
