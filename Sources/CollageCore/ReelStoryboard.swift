@@ -5,7 +5,8 @@ import CoreText
 
 /// A reel draft's storyboard: one row per clip, in playing order, of the first, middle and last frames
 /// of its segment, labelled with the row's number and the segment's time range. It is small, within a
-/// collage draft's long edge, so the agent can look at it in place of the video.
+/// collage draft's long edge, so the agent can look at it in place of the video; many rows are set in
+/// columns so their frames stay large enough to judge.
 enum ReelStoryboard {
     struct Row {
         /// The segment, in seconds of its clip.
@@ -23,21 +24,50 @@ enum ReelStoryboard {
     static let tallestFrame = 240
     static let longEdge = CollageSettings.draftLongEdge
 
-    /// The size of each frame for `rows` rows of frames shaped like `frame`: as large as fits the long
-    /// edge, with the label beside the row.
-    static func frameSize(rows: Int, frame: PixelSize) -> PixelSize {
+    /// How the rows are laid out: in `columns` side-by-side columns of rows, filled top to bottom and
+    /// then left to right, each frame `frame` pixels.
+    struct Layout: Equatable {
+        var columns: Int
+        var frame: PixelSize
+        var rowsPerColumn: Int
+    }
+
+    /// The layout for `rows` rows of frames shaped like `frame`: as many columns of rows (up to three)
+    /// as makes the frames largest within the long edge, each row with its label beside it.
+    static func layout(rows: Int, frame: PixelSize) -> Layout {
         let aspect = Double(frame.width) / Double(frame.height)
-        let byHeight = Double((longEdge - gap) / max(1, rows) - gap)
-        let byWidth = Double(longEdge - labelWidth - 5 * gap) / 3 / aspect
-        let height = max(4, Int(min(Double(tallestFrame), Double(frame.height), byHeight, byWidth)))
-        return PixelSize(width: max(4, Int((Double(height) * aspect).rounded(.down))), height: height)
+        let rows = max(1, rows)
+        return (1...min(3, rows)).map { columns -> Layout in
+            let rowsPerColumn = (rows + columns - 1) / columns
+            let byHeight = Double((longEdge - gap) / rowsPerColumn - gap)
+            let byWidth = Double((longEdge - gap) / columns - labelWidth - 4 * gap) / 3 / aspect
+            let height = max(4, Int(min(Double(tallestFrame), Double(frame.height), byHeight, byWidth)))
+            let size = PixelSize(width: max(4, Int((Double(height) * aspect).rounded(.down))), height: height)
+            return Layout(columns: columns, frame: size, rowsPerColumn: rowsPerColumn)
+        }.max { $0.frame.height < $1.frame.height }!
+    }
+
+    /// The width of one column of rows: its label and three frames, with the gaps after them.
+    static func columnWidth(_ layout: Layout) -> Int { labelWidth + 3 * layout.frame.width + 4 * gap }
+
+    /// The times to show for a segment placed at `placed` in a video of `frameRate` frames a second:
+    /// the middle of its first whole frame, its middle, and the middle of its last frame. A cut can fall
+    /// partway through a frame, and that frame shows the clip before it.
+    static func sampleTimes(_ placed: ClosedRange<Double>, frameRate: Int32) -> [Double] {
+        let rate = Double(frameRate)
+        // The first frame that starts at or after the cut, and the last that starts before the end. The
+        // tolerance keeps a cut that is a whole frame from being read as just past one.
+        let first = (placed.lowerBound * rate - 1e-6).rounded(.up)
+        let last = max(first, (placed.upperBound * rate - 1e-6).rounded(.up) - 1)
+        return [(first + 0.5) / rate, (placed.lowerBound + placed.upperBound) / 2, (last + 0.5) / rate]
     }
 
     /// Draws the rows from the preview MP4, whose frames are `frameSize`, and writes the JPEG.
     static func write(from previewMP4: URL, rows: [Row], frameSize frame: PixelSize, to url: URL) async throws {
-        let cell = frameSize(rows: rows.count, frame: frame)
-        let width = labelWidth + 3 * cell.width + 5 * gap
-        let height = gap + rows.count * (cell.height + gap)
+        let layout = layout(rows: rows.count, frame: frame)
+        let cell = layout.frame
+        let width = gap + layout.columns * columnWidth(layout)
+        let height = gap + layout.rowsPerColumn * (cell.height + gap)
         guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                       space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                       bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
@@ -50,23 +80,21 @@ enum ReelStoryboard {
         let generator = AVAssetImageGenerator(asset: AVURLAsset(url: previewMP4))
         generator.requestedTimeToleranceBefore = .zero
         generator.requestedTimeToleranceAfter = .zero
-        // Half a frame inside each end, so a frame at a cut is the segment's own.
-        let inset = 0.5 / Double(ReelRender.frameRate)
         let fontSize = CGFloat(min(16, max(9, Double(cell.height) * 0.35)))
 
         for (index, row) in rows.enumerated() {
+            let column = index / layout.rowsPerColumn
+            let left = gap + column * columnWidth(layout)
             // Core Graphics counts from the bottom; rows run down from the top.
-            let bottom = height - (index + 1) * (cell.height + gap)
-            let times = [row.placed.lowerBound + inset, (row.placed.lowerBound + row.placed.upperBound) / 2,
-                         row.placed.upperBound - inset]
-            for (column, time) in times.enumerated() {
+            let bottom = height - (index % layout.rowsPerColumn + 1) * (cell.height + gap)
+            for (position, time) in sampleTimes(row.placed, frameRate: ReelRender.frameRate).enumerated() {
                 guard let frame = try? await generator.image(at: CMTime(seconds: time, preferredTimescale: 600)).image
                 else { throw ReelError.exportFailed("the preview MP4's frames could not be read for the storyboard.") }
-                let x = labelWidth + 2 * gap + column * (cell.width + gap)
+                let x = left + labelWidth + gap + position * (cell.width + gap)
                 context.draw(frame, in: CGRect(x: x, y: bottom, width: cell.width, height: cell.height))
             }
             let label = String(format: "%d   %.2f\u{2013}%.2f s", index + 1, row.start, row.end)
-            drawLabel(label, size: fontSize, in: CGRect(x: gap, y: bottom, width: labelWidth, height: cell.height),
+            drawLabel(label, size: fontSize, in: CGRect(x: left, y: bottom, width: labelWidth, height: cell.height),
                       context: context)
         }
         guard let image = context.makeImage() else { throw RenderError.cannotDraw }

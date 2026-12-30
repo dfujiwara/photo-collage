@@ -349,6 +349,28 @@ private func readEdit(_ url: URL) throws -> ReelEdit {
         let storyboard = try StoryboardReader(result.storyboard)
         #expect(max(storyboard.width, storyboard.height) <= CollageSettings.draftLongEdge)
         #expect(storyboard.rows().map(\.count) == Array(repeating: 3, count: 12))
+        // Two columns of rows, so each frame is large enough to judge: one column would leave
+        // portrait frames under 80 pixels tall.
+        #expect(storyboard.frameHeight >= 120, "\(storyboard.frameHeight)")
+    }
+
+    @Test func aStoryboardRowsFramesAreAllFromItsOwnClipWhenACutFallsBetweenFrames() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 4, bands: [.red], tone: false)
+        try await work.clip("b.mov", seconds: 4, bands: [.green], tone: false)
+        try await work.clip("c.mov", seconds: 4, bands: [.blue], tone: false)
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"},{"id":"C","path":"c.mov"}]"#)
+        // At 30 fps the cuts, at 2.21 s and 4.41 s, fall a third of the way into a frame, as real clips' cuts do.
+        try work.plan([("A", 0, 2.21), ("B", 0, 2.2), ("C", 0, 2)])
+
+        let result = try await work.draft("--draft --output draft.mp4 --plan plan.json --inputs clips.json --duration 7",
+                                          scores: [:]).run()
+        let rows = try StoryboardReader(result.storyboard).rows()
+        let colors: [RGB] = [.red, .green, .blue]
+        #expect(rows.count == 3, "\(rows)")
+        for (row, color) in zip(rows, colors) {
+            #expect(row.count == 3 && row.allSatisfy { $0.matches(color) }, "\(rows)")
+        }
     }
 
     @Test func helpDescribesTheDraft() {

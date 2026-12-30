@@ -275,9 +275,28 @@ struct StoryboardReader {
     var width: Int { image.width }
     var height: Int { image.height }
 
-    /// The frames' colours, row by row from the top and left to right: each band of the image holding
-    /// colourful pixels is a row, and each colourful stretch across its middle is a frame.
+    /// The frames' colours, row by row in playing order, each row left to right. Each band of the image
+    /// holding colourful pixels is a line of frames, and each colourful stretch across its middle a frame.
+    /// A line of more than three frames holds a row from each column of rows; columns are read in turn,
+    /// left to right, each from the top.
     func rows() -> [[RGB]] {
+        var columns: [[[RGB]]] = []
+        for line in lines() {
+            for (column, start) in stride(from: 0, to: line.count, by: 3).enumerated() {
+                if columns.count <= column { columns.append([]) }
+                columns[column].append(Array(line[start..<min(start + 3, line.count)]))
+            }
+        }
+        return columns.flatMap { $0 }
+    }
+
+    /// The height in pixels of the first line of frames.
+    var frameHeight: Int { bands().first?.count ?? 0 }
+
+    private func lines() -> [[RGB]] { bands(colours: true).1 }
+    private func bands() -> [Range<Int>] { bands(colours: false).0 }
+
+    private func bands(colours: Bool) -> ([Range<Int>], [[RGB]]) {
         let (width, height) = (image.width, image.height)
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
         pixels.withUnsafeMutableBytes { raw in
@@ -307,10 +326,11 @@ struct StoryboardReader {
             return found
         }
         let bands = stretches((0..<height).map { y in (0..<width).contains { colourful($0, y) } })
-        return bands.map { band in
+        guard colours else { return (bands, []) }
+        return (bands, bands.map { band in
             let y = (band.lowerBound + band.upperBound) / 2
             return stretches((0..<width).map { colourful($0, y) }).map { color(($0.lowerBound + $0.upperBound) / 2, y) }
-        }
+        })
     }
 
     /// The text on-device Vision reads in the storyboard.

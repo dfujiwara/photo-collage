@@ -17,7 +17,8 @@ public enum ReelInvocation {
         output itself is a low-resolution preview MP4 of that edit file (640 px on the long edge), fitted
         and titled as the final reel will be, for the user to watch. Beside it, draft.mp4.storyboard.jpg
         has one row per clip, in order, of the first, middle and last frames of its segment and its time
-        range, within 1024 px on the long edge like a collage draft, for the agent to check. It
+        range (in columns of rows when there are many), within 1024 px on the long edge like a
+        collage draft, for the agent to check. It
         divides --duration among the clips, about 2 to 5 s each and longer for better clips, and plays the
         best-scoring stretch of each: sharp, steady, and with faces, scored on this Mac. A clip is never
         stretched past its own length; when the clips run short the shares grow to about 5 s, and then the

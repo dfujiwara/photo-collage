@@ -143,7 +143,7 @@ jq --slurpfile doc "$WORK/plan.json" '[.[] | select(.path and (.id | IN($doc[0].
 The draft divides the target length among the clips, about 2–5 s each and longer for better clips, and plays the best-scoring stretch of each, scored on this Mac. A clip never gets less than 2 s (or its whole length, if shorter): if the plan has more clips than that fits, the lowest-scoring ones are left out as `no_room`. It writes three files and prints `{"status","edit","storyboard","previewMP4","duration","target","shortfall","used","notUsed"}`:
 
 - `edit`: the **edit file**, `$WORK/draft.mp4.edit.json`, with every clip it plays in order and its segment's `start` and `end`. The final reel is rendered from it.
-- `storyboard`: `$WORK/draft.mp4.storyboard.jpg`, one row per played clip in order, labelled with its number and time range, showing the first, middle and last frame of its segment.
+- `storyboard`: `$WORK/draft.mp4.storyboard.jpg`, one row per played clip, labelled with its number and time range, showing the first, middle and last frame of its segment. With many clips the rows are set in two or three columns: read down the first column, then the next.
 - `previewMP4`: `$WORK/draft.mp4`, a 640 px preview MP4 for the user. Never open it.
 
 If it exits 2 saying the `--inputs` clips do not match the plan, make `draft-inputs.json` again from the current `plan.json`.
