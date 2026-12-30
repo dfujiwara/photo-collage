@@ -9,15 +9,23 @@ public struct LayoutPhoto: Equatable, Sendable {
     /// Faces found in the photo, in unit coordinates of the upright photo (origin bottom-left).
     /// Every crop holds them whole, and no photo drawn above this one, nor the title card, covers them.
     public var faces: [CGRect]
+    /// Cats and dogs found in the photo, in the same coordinates, protected exactly as faces are.
+    public var animals: [CGRect]
     /// The box the crop is aimed at, in the same coordinates; nil centres the crop.
     public var subject: CGRect?
 
-    public init(aspectRatio: CGFloat, featured: Bool, faces: [CGRect] = [], subject: CGRect? = nil) {
+    public init(aspectRatio: CGFloat, featured: Bool, faces: [CGRect] = [], animals: [CGRect] = [],
+                subject: CGRect? = nil) {
         self.aspectRatio = aspectRatio
         self.featured = featured
         self.faces = faces
+        self.animals = animals
         self.subject = subject
     }
+
+    /// The boxes no crop cuts and nothing drawn above covers: the faces and the animals alike. The
+    /// layout's face rule (and its fallbacks) applies to every one of them.
+    var protected: [CGRect] { faces + animals }
 }
 
 /// Where and how one photo is drawn.
@@ -58,7 +66,8 @@ extension Collage {
     /// Arranges photos on a canvas of any size: the geometry is proportional to the canvas, so a
     /// small draft and the full-size collage have the same arrangement. Every photo is a print with a
     /// white border, and every crop holds the photo's faces whole: where a frame's shape would cut a
-    /// face, the frame changes shape instead.
+    /// face, the frame changes shape instead. A cat or dog counts as a face throughout: every rule
+    /// below that keeps a face whole and uncovered keeps an animal so too.
     ///
     /// Featured photos form a cluster of frames shaped like their photos (stretched by at most a
     /// fifth to fill the space), barely tilted, thinly bordered and tucked slightly over each other's
@@ -97,7 +106,7 @@ extension Collage {
             return PhotoPlacement(frame: frame, rotation: rotation,
                                   crop: fillCrop(aspectRatio: photo.aspectRatio,
                                                  frame: frame.insetBy(dx: edge, dy: edge).size,
-                                                 subject: photo.subject, faces: photo.faces),
+                                                 subject: photo.subject, faces: photo.protected),
                                   zIndex: 0, border: edge)
         }
 
@@ -117,7 +126,7 @@ extension Collage {
             let clear = cluster.indices.allSatisfy { later in
                 let outline = Self.outline(of: cluster[later])
                 return (0..<later).allSatisfy { earlier in
-                    !faceBoxes(photos[featured[earlier]].faces, in: cluster[earlier]).contains(where: outline.intersects)
+                    !faceBoxes(photos[featured[earlier]].protected, in: cluster[earlier]).contains(where: outline.intersects)
                 }
             }
             for (index, featuredPlacement) in zip(featured, cluster) { placements[index] = featuredPlacement }
@@ -134,7 +143,7 @@ extension Collage {
         }
 
         // Faces already on the canvas, which no print placed after them may cover.
-        var covered = featured.flatMap { faceBoxes(photos[$0].faces, in: placements[$0]) }
+        var covered = featured.flatMap { faceBoxes(photos[$0].protected, in: placements[$0]) }
         let scatter = Scatter(canvas: CGRect(origin: .zero, size: canvas), clearance: gap / 2, titleCard: ring.titleCard,
                               featured: anchors, overlap: overlap(forPrints: small.count),
                               largestArea: largestPrintShare * smallestFeatured, border: printBorder)
@@ -150,12 +159,12 @@ extension Collage {
                 let candidate = placement(index, frame: frame, rotation: rotation)
                 let outline = Self.outline(of: candidate)
                 guard !covered.contains(where: outline.intersects) else { return nil }
-                let faces = faceBoxes(photos[index].faces, in: candidate)
+                let faces = faceBoxes(photos[index].protected, in: candidate)
                 guard !faces.contains(where: { face in laterCells.contains(where: face.intersects) }) else { return nil }
                 return candidate
             } ?? placement(index, frame: cell.shrunk(toHoldTilt: tilt, slack: gap / 4, border: printBorder),
                            rotation: tilt)
-            covered += faceBoxes(photos[index].faces, in: placements[index])
+            covered += faceBoxes(photos[index].protected, in: placements[index])
             prints.append(placements[index])
         }
 
@@ -266,7 +275,7 @@ extension Collage {
     /// The frame shapes (width over height, inside the border) whose fill-crop holds every face of the
     /// photo whole: the photo's own shape always does.
     static func faceSafeRatios(_ photo: LayoutPhoto) -> ClosedRange<CGFloat> {
-        let keep = faceUnion(photo.faces).intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+        let keep = faceUnion(photo.protected).intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
         guard !keep.isNull, keep.width > 0, keep.height > 0 else { return 0...CGFloat.infinity }
         return photo.aspectRatio * keep.width...photo.aspectRatio / keep.height
     }
