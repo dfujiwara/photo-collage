@@ -83,8 +83,12 @@ public struct ReelEdit: ReelRecord, Equatable, Sendable {
         + #""clips": [{"id": "ID1", "start": 0.0, "end": 3.0}, ...]}"#
 
     /// The clips in order, each with its file from `files` (which has every clip's), ready to render.
+    /// The opening clip carries the title as its overlay; the others carry none.
     func reelClips(files: [String: URL]) -> [ReelClip] {
-        clips.map { ReelClip(id: $0.id, file: files[$0.id]!, segment: $0.segment) }
+        let title = settings.titleOverlay
+        return clips.enumerated().map { index, clip in
+            ReelClip(id: clip.id, file: files[clip.id]!, segment: clip.segment, overlay: index == 0 ? title : nil)
+        }
     }
 
     func write(to file: URL) throws {

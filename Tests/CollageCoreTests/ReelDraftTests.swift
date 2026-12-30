@@ -433,6 +433,21 @@ private func readEdit(_ url: URL) throws -> ReelEdit {
         #expect(shown.matches(orange, tolerance: 30) && shown.matches(preview, tolerance: 20), "\(shown) \(preview)")
     }
 
+    @Test func aDraftsPreviewMP4ShowsTheTitleOverTheOpeningClipAlone() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 3, bands: [.blue], tone: false)
+        try await work.clip("b.mov", seconds: 3, bands: [.blue], tone: false)
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"}]"#)
+        try work.plan([("A", 0, 3), ("B", 0, 3)])
+        let draft = try await work.draft("--draft --output d.mp4 --plan plan.json --inputs clips.json --duration 6",
+                                         scores: [:]).run()
+
+        let preview = ReelReader(draft.previewMP4)
+        let early = try await preview.lettering(at: 0.5)
+        #expect(early.count > 100 && early.top > 0.55 && early.bottom < 0.95, "\(early)")
+        for time in [3.2, 4.0] { #expect(try await preview.lettering(at: time).count == 0, "\(time)") }
+    }
+
     @Test func aSidewaysClipPlaysUprightInTheDraftsPreviewMP4AndStoryboardAsInTheFinal() async throws {
         let work = try ReelWork()
         // Stored 320 by 240, green with a blue left quarter and a red top quarter, turned a quarter

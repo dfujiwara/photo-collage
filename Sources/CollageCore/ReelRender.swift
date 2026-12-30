@@ -3,17 +3,22 @@ import CoreImage
 import CoreImage.CIFilterBuiltins
 import Foundation
 
-/// One clip of a reel, ready to render: its Photos ID, its file and the segment to play.
-public struct ReelClip: Equatable, Sendable {
+/// One clip of a reel, ready to render: its Photos ID, its file, the segment to play and what to draw
+/// over it.
+public struct ReelClip: Sendable {
     public var id: String
     public var file: URL
     /// The seconds of the clip to play.
     public var segment: Segment
+    /// Draws over the clip's frames while its segment plays: the opening title over the opening clip,
+    /// nothing over the others.
+    public var overlay: ReelOverlay?
 
-    public init(id: String, file: URL, segment: Segment) {
+    public init(id: String, file: URL, segment: Segment, overlay: ReelOverlay? = nil) {
         self.id = id
         self.file = file
         self.segment = segment
+        self.overlay = overlay
     }
 }
 
@@ -23,9 +28,9 @@ public struct ReelClip: Equatable, Sendable {
 public typealias ReelFit = @Sendable (_ clip: ReelClip, _ frame: CIImage, _ canvas: CGSize,
                                       _ subject: CGRect?) -> CIImage
 
-/// Draws over a composed canvas-sized frame of the reel's opening clip, `time` seconds into the reel,
-/// when that clip plays for `opening` seconds: the opening title (`ReelTitle`).
-public typealias ReelOverlay = @Sendable (_ frame: CIImage, _ time: Double, _ opening: Double) -> CIImage
+/// Draws over a composed canvas-sized frame of one clip, `time` seconds into that clip's segment, when
+/// the segment plays for `length` seconds: the opening title (`ReelTitle`) over the opening clip.
+public typealias ReelOverlay = @Sendable (_ frame: CIImage, _ time: Double, _ length: Double) -> CIImage
 
 public enum ReelFitting {
     /// How far a clip's aspect ratio may be from the canvas's, as the larger of the two ratios
@@ -146,8 +151,8 @@ enum ReelRender {
     /// Drafts and finals both render here, so they fit clips alike.
     static func render(_ clips: [ReelClip], to output: URL, size: PixelSize,
                        fit: @escaping ReelFit = ReelFitting.canvasFit,
-                       detectSubjects: @escaping SubjectDetector = { VisionSubjects.detect(in: $0) },
-                       overlay: ReelOverlay? = nil) async throws -> Outcome {
+                       detectSubjects: @escaping SubjectDetector = { VisionSubjects.detect(in: $0) }
+    ) async throws -> Outcome {
         let composition = AVMutableComposition()
         guard let video = composition.addMutableTrack(withMediaType: .video,
                                                       preferredTrackID: kCMPersistentTrackID_Invalid),
@@ -201,10 +206,8 @@ enum ReelRender {
             if ReelFitting.cropsToFill(CGSize(width: abs(upright.width), height: abs(upright.height)), canvas: canvas) {
                 subject = await self.subject(of: asset, at: (range.start + range.end).seconds / 2, detect: detectSubjects)
             }
-            // The overlay draws over the opening clip alone.
             instructions.append(ReelInstruction(timeRange: placed, trackID: video.trackID, clip: clip,
-                                                transform: transform, canvas: canvas, subject: subject, fit: fit,
-                                                overlay: instructions.isEmpty ? overlay : nil))
+                                                transform: transform, canvas: canvas, subject: subject, fit: fit))
             used.append(clip)
             placedRanges.append(placed.start.seconds...placed.end.seconds)
             cursor = placed.end
@@ -292,10 +295,9 @@ final class ReelInstruction: NSObject, AVVideoCompositionInstructionProtocol, @u
     /// Where the crop aims, in unit coordinates of the upright frame.
     let subject: CGRect?
     let fit: ReelFit
-    let overlay: ReelOverlay?
 
     init(timeRange: CMTimeRange, trackID: CMPersistentTrackID, clip: ReelClip, transform: CGAffineTransform,
-         canvas: CGSize, subject: CGRect?, fit: @escaping ReelFit, overlay: ReelOverlay?) {
+         canvas: CGSize, subject: CGRect?, fit: @escaping ReelFit) {
         self.timeRange = timeRange
         self.trackID = trackID
         requiredSourceTrackIDs = [NSNumber(value: trackID)]
@@ -304,7 +306,6 @@ final class ReelInstruction: NSObject, AVVideoCompositionInstructionProtocol, @u
         self.canvas = canvas
         self.subject = subject
         self.fit = fit
-        self.overlay = overlay
     }
 
     /// The clip's frame turned upright by its track's preferred transform, which is in top-left
@@ -320,7 +321,9 @@ final class ReelInstruction: NSObject, AVVideoCompositionInstructionProtocol, @u
     func draw(_ frame: CIImage, at time: Double) -> CIImage {
         let black = CIImage(color: .black).cropped(to: CGRect(origin: .zero, size: canvas))
         var image = fit(clip, upright(frame), canvas, subject).composited(over: black)
-        if let overlay { image = overlay(image, time, timeRange.duration.seconds) }
+        if let overlay = clip.overlay {
+            image = overlay(image, time - timeRange.start.seconds, timeRange.duration.seconds)
+        }
         return image.cropped(to: CGRect(origin: .zero, size: canvas))
     }
 }

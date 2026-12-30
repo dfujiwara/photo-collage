@@ -15,13 +15,15 @@ public enum ReelTitle {
     /// Seconds into the reel the title is gone, over an opening clip at least this long.
     public static let fadeEnd = 2.75
 
-    /// The overlay drawing the title, or nil when there is no title or subtitle to draw. It works out
-    /// its size from the frame it is given, so it suits the final reel and the smaller preview MP4 alike.
+    /// The opening clip's overlay drawing the title, or nil when there is no title or subtitle to draw.
+    /// It works out its size from the frame it is given, so it suits the final reel and the smaller
+    /// preview MP4 alike.
     public static func overlay(title: String, subtitle: String) -> ReelOverlay? {
         guard !(title.isEmpty && subtitle.isEmpty) else { return nil }
         let lettering = TitleLettering(title: title, subtitle: subtitle, titleInk: .white,
                                        subtitleInk: RGBColor(red: 0.93, green: 0.93, blue: 0.93))
         let images = LetteringImages(lettering)
+        // The opening clip's segment starts the reel, so its time is the reel's.
         return { frame, time, opening in
             let opacity = self.opacity(at: time, opening: opening)
             guard opacity > 0, let image = images.image(for: frame.extent.size) else { return frame }

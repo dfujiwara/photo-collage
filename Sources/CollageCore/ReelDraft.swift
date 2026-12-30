@@ -130,7 +130,7 @@ public struct ReelDraftRequest: Sendable {
         let outcome: ReelRender.Outcome
         do {
             outcome = try await ReelRender.render(chosen.reelClips(files: files), to: output, size: previewMP4Size,
-                                                  detectSubjects: detectSubjects, overlay: chosen.settings.titleOverlay)
+                                                  detectSubjects: detectSubjects)
         } catch ReelError.noClipsUsable(_, let dropped) {
             throw ReelError.noClipsUsable(.plan, inPlanOrder(notUsed + dropped))
         }
