@@ -35,9 +35,10 @@ struct PhotosSource {
         result.enumerateObjects { asset, _, _ in
             guard let date = asset.creationDate else { return }
             for kind in Self.kinds(of: asset) where media.contains(kind) {
+                let length = Self.duration(of: asset, as: kind)
                 candidates.append(Candidate(id: asset.localIdentifier, date: date, favorite: asset.isFavorite,
                                             width: asset.pixelWidth, height: asset.pixelHeight,
-                                            kind: kind, duration: Self.duration(of: asset, as: kind),
+                                            kind: kind, duration: length.seconds, durationEstimated: length.estimated,
                                             screenRecording: asset.mediaSubtypes.contains(.videoScreenRecording)))
             }
         }
@@ -62,13 +63,28 @@ struct PhotosSource {
     /// loading the motion itself, which would be too slow for a search.
     static let liveMotionSeconds = 3.0
 
-    /// The clip's length in seconds, or nil for a photo.
-    static func duration(of asset: PHAsset, as kind: MediaKind) -> Double? {
+    /// The clip's length in seconds as PhotoKit knows it without loading the motion (nil for a
+    /// photo), and whether it is the Live Photo estimate.
+    static func duration(of asset: PHAsset, as kind: MediaKind) -> (seconds: Double?, estimated: Bool) {
         switch kind {
-        case .photo: return nil
-        case .video: return asset.duration
-        case .live: return asset.duration > 0 ? asset.duration : liveMotionSeconds
+        case .photo: return (nil, false)
+        case .video: return (asset.duration, false)
+        case .live: return asset.duration > 0 ? (asset.duration, false) : (liveMotionSeconds, true)
         }
+    }
+
+    /// The Live Photo's motion length in seconds, measured from the motion `photos export-clips`
+    /// writes (downloaded from iCloud if needed), or nil when it can't be loaded. Read-only.
+    func measuredMotionSeconds(of asset: PHAsset) async -> Double? {
+        guard let folder = try? FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                                        appropriateFor: FileManager.default.temporaryDirectory,
+                                                        create: true) else { return nil }
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let motion = folder.appendingPathComponent("motion.mov")
+        guard case .finished(nil) = await liveMotion(of: asset, to: motion),
+              let length = try? await AVURLAsset(url: motion).load(.duration).seconds,
+              length.isFinite, length > 0 else { return nil }
+        return length
     }
 
     /// The user's albums (not smart albums), including those inside folders. Read-only.
@@ -110,8 +126,9 @@ struct PhotosSource {
     }
 
     /// The photo or clip with this local identifier, or nil when there is none (or it is neither an
-    /// image nor a video). A Live Photo is described as a live clip. Read-only.
-    func metadata(id: String) -> PhotoMetadata? {
+    /// image nor a video). A Live Photo is described as a live clip, with its motion's measured
+    /// length when the motion can be loaded and the estimate otherwise. Read-only.
+    func metadata(id: String) async -> PhotoMetadata? {
         guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject,
               let date = asset.creationDate else { return nil }
         let kind: MediaKind
@@ -120,11 +137,13 @@ struct PhotosSource {
         case .video: kind = .video
         default: return nil
         }
+        var length = Self.duration(of: asset, as: kind)
+        if kind == .live, let measured = await measuredMotionSeconds(of: asset) { length = (measured, false) }
         let coordinate = asset.location?.coordinate
         return PhotoMetadata(id: asset.localIdentifier, date: date, width: asset.pixelWidth,
                              height: asset.pixelHeight, favorite: asset.isFavorite,
                              latitude: coordinate?.latitude, longitude: coordinate?.longitude,
-                             kind: kind, duration: Self.duration(of: asset, as: kind))
+                             kind: kind, duration: length.seconds, durationEstimated: length.estimated)
     }
 
     /// The assets with these local identifiers, keyed by identifier; unknown IDs are absent. Read-only.

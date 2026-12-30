@@ -61,7 +61,7 @@ If the user names an album, run `./scripts/photos albums`. It prints `[{"id","ti
 ./scripts/photos search --year YYYY --media video,live [--favorites] [--album ID] --limit N
 ```
 
-This prints `[{"id","date","width","height","favorite","kind","duration"}]` in date order. `kind` is `video` or `live` (a Live Photo's motion), and `duration` is the clip's length in seconds. For `live` it is only an estimate, about 3 s: the real motion may be shorter or longer. Screenshots, screen recordings and hidden items are excluded.
+This prints `[{"id","date","width","height","favorite","kind","duration"}]` in date order, and a `live` result also has `"durationEstimated": true`. `kind` is `video` or `live` (a Live Photo's motion), and `duration` is the clip's length in seconds. For `live` it is only an estimate, about 3 s: the real motion may be shorter or longer. `photos metadata` measures it (step 5). Screenshots, screen recordings and hidden items are excluded.
 
 The reel plays each clip for about 2–5 s, so it needs about one clip per 3.5 s of target length: 13 clips for 45 s, 26 for 90 s. Call this the **clip count**. `--limit` samples across the whole range, so use about 3 times the clip count (for 45 s, `--limit 40`). This gives you room to drop duplicates and weak clips and to keep spares.
 
@@ -90,7 +90,7 @@ Put the chosen clips in **flow order**, the order they will play. For a year, a 
 
 Then rank about a quarter as many **spares** (3 or 4 for a 45 s reel), best first, from the clips you reviewed but didn't choose. Steps 6 and 8 take replacements from them, so you never pick from clips you haven't seen.
 
-Optionally, run `./scripts/photos metadata --id ID` to get one clip's exact capture time, `kind` and `duration`.
+Optionally, run `./scripts/photos metadata --id ID` to get one clip's exact capture time, `kind` and `duration`. For a Live Photo it loads the motion and reports its measured length with `"durationEstimated": false`; if the motion can't be loaded, `duration` is the estimate again and `durationEstimated` is `true`.
 
 ### 6. Export the chosen clips
 
@@ -156,7 +156,7 @@ View the storyboard, and read the edit file and `notUsed`.
 
 **Shortfall.** `shortfall` is how many seconds short of the target the draft is. When it is more than a few seconds and spares remain, add spares to `plan.json` in flow order, export them as in step 6, and draft again. Otherwise accept the shorter reel and report it in step 11.
 
-**Segments.** Check each storyboard row: the moment the clip was chosen for should be in its frames, the subject in view, and the opening row should leave room for the title over it. The title holds for 2 s and is gone by 2.75 s, or sooner when the opening segment is shorter, so it never shows over the second clip; an opening segment under about 3 s leaves it little time to read. If a segment misses the moment, set that clip's `start` and `end` in `plan.json`, within the clip's `duration` from step 3, about 2–5 s apart, and draft again. Don't set them on a Live Photo, whose `duration` is only an estimate, unless the times you want lie inside the segment its storyboard row already shows, which the draft measured from the real clip; otherwise leave its segment to the draft. The draft keeps given times as written and fills the rest around them.
+**Segments.** Check each storyboard row: the moment the clip was chosen for should be in its frames, the subject in view, and the opening row should leave room for the title over it. The title holds for 2 s and is gone by 2.75 s, or sooner when the opening segment is shorter, so it never shows over the second clip; an opening segment under about 3 s leaves it little time to read. If a segment misses the moment, set that clip's `start` and `end` in `plan.json`, within the clip's `duration` from step 3, about 2–5 s apart, and draft again. A Live Photo's `duration` from search is only an estimate, so before setting its times run `./scripts/photos metadata --id ID` and keep them within the measured `duration` it reports. If that still says `"durationEstimated": true`, set them only when the times you want lie inside the segment its storyboard row already shows, which the draft measured from the real clip; otherwise leave its segment to the draft. The draft keeps given times as written and fills the rest around them.
 
 Redraft at most twice for segments, so the run stays short. Each new draft overwrites the last, and the final always comes from the latest draft's edit file. When the draft is right, tell the user the preview MP4's path (`$WORK/draft.mp4`) so they can watch it on their Mac, but don't wait for them unless they asked to approve it.
 

@@ -13,9 +13,12 @@ public struct PhotoMetadata {
     public let kind: MediaKind
     /// A clip's length in seconds; nil for a photo.
     public let duration: Double?
+    /// Whether a live clip's `duration` is the fixed estimate because its motion could not be measured.
+    public let durationEstimated: Bool
 
     public init(id: String, date: Date, width: Int, height: Int, favorite: Bool,
-                latitude: Double? = nil, longitude: Double? = nil, kind: MediaKind = .photo, duration: Double? = nil) {
+                latitude: Double? = nil, longitude: Double? = nil, kind: MediaKind = .photo, duration: Double? = nil,
+                durationEstimated: Bool = false) {
         self.id = id
         self.date = date
         self.width = width
@@ -25,18 +28,21 @@ public struct PhotoMetadata {
         self.longitude = longitude
         self.kind = kind
         self.duration = duration
+        self.durationEstimated = durationEstimated
     }
 
     /// As printed by `photos metadata`: `{id, date, width, height, favorite, latitude, longitude}`,
     /// with `date` in ISO 8601 at the given zone's offset and `null` coordinates when there is no location.
-    /// A clip also has `kind` and `duration`; a photo prints as it did before clips existed.
+    /// A clip also has `kind` and `duration`, and a live clip `durationEstimated`; a photo prints as it
+    /// did before clips existed.
     public func json(timeZone: TimeZone = .current) throws -> String {
         let formatter = ISO8601DateFormatter()
         formatter.timeZone = timeZone
         return try JSONOutput.string(Result(id: id, date: formatter.string(from: date), width: width,
                                             height: height, favorite: favorite,
                                             latitude: latitude, longitude: longitude,
-                                            kind: kind.isClip ? kind : nil, duration: kind.isClip ? duration : nil))
+                                            kind: kind.isClip ? kind : nil, duration: kind.isClip ? duration : nil,
+                                            durationEstimated: kind == .live ? durationEstimated : nil))
     }
 
     private struct Result: Encodable {
@@ -49,8 +55,11 @@ public struct PhotoMetadata {
         let longitude: Double?
         let kind: MediaKind?
         let duration: Double?
+        let durationEstimated: Bool?
 
-        enum CodingKeys: String, CodingKey { case id, date, width, height, favorite, latitude, longitude, kind, duration }
+        enum CodingKeys: String, CodingKey {
+            case id, date, width, height, favorite, latitude, longitude, kind, duration, durationEstimated
+        }
 
         // Always emit the coordinate keys, as null when absent, so the shape never varies.
         func encode(to encoder: Encoder) throws {
@@ -64,6 +73,7 @@ public struct PhotoMetadata {
             try container.encode(longitude, forKey: .longitude)
             try container.encodeIfPresent(kind, forKey: .kind)
             try container.encodeIfPresent(duration, forKey: .duration)
+            try container.encodeIfPresent(durationEstimated, forKey: .durationEstimated)
         }
     }
 }
