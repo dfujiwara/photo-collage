@@ -221,8 +221,6 @@ enum ReelSegmentChoice {
     static let longestShare = 5.0
     /// Clips shorter than this, in seconds, are left out.
     static let shortestClip = 1.0
-    /// A clip whose best stretch scores below this, on average, has no usable segment.
-    static let lowestScore = 0.05
     /// Segment starts are tried this far apart, in seconds.
     static let step = 0.05
 
@@ -245,7 +243,7 @@ enum ReelSegmentChoice {
         var bestScore: [String: Double] = [:]
         for candidate in candidates where candidate.fixed == nil {
             let best = bestStretch(of: candidate, seconds: min(candidate.length, shortestShare))
-            if best.score < lowestScore {
+            if best.score < FrameScore.unusable {
                 notUsed.append(.noUsableSegment(candidate.id))
             } else {
                 bestScore[candidate.id] = best.score
