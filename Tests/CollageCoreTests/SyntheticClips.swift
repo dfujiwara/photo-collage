@@ -544,11 +544,31 @@ struct StoryboardReader {
     }
 
     /// The text on-device Vision reads in the storyboard.
-    func text() throws -> [String] {
+    /// The text beside each row, in playing order: each piece of text read is given to the row whose
+    /// band holds it and whose frames start nearest to its right.
+    func labels() throws -> [String] {
+        let rows = frames()
+        var found = Array(repeating: [(y: Double, text: String)](), count: rows.count)
+        for (text, box) in try read() {
+            let x = box.midX * Double(width), y = (1 - box.midY) * Double(height)
+            let beside = rows.indices.filter { rows[$0].first.map { Double($0.x.lowerBound) > x
+                && Double($0.y.lowerBound) <= y && y < Double($0.y.upperBound) } ?? false }
+            guard let row = beside.min(by: { rows[$0][0].x.lowerBound < rows[$1][0].x.lowerBound }) else { continue }
+            found[row].append((y, text))
+        }
+        return found.map { $0.sorted { $0.y < $1.y }.map(\.text).joined(separator: " ") }
+    }
+
+    func text() throws -> [String] { try read().map(\.text) }
+
+    /// The text read, each piece with its box in fractions of the image, from the bottom left.
+    private func read() throws -> [(text: String, box: CGRect)] {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = false
         try VNImageRequestHandler(cgImage: image).perform([request])
-        return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+        return (request.results ?? []).compactMap { result in
+            result.topCandidates(1).first.map { ($0.string, result.boundingBox) }
+        }
     }
 }

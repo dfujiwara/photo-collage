@@ -48,6 +48,13 @@ extension ReelWork {
     /// file's date labels, a clip at a time.
     func draftLabels(_ dates: [String?], seconds: Double = 4.5, locale: String = "en_US",
                      timeZone: String = "America/Los_Angeles") async throws -> [String?] {
+        try readEdit(try await draftLabelled(dates, seconds: seconds, locale: locale, timeZone: timeZone).edit)
+            .clips.map(\.label)
+    }
+
+    /// Drafts the plan `draftLabels` describes and returns the draft.
+    func draftLabelled(_ dates: [String?], seconds: Double = 4.5, locale: String = "en_US",
+                       timeZone: String = "America/Los_Angeles") async throws -> ReelDraftResult {
         try await clip("a.mov", seconds: 6, bands: [.red], tone: false)
         let ids = dates.indices.map { "C\($0 + 1)" }
         try write("clips.json", "[" + ids.map { #"{"id":"\#($0)","path":"a.mov"}"# }.joined(separator: ",") + "]")
@@ -58,7 +65,7 @@ extension ReelWork {
                                 + "--duration \(seconds * Double(dates.count))", scores: [:])
         request.locale = Locale(identifier: locale)
         request.timeZone = try #require(TimeZone(identifier: timeZone))
-        return try readEdit(try await request.run().edit).clips.map(\.label)
+        return try await request.run()
     }
 }
 
@@ -640,6 +647,19 @@ private func readEdit(_ url: URL) throws -> ReelEdit {
                         "storyboard frame \(frame) at \(x), \(y)")
             }
         }
+    }
+
+    @Test func aStoryboardRowShowsItsClipsDateLabelBesideItsNumberAndTimeRange() async throws {
+        // Labelled as in the multi-day test: the third clip "Dec 25" and the fifth "Dec 27".
+        let work = try ReelWork()
+        let draft = try await work.draftLabelled(["2026-12-24", "2026-12-24", "2026-12-25", "2026-12-25", "2026-12-27"])
+        let labels = try StoryboardReader(draft.storyboard).labels()
+        #expect(labels.count == 5, "\(labels)")
+        for (index, label) in labels.enumerated() {
+            #expect(label.contains("\(index + 1)") && label.contains("0.50") && label.contains("5.00"), "\(labels)")
+        }
+        #expect(labels[2].contains("Dec 25") && labels[4].contains("Dec 27"), "\(labels)")
+        for row in [0, 1, 3] { #expect(!labels[row].contains("Dec"), "\(labels)") }
     }
 
     @Test func aStoryboardOfManyClipsStaysWithinTheCollageDraftSize() async throws {

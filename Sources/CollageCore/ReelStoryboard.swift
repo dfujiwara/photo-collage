@@ -4,7 +4,7 @@ import CoreGraphics
 import CoreText
 
 /// A reel draft's storyboard: one row per clip, in playing order, of the first, middle and last frames
-/// of its segment, labelled with the row's number and the segment's time range. It is small, within a
+/// of its segment, labelled with the row's number, the segment's time range and any date label. It is small, within a
 /// collage draft's long edge, so the agent can look at it in place of the video; many rows are set in
 /// columns so their frames stay large enough to judge.
 enum ReelStoryboard {
@@ -14,6 +14,8 @@ enum ReelStoryboard {
         var end: Double
         /// Where the segment plays in the preview MP4, in seconds.
         var placed: ClosedRange<Double>
+        /// The clip's date label, if it has one.
+        var label: String? = nil
     }
 
     /// The space around and between frames, in pixels.
@@ -94,8 +96,8 @@ enum ReelStoryboard {
                 context.draw(frame, in: CGRect(x: x, y: bottom, width: cell.width, height: cell.height))
             }
             let label = String(format: "%d   %.2f\u{2013}%.2f s", index + 1, row.start, row.end)
-            drawLabel(label, size: fontSize, in: CGRect(x: left, y: bottom, width: labelWidth, height: cell.height),
-                      context: context)
+            drawLabel([label] + (row.label.map { [$0] } ?? []), size: fontSize,
+                      in: CGRect(x: left, y: bottom, width: labelWidth, height: cell.height), context: context)
         }
         guard let image = context.makeImage() else { throw RenderError.cannotDraw }
         do {
@@ -105,8 +107,24 @@ enum ReelStoryboard {
         }
     }
 
-    /// One line of light text, centred vertically in `box` and shrunk to fit its width.
-    private static func drawLabel(_ text: String, size: CGFloat, in box: CGRect, context: CGContext) {
+    /// Lines of light text, one under another, centred together vertically in `box`, each shrunk to fit
+    /// its width.
+    private static func drawLabel(_ lines: [String], size: CGFloat, in box: CGRect, context: CGContext) {
+        let drawn = lines.map { fitted($0, size: size, width: box.width - CGFloat(gap)) }
+        let leading = size * 1.25
+        // The baseline of the first line, so the block's middle sits at the box's middle.
+        var ascent: CGFloat = 0, descent: CGFloat = 0
+        CTLineGetTypographicBounds(drawn[0], &ascent, &descent, nil)
+        var baseline = box.midY - (ascent - descent) / 2 + leading * CGFloat(drawn.count - 1) / 2
+        for line in drawn {
+            context.textPosition = CGPoint(x: box.minX, y: baseline)
+            CTLineDraw(line, context)
+            baseline -= leading
+        }
+    }
+
+    /// `text` set at `size`, or smaller if it would be wider than `width`.
+    private static func fitted(_ text: String, size: CGFloat, width fits: CGFloat) -> CTLine {
         func line(_ size: CGFloat) -> CTLine {
             let attributes: [NSAttributedString.Key: Any] = [
                 .font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: .medium),
@@ -114,13 +132,8 @@ enum ReelStoryboard {
             ]
             return CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
         }
-        var drawn = line(size)
-        let fits = box.width - CGFloat(gap)
+        let drawn = line(size)
         let natural = CTLineGetTypographicBounds(drawn, nil, nil, nil)
-        if natural > fits { drawn = line(size * fits / natural) }
-        var ascent: CGFloat = 0, descent: CGFloat = 0
-        CTLineGetTypographicBounds(drawn, &ascent, &descent, nil)
-        context.textPosition = CGPoint(x: box.minX, y: box.midY - (ascent - descent) / 2)
-        CTLineDraw(drawn, context)
+        return natural > fits ? line(size * fits / natural) : drawn
     }
 }
