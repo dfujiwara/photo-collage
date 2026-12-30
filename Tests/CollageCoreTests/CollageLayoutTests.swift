@@ -527,12 +527,31 @@ private func inside(_ point: CGPoint, _ placement: PhotoPlacement) -> Bool {
                 // The prints in drawing order, which runs around the ring from the title card.
                 let tilts = layout.photos.dropFirst(featured).sorted { $0.zIndex < $1.zIndex }.map(\.rotation)
                 let context = "count \(count), featured \(featured), seed \(seed), \(corner): \(tilts.map { $0 / degree })"
-                #expect(tilts.allSatisfy { abs($0) >= 3 * degree - 1e-9 && abs($0) <= 8 * degree + 1e-9 }, "\(context)")
-                #expect(zip(tilts, tilts.dropFirst()).allSatisfy { $0 * $1 < 0 }, "\(context)")
-                let mean = tilts.map { abs($0) }.reduce(0, +) / CGFloat(tilts.count)
-                #expect(mean >= 4 * degree, "\(context)")
+                // A print straightened by the fallback lies flat; every other print tilts 3-8 degrees.
+                #expect(tilts.allSatisfy { $0 == 0 || (abs($0) >= 3 * degree - 1e-9 && abs($0) <= 8 * degree + 1e-9) },
+                        "\(context)")
+                #expect(zip(tilts, tilts.dropFirst()).allSatisfy { $0 == 0 || $1 == 0 || $0 * $1 < 0 }, "\(context)")
             }
         }
+    }
+
+    @Test func printTiltsSpreadEvenlyAcrossThreeToEightDegrees() {
+        // Across a sampled run, the tilted prints fall about equally into each third of 3-8 degrees,
+        // rather than bunching at one end: each third holds between a fifth and two fifths of them.
+        let degree = CGFloat.pi / 180
+        var thirds = [0, 0, 0]
+        // Seeds share the start of their random stream, so the run takes many seeds, not many counts.
+        for (i, canvas) in canvases.enumerated() { for count in [5, 9, 14, 20] { for seed in 1...12 {
+            let featured = 1 + (seed + count) % 3, corner = TitleCorner.allCases[(seed + i) % 4]
+            let layout = Collage.layout(photos(count, featured: featured), canvas: canvas,
+                                        titleCorner: corner, seed: seed)
+            for tilt in layout.photos.dropFirst(featured).map(\.rotation) where tilt != 0 {
+                thirds[min(2, max(0, Int((abs(tilt) / degree - 3) / (5.0 / 3))))] += 1
+            }
+        } } }
+        let total = thirds.reduce(0, +)
+        #expect(total > 800, "only \(total) tilted prints sampled")
+        #expect(thirds.allSatisfy { 5 * $0 >= total && 5 * $0 <= 2 * total }, "tilts by third: \(thirds)")
     }
 
     @Test(arguments: canvases, 1...20)
