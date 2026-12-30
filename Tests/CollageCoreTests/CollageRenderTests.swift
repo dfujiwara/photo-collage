@@ -226,10 +226,11 @@ private func visibleSamples(of index: Int, in layout: CollageLayout, pixels: Pix
 
     @Test(arguments: [CGRect(x: 0.1, y: 0.3, width: 0.2, height: 0.4), CGRect(x: 0.7, y: 0.3, width: 0.2, height: 0.4)])
     func theCropIsCentredOnTheSubjectBoxDetectionSupplies(subject: CGRect) throws {
-        let expected: Pixels.Color = subject.midX < 0.5 ? .red : .blue
+        let (expected, other): (Pixels.Color, Pixels.Color) = subject.midX < 0.5 ? (.red, .blue) : (.blue, .red)
         let fixtures = try Fixtures()
-        // A 2:1 photo, red left and blue right, in the tall frame of a portrait page: the crop shows
-        // less than half its width, so a crop aimed at either half shows only that colour.
+        // A 2:1 photo, red left and blue right, alone on a portrait page: its frame keeps close to its
+        // shape but a little narrower, so the crop leaves out a strip of its width on the side away
+        // from the subject, and more of the subject's colour shows.
         let photo = CollagePhoto(file: try fixtures.photo("wide.jpg").path, photoID: "A")
         let plan = LayoutPlan(title: "", canvas: .portrait, printSize: .size6x4, order: ["A"], featured: ["A"],
                               titleCorner: .bottomLeft)
@@ -239,9 +240,10 @@ private func visibleSamples(of index: Int, in layout: CollageLayout, pixels: Pix
         }.data)
 
         let frame = layout([2], featured: 1, plan: plan).photos[0].imageFrame
-        #expect(frame.width / frame.height < 1, "the frame must be tall for this test")
+        #expect(frame.width / frame.height < 1.9, "the frame must be narrower than the photo for this test")
         // Inset past the slight tilt, inside the border.
-        #expect(Set(samples(frame, in: pixels, inset: 20)) == [expected])
+        let shown = samples(frame, in: pixels, inset: 20)
+        #expect(shown.filter { $0 == expected }.count > shown.filter { $0 == other }.count)
     }
 
     @Test func titleAndSubtitleAreDrawnInsideTheTitleCard() throws {
