@@ -222,6 +222,23 @@ final class ReelWork {
         #expect(try await reel.lettering(at: 2.8).count == 0)
     }
 
+    @Test func theTitleAndItsBandFadeInOverTheFirstQuarterSecond() async throws {
+        let work = try ReelWork()
+        try await work.clip("snow.mov", width: 180, height: 320, seconds: 4, bands: [.white])
+        try work.write("clips.json", #"[{"id":"A","path":"snow.mov"}]"#)
+        try work.edit([("A", 0, 4)])
+        let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
+            .run().output)
+        // The first frame is the clip alone: no lettering, no band.
+        for y in [0.5, 0.78, 0.95] {
+            #expect(try await reel.color(at: 0, x: 0.03, y: y).matches(.white, tolerance: 6), "\(y)")
+        }
+        // Halfway in, the band is part shaded; a quarter second in, it is at its full shade.
+        let halfway = try await reel.color(at: 0.1, x: 0.03, y: 0.78)
+        let full = try await reel.color(at: 0.3, x: 0.03, y: 0.78)
+        #expect(full.red <= 210 && halfway.red > full.red + 5 && halfway.red < 250, "\(halfway), \(full)")
+    }
+
     @Test func overABrightClipTheTitleReadsOnASoftBandThatFadesWithIt() async throws {
         let work = try ReelWork()
         try await work.clip("snow.mov", width: 180, height: 320, seconds: 4, bands: [.white])
@@ -231,14 +248,16 @@ final class ReelWork {
             .run().output)
         let titleRows = 0.72...0.84
 
-        // While the title shows, its lettering stands out: near-white strokes over a darker band,
-        // not a white frame where nothing can be told apart.
+        // While the title shows, its lettering stands out: near-white strokes (above 215) over a
+        // band shaded clearly below them, not a white frame where nothing can be told apart...
         let early = try await reel.lettering(at: 0.5, rows: titleRows)
         let rowPixels = Double(1080 * 1920) * (titleRows.upperBound - titleRows.lowerBound)
         #expect(early.count > 2_000)
         #expect(Double(early.count) < rowPixels * 0.3)
         let beside = try await reel.color(at: 0.5, x: 0.03, y: 0.78)
-        #expect(beside.red < 200 && beside.green < 200 && beside.blue < 200, "\(beside)")
+        #expect([beside.red, beside.green, beside.blue].allSatisfy { $0 <= 210 }, "\(beside)")
+        // ...yet soft and low in contrast: a light shade over the clip, not a dark box on it.
+        #expect([beside.red, beside.green, beside.blue].allSatisfy { $0 > 200 }, "\(beside)")
         // Away from the band the clip is untouched.
         for y in [0.1, 0.3, 0.5] { #expect(try await reel.color(at: 0.5, x: 0.5, y: y).matches(.white, tolerance: 6)) }
 

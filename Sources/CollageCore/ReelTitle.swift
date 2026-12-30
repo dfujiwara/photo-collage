@@ -5,9 +5,11 @@ import Foundation
 /// The reel's opening title: the title and subtitle in the collage title card's lettering, light with
 /// a soft shadow, in the lower part of the frame over the first clip. A soft dark band behind it,
 /// strongest at the lettering and fading to nothing above and below, keeps it readable over bright
-/// clips such as snow, sand or sky. Title and band hold for two seconds, then fade out together, and
-/// are always gone before the first clip ends.
+/// clips such as snow, sand or sky. Title and band fade in together over the first quarter second,
+/// hold until two seconds in, then fade out together, and are always gone before the first clip ends.
 public enum ReelTitle {
+    /// Seconds into the reel the title has faded in, over an opening clip at least `fadeEnd` long.
+    public static let fadeIn = 0.25
     /// Seconds into the reel the title starts to fade, over an opening clip at least `fadeEnd` long.
     public static let fadeStart = 2.0
     /// Seconds into the reel the title is gone, over an opening clip at least this long.
@@ -30,13 +32,14 @@ public enum ReelTitle {
         }
     }
 
-    /// 1 until the fade starts, falling evenly to 0 when it ends. Over an opening clip shorter than
-    /// `fadeEnd`, the hold and the fade shrink in proportion, so the title is gone as the clip ends.
+    /// Rising evenly from 0 at the start to 1 at `fadeIn`, 1 until the fade out starts, and falling
+    /// evenly to 0 when it ends. Over an opening clip shorter than `fadeEnd`, the fades and the hold
+    /// shrink in proportion, so the title is gone as the clip ends.
     static func opacity(at time: Double, opening: Double) -> Double {
         let scale = min(1, max(0, opening) / fadeEnd)
-        let start = fadeStart * scale, end = fadeEnd * scale
-        guard end > start else { return 0 }
-        return min(1, max(0, (end - time) / (end - start)))
+        let shown = fadeIn * scale, start = fadeStart * scale, end = fadeEnd * scale
+        guard end > start, shown > 0 else { return 0 }
+        return min(1, max(0, min(time / shown, (end - time) / (end - start))))
     }
 
     /// Where the lettering sits on a canvas (bottom-left origin): a band across the frame centred a
@@ -57,9 +60,10 @@ public enum ReelTitle {
 
     /// How far the band reaches past the lettering box, in box heights, so its edges are too gradual to see.
     static let bandReach: CGFloat = 0.9
-    /// How dark the band is behind the lettering: enough to set white strokes apart from a white clip,
-    /// light enough that it reads as shade over the video rather than a box on it.
-    static let bandStrength: CGFloat = 0.5
+    /// How dark the band is behind the lettering: a soft, low-contrast shade that takes a white clip
+    /// to about 80% white, just enough to set the white strokes apart from it, so it reads as shade
+    /// over the video rather than a box on it.
+    static let bandStrength: CGFloat = 0.45
 }
 
 /// The title's lettering drawn once per frame size, on a transparent canvas, and kept for every frame.

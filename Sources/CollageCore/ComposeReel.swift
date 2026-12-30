@@ -48,8 +48,8 @@ public enum ReelInvocation {
         Vision finds in the middle of its segment (else its centre). One far from it, such as a
         landscape clip on a portrait canvas, is drawn whole over a blurred, enlarged copy of itself.
         The title and subtitle are drawn over the opening clip, in the collage title card's lettering,
-        and fade out between 2 and 2.75 s, or sooner over a shorter opening clip, so they are gone
-        before it ends.
+        on a soft shade. They fade in over the first 0.25 s and out between 2 and 2.75 s, or sooner
+        over a shorter opening clip, so they are gone before it ends.
 
         Options:
           --draft                             choose the segments and write the edit file, storyboard
