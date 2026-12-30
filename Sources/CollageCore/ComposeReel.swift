@@ -13,7 +13,11 @@ public enum ReelInvocation {
                compose-reel --output <reel.mp4> --edit-from <draft.mp4.edit.json> --inputs <clips.json> [options]
 
         A --draft chooses which seconds of each of the plan's clips to play and writes them as an edit file
-        beside the output, named after the whole output file: draft.mp4 gets draft.mp4.edit.json. It
+        beside the output, named after the whole output file: draft.mp4 gets draft.mp4.edit.json. The
+        output itself is a low-resolution preview MP4 of that edit file (640 px on the long edge), fitted
+        and titled as the final reel will be, for the user to watch. Beside it, draft.mp4.storyboard.jpg
+        has one row per clip, in order, of the first, middle and last frames of its segment and its time
+        range, within 1024 px on the long edge like a collage draft, for the agent to check. It
         divides --duration among the clips, about 2 to 5 s each and longer for better clips, and plays the
         best-scoring stretch of each: sharp, steady, and with faces, scored on this Mac. A clip is never
         stretched past its own length; when footage runs short the shares grow to about 5 s, and then the
@@ -42,7 +46,8 @@ public enum ReelInvocation {
         and fade out between 2 and 2.75 s.
 
         Options:
-          --draft                             choose the segments and write the edit file
+          --draft                             choose the segments and write the edit file, storyboard
+                                              and preview MP4
           --plan <plan.json>                  the plan to draft from
           --duration <seconds>                the draft's target length (default 45)
           --edit-from <edit.json>             the edit file to render the final reel from
@@ -57,8 +62,8 @@ public enum ReelInvocation {
         duration, used, notUsed}. duration is in seconds; notUsed lists the clips left out, each as
         {id, reason, message}, with reason unreadable or segment_out_of_range.
 
-        A draft prints {status, edit, duration, target, shortfall, used, notUsed}: duration is the edit
-        file's length and shortfall how many seconds short of --duration it is. notUsed lists the plan's
+        A draft prints {status, edit, storyboard, preview, duration, target, shortfall, used, notUsed}:
+        duration is the edit file's length and shortfall how many seconds short of --duration it is. notUsed lists the plan's
         clips left out, with reason unreadable, segment_out_of_range (a plan's end past the clip),
         too_short or no_usable_segment.
 

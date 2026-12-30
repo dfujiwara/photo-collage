@@ -327,7 +327,7 @@ private func readEdit(_ url: URL) throws -> ReelEdit {
 
     @Test func helpDescribesTheDraft() {
         for text in ["--draft", "--plan <plan.json>", "--duration <seconds>", "edit.json", "too_short", "no_usable_segment",
-                     "shortfall"] {
+                     "shortfall", "draft.mp4.storyboard.jpg", "preview MP4", "{status, edit, storyboard, preview,"] {
             #expect(ReelInvocation.usage.contains(text), "\(text)")
         }
     }
