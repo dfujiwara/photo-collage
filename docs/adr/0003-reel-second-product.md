@@ -23,7 +23,7 @@ The reel is a **second product in this repo**, not a mode of the collage and not
 
 ## 03 Privacy boundary
 
-The reel keeps the boundary set by ADR 0001 and restated in ADR 0002. The agent sees only middle-frame previews and the low-resolution storyboard; exported clips, the preview MP4 and the final reel are file paths only. Segment scoring and subject detection run with Vision on the Mac. The title carries dates and general themes only. ADR 0004 covers how this holds even though the reel uses edited versions.
+The reel keeps the boundary set by ADR 0001 and restated in ADR 0002. The agent sees only middle-frame previews and the low-resolution storyboard; exported clips, the preview MP4 and the final reel are file paths only. Segment scoring and subject detection run with Vision on the Mac. The title carries dates and general themes only. ADR 0004 covers how this holds even though the reel uses edited versions, and ADR 0005 how it holds for date labels, which carry dates only.
 
 ## 04 Consequences
 
