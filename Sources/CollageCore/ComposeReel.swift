@@ -53,9 +53,8 @@ public enum ReelInvocation {
           --duration <seconds>                the draft's target length (default 45)
           --edit-from <edit.json>             the edit file to render the final reel from
           --inputs <clips.json>               the JSON printed by `photos export-clips`
-                                              ([{id, path} | {id, error}]), or an array of
-                                              {"file": "...", "photoID": "..."}. Its files must be for
-                                              exactly the plan's or edit file's clip IDs
+                                              ([{id, path} | {id, error, message}]). Its files must be
+                                              for exactly the plan's or edit file's clip IDs
           --canvas portrait|landscape|square  a --draft's canvas, overriding the plan's
           --quality 1080|2160                 a --draft's quality, overriding the plan's
 
@@ -139,18 +138,23 @@ struct ReelCommandLine {
         guard let inputsPath = options.values["--inputs"], let inputsData = try contents("--inputs") else {
             throw UsageError(missing)
         }
-        let inputs: CollageInputList
-        do {
-            inputs = try CollageInputList(json: inputsData)
-        } catch let error as CollageError {
-            throw UsageError("Invalid --inputs file \(inputsPath): \(error.localizedDescription)")
+        // The export report's shape: an entry with an error has no file and is left out.
+        struct Entry: Decodable {
+            let id: String
+            let path: String?
+            let error: String?
+        }
+        guard let entries = try? JSONDecoder().decode([Entry].self, from: inputsData),
+              entries.allSatisfy({ ($0.path == nil) != ($0.error == nil) }) else {
+            throw UsageError("Invalid --inputs file \(inputsPath): it must be the JSON printed by photos export-clips, "
+                             + "[{id, path} | {id, error, message}].")
         }
         var files: [String: URL] = [:]
         var listed: [String] = []
-        for clip in inputs.photos {
-            if let id = clip.photoID, files[id] == nil {
-                files[id] = resolve(clip.file)
-                listed.append(id)
+        for entry in entries {
+            if let path = entry.path, files[entry.id] == nil {
+                files[entry.id] = resolve(path)
+                listed.append(entry.id)
             }
         }
         let missing = ids.filter { files[$0] == nil }

@@ -319,17 +319,19 @@ final class ReelWork {
         ("--output reel.mp4 --edit-from missing.json --inputs clips.json", "Could not read the --edit-from file missing.json."),
         ("--output reel.mp4 --edit-from edit.json --inputs missing.json", "Could not read the --inputs file missing.json."),
         ("--output reel.mp4 --edit-from edit.json --inputs edit.json",
-         "Invalid --inputs file edit.json: " + (CollageError.notAnInputList.errorDescription ?? "")),
+         "Invalid --inputs file edit.json: it must be the JSON printed by photos export-clips, [{id, path} | {id, error, message}]."),
+        ("--output reel.mp4 --edit-from edit.json --inputs collage.json",
+         "Invalid --inputs file collage.json: it must be the JSON printed by photos export-clips, [{id, path} | {id, error, message}]."),
         ("--output reel.mp4 --edit-from edit.json --inputs clips.json --canvas square",
-         "--canvas is for a --draft; the final reel is rendered exactly as the edit file says. "
-            + "Set the canvas in the plan and draft again."),
+         "--canvas is for a --draft; the final reel is rendered exactly as the edit file says. Set the canvas in the plan and draft again."),
         ("--output reel.mp4 --edit-from edit.json --inputs clips.json --quality 2160",
-         "--quality is for a --draft; the final reel is rendered exactly as the edit file says. "
-            + "Set the quality in the plan and draft again."),
+         "--quality is for a --draft; the final reel is rendered exactly as the edit file says. Set the quality in the plan and draft again."),
     ])
     func rejectsInvalidCommandLines(line: String, expected: String) throws {
         let work = try ReelWork()
         try work.write("clips.json", #"[{"id":"A","path":"a.mov"}]"#)
+        // A collage's inputs shape, not an export report.
+        try work.write("collage.json", #"[{"file":"a.mov","photoID":"A"}]"#)
         try work.edit([("A", 0, 1)])
         #expect(message { _ = try work.parse(line) } == expected)
         #expect(throws: UsageError.self) { _ = try work.parse(line) }
