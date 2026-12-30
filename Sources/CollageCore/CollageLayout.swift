@@ -971,7 +971,12 @@ private struct Ring {
                               landscape: Bool, seed: Int, least: CGFloat,
                               room: (Set<Side>) -> CGFloat) -> (sides: Set<Side>, round: Int) {
         let (h, v) = (corner.horizontal, corner.vertical)
-        if prints == 0 { return ([landscape ? v : h], seed - 1) }
+        if prints == 0 {
+            // The card's lone band along the side that leaves the featured photos the most room; along
+            // the shorter page side where both leave the same.
+            let (across, along): (Set<Side>, Set<Side>) = landscape ? ([v], [h]) : ([h], [v])
+            return (room(along) > room(across) ? along : across, seed - 1)
+        }
         let two: [Set<Side>] = [[h, v], [h, v.opposite], [v, h.opposite]]
         let three: [Set<Side>] = [[h, v, v.opposite], [h, v, h.opposite], [h, h.opposite, v.opposite],
                                   [v, v.opposite, h.opposite]]

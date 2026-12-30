@@ -209,6 +209,34 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
         }
     }
 
+    @Test(arguments: canvases + [CGSize(width: 1800, height: 1200)], 1...3)
+    func withNoPrintsTheClusterTakesItsShareWhateverThePhotosShape(canvas: CGSize, count: Int) {
+        // With 1-3 photos there is no ring, only the card, which sits where it leaves the photos most
+        // room: a landscape photo on a square page still takes its share.
+        let band = Collage.Tuning.clusterShare(photoCount: count)
+        for (corner, seed) in samples(count, Int(canvas.width), 3) {
+            let layout = Collage.layout(photos(count, featured: count), canvas: canvas, titleCorner: corner, seed: seed)
+            let share = clusterShare(layout, featured: count, canvas: canvas)
+            #expect(share >= band.lowerBound - 0.02 && share <= band.upperBound + 0.02,
+                    "share \(share) outside \(band), count \(count), seed \(seed), \(corner)")
+        }
+    }
+
+    @Test(arguments: canvases + [CGSize(width: 1800, height: 1200)], 4...20)
+    func featuredPhotosAgainstThePagesOrientationStillTakeMostOfTheirShare(canvas: CGSize, count: Int) {
+        // A wide photo on a tall page (or a tall one on a wide page) is as large as the page's width
+        // (or height) lets it be, stretched by a fifth at most, inside a ring of three sides: it can
+        // fall short of the share band, but it still takes over 60% of its target.
+        let band = Collage.Tuning.clusterShare(photoCount: count)
+        let featured = 1 + (count + Int(canvas.width) / 1200) % 3
+        for (corner, seed) in samples(count, featured, Int(canvas.height), 4) {
+            let layout = Collage.layout(photos(count, featured: featured), canvas: canvas, titleCorner: corner, seed: seed)
+            let share = clusterShare(layout, featured: featured, canvas: canvas)
+            #expect(share >= 0.6 * band.upperBound && share <= band.upperBound + 0.02,
+                    "share \(share) against \(band), count \(count), featured \(featured), seed \(seed), \(corner)")
+        }
+    }
+
     @Test(arguments: canvases, [4, 8, 12, 20])
     func oneFeaturedPhotoIsLargerThanEachOfThree(canvas: CGSize, count: Int) {
         for (corner, seed) in samples(count, Int(canvas.width)) + samples(count, Int(canvas.height)) {
