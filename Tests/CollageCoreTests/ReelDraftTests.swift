@@ -1,5 +1,7 @@
 import CollageCore
+import CoreGraphics
 import Foundation
+import os
 import Testing
 
 /// A stub segment scorer: each clip, by file name, scores `score(t)` at every quarter second.
@@ -248,6 +250,29 @@ private func readEdit(_ url: URL) throws -> ReelEdit {
         #expect(ReelError.noClipsUsable(.plan, [.init(id: "D", reason: "unreadable", message: "")]).localizedDescription
             == "None of the plan's clips could be used: D (unreadable). Choose other clips and draft again.")
         #expect(!FileManager.default.fileExists(atPath: work.file("d.mp4.edit.json").path))
+    }
+
+    @Test func theDraftsOwnScorerLooksForFacesWithTheFaceFinderTheRequestIsGiven() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 3, bands: [.green, .red, .green], tone: false)
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"}]"#)
+        try work.plan([("A", nil, nil)])
+        guard case .draft(var request) = try work.parse("--draft --output d.mp4 --plan plan.json --inputs clips.json "
+                                                        + "--duration 2") else {
+            Issue.record("expected a draft request")
+            return
+        }
+        request.detectSubjects = noSubjects
+        // The scorer's own steadiness check makes synthetic clips' scores too uneven to tell a face's
+        // share apart, so the finder reports what it was shown instead: frames of the clip.
+        let shown = OSAllocatedUnfairLock<[RGB]>(initialState: [])
+        request.findFaces = { frame in
+            shown.withLock { $0.append(middleColor(of: frame)) }
+            return []
+        }
+        _ = try await request.run()
+        let middles = shown.withLock { $0 }
+        #expect(middles.count >= 6 && middles.allSatisfy { $0.matches(.red) }, "\(middles)")
     }
 
     @Test func theFinalReelRenderedFromTheDraftsEditFilePlaysItsSegmentsExactly() async throws {

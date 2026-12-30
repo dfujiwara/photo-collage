@@ -38,17 +38,6 @@ private func plain() throws -> CGImage {
     return try #require(context.makeImage())
 }
 
-/// The colour at the middle of a frame.
-private func middle(of frame: CGImage) -> RGB {
-    var pixel = [UInt8](repeating: 0, count: 4)
-    let context = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-                            space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
-    context?.draw(frame, in: CGRect(x: -CGFloat(frame.width) / 2, y: -CGFloat(frame.height) / 2,
-                                    width: CGFloat(frame.width), height: CGFloat(frame.height)))
-    return RGB(red: Int(pixel[0]), green: Int(pixel[1]), blue: Int(pixel[2]))
-}
-
 @Suite struct SegmentScoringTests {
     /// Vision blocks its thread while it works, so run it on a thread of its own, never one of the
     /// Swift concurrency pool's threads that the other tests need.
@@ -99,7 +88,7 @@ private func middle(of frame: CGImage) -> RGB {
                                       scenes: [(from: 1, bands: [.blue, .red, .green])], tone: false)
         // Faces only in the second scene: the finder sees frames, so it tells them by their middle.
         let secondScene: FaceFinder = { frame in
-            middle(of: frame).matches(.red) ? [CGRect(x: 0.4, y: 0.4, width: 0.2, height: 0.2)] : []
+            middleColor(of: frame).matches(.red) ? [CGRect(x: 0.4, y: 0.4, width: 0.2, height: 0.2)] : []
         }
         let plain = await VisionSegmentScorer.score(clip, length: 2, findFaces: noFaces)
         let faced = await VisionSegmentScorer.score(clip, length: 2, findFaces: secondScene)

@@ -42,8 +42,19 @@ public struct ReelDraftRequest: Sendable {
     public var files: [String: URL]
     /// The reel's target length in seconds.
     public var duration: Double
-    /// Scores the moments of each clip whose segment the plan leaves to the draft.
-    public var scoreSegments: SegmentScorer = { await VisionSegmentScorer.score($0, length: $1) }
+    /// Scores the moments of each clip whose segment the plan leaves to the draft:
+    /// `VisionSegmentScorer`, finding faces with `findFaces`, unless replaced.
+    public var scoreSegments: SegmentScorer {
+        get {
+            replacedScorer ?? { [findFaces] clip, length in
+                await VisionSegmentScorer.score(clip, length: length, findFaces: findFaces)
+            }
+        }
+        set { replacedScorer = newValue }
+    }
+    private var replacedScorer: SegmentScorer?
+    /// Finds the faces the draft's own scorer favours; on-device Vision unless replaced.
+    public var findFaces: FaceFinder = { VisionFaces.find(in: $0) }
     /// Finds the subject a clip's crop aims at in the preview MP4; on-device Vision unless replaced.
     public var detectSubjects: SubjectDetector = { VisionSubjects.detect(in: $0) }
 

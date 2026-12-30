@@ -22,6 +22,17 @@ struct RGB: Equatable {
     }
 }
 
+/// The colour at the middle of a frame.
+func middleColor(of frame: CGImage) -> RGB {
+    var pixel = [UInt8](repeating: 0, count: 4)
+    let context = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+    context?.draw(frame, in: CGRect(x: -CGFloat(frame.width) / 2, y: -CGFloat(frame.height) / 2,
+                                    width: CGFloat(frame.width), height: CGFloat(frame.height)))
+    return RGB(red: Int(pixel[0]), green: Int(pixel[1]), blue: Int(pixel[2]))
+}
+
 /// How a clip's video track says its stored frames are turned to play upright: the preferred transform
 /// a camera records when held sideways or upside down, in the track's top-left coordinates.
 enum Rotation {
