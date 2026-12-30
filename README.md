@@ -111,6 +111,7 @@ Domain terms (preview, draft, layout plan, featured photo, segment, edit file an
 2. [Collage layout](docs/adr/0002-collage-layout.md): the featured photos, the ring of prints and the draft-then-final workflow
 3. [Reel as a second product](docs/adr/0003-reel-second-product.md)
 4. [Reel uses edited versions](docs/adr/0004-reel-edited-versions.md)
+5. [Date labels in reels](docs/adr/0005-reel-date-labels.md)
 
 Issues are tracked in [GitHub Issues](https://github.com/dfujiwara/photo-collage/issues).
 
