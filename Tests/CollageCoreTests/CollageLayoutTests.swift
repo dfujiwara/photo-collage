@@ -74,6 +74,27 @@ private func photosWithFaces(_ count: Int, featured: Int) -> [LayoutPhoto] {
     }
 }
 
+/// `count` photos with faces spread over them as `photosWithFaces` has, and a cat or dog on each too,
+/// at another photo's face spots, so animals and faces share some photos and not others.
+private func photosWithAnimals(_ count: Int, featured: Int) -> [LayoutPhoto] {
+    let faces = photosWithFaces(count + 2, featured: featured).map(\.faces)
+    return photosWithFaces(count, featured: featured).enumerated().map { index, photo in
+        var photo = photo
+        photo.animals = faces[index + 2]
+        return photo
+    }
+}
+
+/// The same photos with every animal box given as a face box instead.
+private func animalsAsFaces(_ photos: [LayoutPhoto]) -> [LayoutPhoto] {
+    photos.map { photo in
+        var photo = photo
+        photo.faces += photo.animals
+        photo.animals = []
+        return photo
+    }
+}
+
 /// Where a point of the upright photo (unit coordinates) shows on the canvas, or nil when the crop
 /// leaves it out.
 private func shown(_ point: CGPoint, in placement: PhotoPlacement) -> CGPoint? {
@@ -587,12 +608,31 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
                 // The prints in drawing order, which runs around the ring from the title card.
                 let tilts = layout.photos.dropFirst(featured).sorted { $0.zIndex < $1.zIndex }.map(\.rotation)
                 let context = "count \(count), featured \(featured), seed \(seed), \(corner): \(tilts.map { $0 / degree })"
-                #expect(tilts.allSatisfy { abs($0) >= 3 * degree - 1e-9 && abs($0) <= 8 * degree + 1e-9 }, "\(context)")
-                #expect(zip(tilts, tilts.dropFirst()).allSatisfy { $0 * $1 < 0 }, "\(context)")
-                let mean = tilts.map { abs($0) }.reduce(0, +) / CGFloat(tilts.count)
-                #expect(mean >= 4 * degree, "\(context)")
+                // A print straightened by the fallback lies flat; every other print tilts 3-8 degrees.
+                #expect(tilts.allSatisfy { $0 == 0 || (abs($0) >= 3 * degree - 1e-9 && abs($0) <= 8 * degree + 1e-9) },
+                        "\(context)")
+                #expect(zip(tilts, tilts.dropFirst()).allSatisfy { $0 == 0 || $1 == 0 || $0 * $1 < 0 }, "\(context)")
             }
         }
+    }
+
+    @Test func printTiltsSpreadEvenlyAcrossThreeToEightDegrees() {
+        // Across a sampled run, the tilted prints fall about equally into each third of 3-8 degrees,
+        // rather than bunching at one end: each third holds between a fifth and two fifths of them.
+        let degree = CGFloat.pi / 180
+        var thirds = [0, 0, 0]
+        // Seeds share the start of their random stream, so the run takes many seeds, not many counts.
+        for (i, canvas) in canvases.enumerated() { for count in [5, 9, 14, 20] { for seed in 1...12 {
+            let featured = 1 + (seed + count) % 3, corner = TitleCorner.allCases[(seed + i) % 4]
+            let layout = Collage.layout(photos(count, featured: featured), canvas: canvas,
+                                        titleCorner: corner, seed: seed)
+            for tilt in layout.photos.dropFirst(featured).map(\.rotation) where tilt != 0 {
+                thirds[min(2, max(0, Int((abs(tilt) / degree - 3) / (5.0 / 3))))] += 1
+            }
+        } } }
+        let total = thirds.reduce(0, +)
+        #expect(total > 800, "only \(total) tilted prints sampled")
+        #expect(thirds.allSatisfy { 5 * $0 >= total && 5 * $0 <= 2 * total }, "tilts by third: \(thirds)")
     }
 
     @Test(arguments: canvases, 1...20)
@@ -693,5 +733,80 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
         let layout = Collage.layout([], canvas: canvas, titleCorner: .bottomLeft)
         #expect(layout.photos.isEmpty)
         #expect(CGRect(origin: .zero, size: canvas).contains(layout.titleCard) && !layout.titleCard.isEmpty)
+    }
+
+    @Test(arguments: canvases, 1...20)
+    func noPhotoAboveNorTheTitleCardCoversAnAnimal(canvas: CGSize, count: Int) {
+        for featured in 1...min(3, count) {
+            for (corner, seed) in samples(count, featured, Int(canvas.width), 35) {
+                let input = photosWithAnimals(count, featured: featured)
+                let layout = Collage.layout(input, canvas: canvas, titleCorner: corner, seed: seed)
+                for (index, (photo, placement)) in zip(input, layout.photos).enumerated() {
+                    let above = layout.photos.filter { $0.zIndex > placement.zIndex }
+                    for animal in photo.animals {
+                        for i in 0...8 { for j in 0...8 {
+                            let point = CGPoint(x: animal.minX + animal.width * CGFloat(i) / 8,
+                                                y: animal.minY + animal.height * CGFloat(j) / 8)
+                            guard let spot = shown(point, in: placement) else { continue }
+                            #expect(!layout.titleCard.contains(spot) && !above.contains { inside(spot, $0) },
+                                    "animal of photo \(index) of \(count) covered, seed \(seed), \(corner)")
+                        } }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test(arguments: canvases, 1...20)
+    func noCropCutsThroughAnAnimal(canvas: CGSize, count: Int) {
+        for featured in 1...min(3, count) {
+            for (corner, seed) in samples(count, featured, Int(canvas.height), 35) {
+                let input = photosWithAnimals(count, featured: featured)
+                let layout = Collage.layout(input, canvas: canvas, titleCorner: corner, seed: seed)
+                for (index, (photo, placement)) in zip(input, layout.photos).enumerated() {
+                    let crop = placement.crop.insetBy(dx: -1e-9, dy: -1e-9)
+                    #expect(photo.animals.allSatisfy(crop.contains),
+                            "animal of photo \(index) of \(count) cut, crop \(placement.crop), seed \(seed), \(corner)")
+                }
+            }
+        }
+    }
+
+    @Test(arguments: canvases, 1...20)
+    func anAnimalBoxIsTreatedExactlyLikeAFaceBox(canvas: CGSize, count: Int) {
+        // The same boxes as animals or as faces give the same placements: the same crops, the same
+        // spots refused, and the same prints straightened as the last resort.
+        for featured in 1...min(3, count) {
+            for (corner, seed) in samples(count, featured, Int(canvas.width), 36) {
+                let input = photosWithAnimals(count, featured: featured)
+                #expect(Collage.layout(input, canvas: canvas, titleCorner: corner, seed: seed)
+                        == Collage.layout(animalsAsFaces(input), canvas: canvas, titleCorner: corner, seed: seed),
+                        "count \(count), featured \(featured), seed \(seed), \(corner)")
+            }
+        }
+    }
+
+    @Test(arguments: canvases)
+    func aPrintStraightensWhenThatIsTheOnlyWayToKeepAnAnimalClear(canvas: CGSize) {
+        // Featured photos that are all dog, as `printsBarredFromTheFeaturedPhotos...` makes them all
+        // face: a print with no neighbour near enough is straightened to tuck over a featured border,
+        // exactly the prints that are straightened when the same boxes are faces.
+        var straightened = 0
+        for count in 6...20 {
+            for featured in 1...3 {
+                for (corner, seed) in samples(count, featured, Int(canvas.width), 38) {
+                    var input = photos(count, featured: featured)
+                    for index in 0..<featured { input[index].animals = [CGRect(x: 0, y: 0, width: 1, height: 1)] }
+                    let layout = Collage.layout(input, canvas: canvas, titleCorner: corner, seed: seed)
+                    let context = "count \(count), featured \(featured), seed \(seed), \(corner)"
+                    let prints = layout.photos.dropFirst(featured)
+                    let straight = prints.filter { $0.rotation == 0 }.count
+                    #expect(layout == Collage.layout(animalsAsFaces(input), canvas: canvas, titleCorner: corner, seed: seed),
+                            "\(context)")
+                    straightened += straight
+                }
+            }
+        }
+        #expect(straightened > 0, "no print ever straightened, so this test shows nothing")
     }
 }
