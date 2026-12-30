@@ -330,8 +330,10 @@ final class ReelInstruction: NSObject, AVVideoCompositionInstructionProtocol, @u
 ///
 /// HDR (HLG and PQ) clips reach it unconverted, in the formats their decoders give, and are tone-mapped
 /// to SDR as each frame is read: Core Image puts their reference white at SDR white, and from macOS 15
-/// rolls their highlights off below it (before, highlights are clipped at white). Converted by
-/// AVFoundation instead, they keep their headroom and come out dim. SDR clips are read as they are.
+/// rolls their highlights off below it. Before macOS 15 there is no roll-off: highlights above
+/// reference white clip to white, while colours up to reference white stay correct (ADR 0004).
+/// Converted by AVFoundation instead, they keep their headroom and come out dim. SDR clips are read as
+/// they are.
 final class ReelCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
     private static let context = CIContext(options: [.cacheIntermediates: false])
     private static let colorSpace = CGColorSpace(name: CGColorSpace.itur_709)!
@@ -353,7 +355,8 @@ final class ReelCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
 
     func renderContextChanged(_ newRenderContext: AVVideoCompositionRenderContext) {}
 
-    /// A source frame as SDR: an HDR one's reference white at 1, its highlights rolled off below 1.
+    /// A source frame as SDR: an HDR one's reference white at 1, its highlights rolled off below 1 from
+    /// macOS 15 and clipped at 1 before it.
     static func sdr(_ source: CVPixelBuffer) -> CIImage {
         let frame = CIImage(cvPixelBuffer: source)
         guard let space = frame.colorSpace, CGColorSpaceUsesITUR_2100TF(space) else { return frame }

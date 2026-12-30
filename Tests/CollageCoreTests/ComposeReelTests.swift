@@ -31,9 +31,11 @@ final class ReelWork {
                                       bands: bands, scenes: scenes, top: top, rotation: rotation, tone: tone)
     }
 
-    /// Writes a synthetic HDR (HLG) clip into the folder.
-    func hlgClip(_ name: String, width: Int = 320, height: Int = 180, seconds: Double, bands: [RGB]) async throws {
-        try await SyntheticClip.writeHLG(to: file(name), width: width, height: height, seconds: seconds, bands: bands)
+    /// Writes a synthetic HDR clip into the folder, HLG unless another transfer function is given.
+    func hdrClip(_ name: String, transfer: HDRTransfer = .hlg, width: Int = 320, height: Int = 180,
+                 seconds: Double, bands: [RGB]) async throws {
+        try await SyntheticClip.writeHDR(to: file(name), transfer: transfer, width: width, height: height,
+                                         seconds: seconds, bands: bands)
     }
 
     /// An edit file of clips `(id, start, end)` in order.
@@ -86,12 +88,13 @@ final class ReelWork {
         #expect(try await reel.color(at: 2.0).matches(.blue))
     }
 
-    @Test func anHDRClipRendersAsSDRRec709WithItsColoursNeitherWashedOutNorClipped() async throws {
+    @Test(arguments: [HDRTransfer.hlg, .pq])
+    func anHDRClipRendersAsSDRRec709WithItsColoursNeitherWashedOutNorClipped(transfer: HDRTransfer) async throws {
         let work = try ReelWork()
         let grey = RGB(red: 128, green: 128, blue: 128)
-        try await work.hlgClip("hdr.mov", seconds: 4, bands: [.red, .green, .blue, grey, .white])
+        try await work.hdrClip("hdr.mov", transfer: transfer, seconds: 4, bands: [.red, .green, .blue, grey, .white])
         let source = try await ReelReader(work.file("hdr.mov")).colorProperties()
-        #expect(source.transfer == AVVideoTransferFunction_ITU_R_2100_HLG)
+        #expect(source.transfer == transfer.name)
         try work.write("clips.json", #"[{"id":"H","path":"hdr.mov"}]"#)
         try work.edit([("H", 0, 4)], canvas: "landscape")
 

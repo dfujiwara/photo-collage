@@ -413,7 +413,7 @@ private func readEdit(_ url: URL) throws -> ReelEdit {
     @Test func aDraftsPreviewMP4AndStoryboardShowAnHDRClipInTheSDRColoursOfTheFinal() async throws {
         let work = try ReelWork()
         let orange = RGB(red: 230, green: 140, blue: 20)
-        try await work.hlgClip("hdr.mov", seconds: 6, bands: [orange])
+        try await work.hdrClip("hdr.mov", seconds: 6, bands: [orange])
         try await work.clip("sdr.mov", seconds: 6, bands: [.blue], tone: false)
         try work.write("clips.json", #"[{"id":"H","path":"hdr.mov"},{"id":"S","path":"sdr.mov"}]"#)
         try work.plan([("S", 0, 3), ("H", 1, 5)])

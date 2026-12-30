@@ -33,6 +33,16 @@ func middleColor(of frame: CGImage) -> RGB {
     return RGB(red: Int(pixel[0]), green: Int(pixel[1]), blue: Int(pixel[2]))
 }
 
+/// The HDR transfer function of a synthetic HDR clip: HLG, as an iPhone records, or PQ.
+enum HDRTransfer {
+    case hlg, pq
+
+    /// The transfer function as AVFoundation and Core Video name it.
+    var name: String {
+        self == .hlg ? AVVideoTransferFunction_ITU_R_2100_HLG : AVVideoTransferFunction_SMPTE_ST_2084_PQ
+    }
+}
+
 /// How a clip's video track says its stored frames are turned to play upright: the preferred transform
 /// a camera records when held sideways or upside down, in the track's top-left coordinates.
 enum Rotation {
@@ -140,11 +150,12 @@ enum SyntheticClip {
         if writer.status != .completed { throw writer.error ?? CancellationError() }
     }
 
-    /// Writes a silent HDR clip as an iPhone records one: 10-bit HEVC in BT.2020 with the HLG transfer
-    /// function. Each band holds its SDR colour placed at HLG's reference white the way BT.2408 maps SDR
-    /// into HLG (SDR white at 203 nits), so a correct conversion back to SDR gives the same colours.
-    static func writeHLG(to url: URL, width: Int, height: Int, seconds: Double, bands: [RGB],
-                         fps: Int32 = 30) async throws {
+    /// Writes a silent HDR clip as an iPhone (HLG) or other HDR camera (PQ) records one: 10-bit HEVC in
+    /// BT.2020 with the given transfer function. Each band holds its SDR colour placed at reference
+    /// white the way BT.2408 maps SDR into HDR (SDR white at 203 nits), so a correct conversion back to
+    /// SDR gives the same colours.
+    static func writeHDR(to url: URL, transfer: HDRTransfer, width: Int, height: Int, seconds: Double,
+                         bands: [RGB], fps: Int32 = 30) async throws {
         try? FileManager.default.removeItem(at: url)
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
         let video = AVAssetWriterInput(mediaType: .video, outputSettings: [
@@ -152,7 +163,7 @@ enum SyntheticClip {
             AVVideoCompressionPropertiesKey: [AVVideoProfileLevelKey: kVTProfileLevel_HEVC_Main10_AutoLevel],
             AVVideoColorPropertiesKey: [
                 AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_2020,
-                AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_2100_HLG,
+                AVVideoTransferFunctionKey: transfer.name,
                 AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_2020,
             ],
         ])
@@ -164,7 +175,7 @@ enum SyntheticClip {
         writer.add(video)
         guard writer.startWriting() else { throw writer.error ?? CancellationError() }
         writer.startSession(atSourceTime: .zero)
-        let pixels = try hlgFrame(width: width, height: height, bands: bands)
+        let pixels = try hdrFrame(width: width, height: height, bands: bands, transfer: transfer)
         for index in 0..<Int((seconds * Double(fps)).rounded()) {
             while !video.isReadyForMoreMediaData { try await Task.sleep(nanoseconds: 1_000_000) }
             guard adaptor.append(pixels, withPresentationTime: CMTime(value: CMTimeValue(index), timescale: fps)) else {
@@ -176,16 +187,34 @@ enum SyntheticClip {
         if writer.status != .completed { throw writer.error ?? CancellationError() }
     }
 
-    /// The HLG signal, as BT.2020 R'G'B', of an SDR Rec. 709 colour by BT.2408's display-light mapping.
-    static func hlgSignal(_ color: RGB) -> (r: Double, g: Double, b: Double) {
+    /// The SDR Rec. 709 colour's display light in BT.2020 primaries (BT.2087), in nits with SDR white
+    /// at BT.2408's 203.
+    private static func displayNits(_ color: RGB) -> [Double] {
         // SDR display light, 1 at SDR white (BT.1886, gamma 2.4).
         let sdr = [color.red, color.green, color.blue].map { pow(Double($0) / 255, 2.4) }
-        // Rec. 709 primaries to BT.2020 (BT.2087), then SDR white at 203 of HLG's 1000 nits.
-        let display = [
+        return [
             0.6274 * sdr[0] + 0.3293 * sdr[1] + 0.0433 * sdr[2],
             0.0691 * sdr[0] + 0.9195 * sdr[1] + 0.0114 * sdr[2],
             0.0164 * sdr[0] + 0.0880 * sdr[1] + 0.8956 * sdr[2],
-        ].map { $0 * 0.203 }
+        ].map { $0 * 203 }
+    }
+
+    /// The PQ signal, as BT.2020 R'G'B', of an SDR Rec. 709 colour by BT.2408's display-light mapping:
+    /// PQ's inverse EOTF (SMPTE ST 2084) of its light out of PQ's 10,000 nits.
+    static func pqSignal(_ color: RGB) -> (r: Double, g: Double, b: Double) {
+        let (m1, m2) = (0.1593017578125, 78.84375)
+        let (c1, c2, c3) = (0.8359375, 18.8515625, 18.6875)
+        let signal = displayNits(color).map { nits -> Double in
+            let y = pow(nits / 10_000, m1)
+            return pow((c1 + c2 * y) / (1 + c3 * y), m2)
+        }
+        return (signal[0], signal[1], signal[2])
+    }
+
+    /// The HLG signal, as BT.2020 R'G'B', of an SDR Rec. 709 colour by BT.2408's display-light mapping.
+    static func hlgSignal(_ color: RGB) -> (r: Double, g: Double, b: Double) {
+        // Out of HLG's nominal 1000 nits.
+        let display = displayNits(color).map { $0 / 1000 }
         // The inverse of HLG's OOTF (system gamma 1.2), then its OETF.
         let luminance = 0.2627 * display[0] + 0.6780 * display[1] + 0.0593 * display[2]
         let gain = luminance > 0 ? pow(luminance, (1 - 1.2) / 1.2) : 0
@@ -197,19 +226,18 @@ enum SyntheticClip {
         return (signal[0], signal[1], signal[2])
     }
 
-    /// A 10-bit video-range BT.2020 Y'CbCr 4:2:0 frame of vertical bands of HLG colour.
-    private static func hlgFrame(width: Int, height: Int, bands: [RGB]) throws -> CVPixelBuffer {
+    /// A 10-bit video-range BT.2020 Y'CbCr 4:2:0 frame of vertical bands of HDR colour.
+    private static func hdrFrame(width: Int, height: Int, bands: [RGB], transfer: HDRTransfer) throws -> CVPixelBuffer {
         var buffer: CVPixelBuffer?
         CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange, nil, &buffer)
         guard let buffer else { throw CancellationError() }
         CVBufferSetAttachment(buffer, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_2020,
                               .shouldPropagate)
-        CVBufferSetAttachment(buffer, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_2100_HLG,
-                              .shouldPropagate)
+        CVBufferSetAttachment(buffer, kCVImageBufferTransferFunctionKey, transfer.name as CFString, .shouldPropagate)
         CVBufferSetAttachment(buffer, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_2020,
                               .shouldPropagate)
         let codes = bands.map { color -> (y: UInt16, cb: UInt16, cr: UInt16) in
-            let (r, g, b) = hlgSignal(color)
+            let (r, g, b) = transfer == .hlg ? hlgSignal(color) : pqSignal(color)
             let luma = 0.2627 * r + 0.6780 * g + 0.0593 * b
             func code(_ value: Double) -> UInt16 { UInt16(max(0, min(1023, value.rounded()))) << 6 }
             return (code(64 + 876 * luma), code(512 + 896 * (b - luma) / 1.8814), code(512 + 896 * (r - luma) / 1.4746))
