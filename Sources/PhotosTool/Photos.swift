@@ -20,7 +20,8 @@ struct PhotosSource {
     }
 
     /// The items of the given kinds captured in the window, never hidden ones: images other than
-    /// screenshots as photos, videos, and Live Photos' motion. A Live Photo is listed once per kind
+    /// screenshots as photos, videos (screen recordings marked so search can leave them out), and
+    /// Live Photos' motion. A Live Photo is listed once per kind
     /// asked for. Read-only.
     func fetch(in window: DateWindow, media: Set<MediaKind>) -> [Candidate] {
         let options = PHFetchOptions()
@@ -37,7 +38,8 @@ struct PhotosSource {
                 let length = Self.duration(of: asset, as: kind)
                 candidates.append(Candidate(id: asset.localIdentifier, date: date, favorite: asset.isFavorite,
                                             width: asset.pixelWidth, height: asset.pixelHeight,
-                                            kind: kind, duration: length.seconds, durationEstimated: length.estimated))
+                                            kind: kind, duration: length.seconds, durationEstimated: length.estimated,
+                                            screenRecording: asset.mediaSubtypes.contains(.videoScreenRecording)))
             }
         }
         return candidates

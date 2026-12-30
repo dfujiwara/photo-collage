@@ -64,6 +64,18 @@ private func clip(_ id: String, _ iso: String, _ kind: MediaKind, seconds: Doubl
         #expect(SearchRequest(window: april, media: [.video, .live]).results(items).map(\.id) == ["movie", "motion"])
     }
 
+    @Test func screenRecordingsAreLeftOutOfVideos() {
+        let items = [
+            clip("movie", "2026-04-11T12:00:00Z", .video, seconds: 12.5),
+            Candidate(id: "screen", date: date("2026-04-12T12:00:00Z"), width: 1170, height: 2532,
+                      kind: .video, duration: 40, screenRecording: true),
+            clip("motion", "2026-04-13T12:00:00Z", .live),
+        ]
+        #expect(SearchRequest(window: april, media: [.video]).results(items).map(\.id) == ["movie"])
+        #expect(SearchRequest(window: april, limit: 10, media: [.video, .live]).results(items).map(\.id)
+            == ["movie", "motion"])
+    }
+
     @Test func aLivePhotoCanBeListedAsBothItsStillAndItsMotion() {
         let items = [photo("LP", "2026-04-10T12:00:00Z"), clip("LP", "2026-04-10T12:00:00Z", .live)]
         let results = SearchRequest(window: april, limit: 10, media: [.photo, .live]).results(items)

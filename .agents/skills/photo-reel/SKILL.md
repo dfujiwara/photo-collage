@@ -61,7 +61,7 @@ If the user names an album, run `./scripts/photos albums`. It prints `[{"id","ti
 ./scripts/photos search --year YYYY --media video,live [--favorites] [--album ID] --limit N
 ```
 
-This prints `[{"id","date","width","height","favorite","kind","duration"}]` in date order, and a `live` result also has `"durationEstimated": true`. `kind` is `video` or `live` (a Live Photo's motion), and `duration` is the clip's length in seconds. For `live` it is only an estimate, about 3 s: the real motion may be shorter or longer. `photos metadata` measures it (step 5). Screenshots and hidden items are excluded.
+This prints `[{"id","date","width","height","favorite","kind","duration"}]` in date order, and a `live` result also has `"durationEstimated": true`. `kind` is `video` or `live` (a Live Photo's motion), and `duration` is the clip's length in seconds. For `live` it is only an estimate, about 3 s: the real motion may be shorter or longer. `photos metadata` measures it (step 5). Screenshots, screen recordings and hidden items are excluded.
 
 The reel plays each clip for about 2–5 s, so it needs about one clip per 3.5 s of target length: 13 clips for 45 s, 26 for 90 s. Call this the **clip count**. `--limit` samples across the whole range, so use about 3 times the clip count (for 45 s, `--limit 40`). This gives you room to drop duplicates and weak clips and to keep spares.
 
