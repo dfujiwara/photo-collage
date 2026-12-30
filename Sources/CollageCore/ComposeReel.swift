@@ -28,6 +28,12 @@ public enum ReelInvocation {
         the draft to choose; any given are kept as written:
           {"title": "...", "subtitle": "...", "canvas": "portrait", "quality": 1080,
            "clips": [{"id": "ID1"}, {"id": "ID2", "start": 1.0, "end": 4.0}, ...]}
+        A plan's clip may also give its date, copied from photos search: an ISO 8601 date such as
+        "2026-12-24", that day on this Mac, or a date-time with its offset. When every clip played has
+        one, they never go back, and they cover more than one day, the draft writes date labels into
+        the edit file: on a clip where the date moves on, but never the opening clip, at least 8 s of
+        reel after the last label. They are by day up to about a month and by month over longer, with
+        the year when the dates cross one, in this Mac's language.
 
         The final run renders the clips an edit file names, in its order, into one reel: hard cuts at
         30 fps, as an SDR H.264 MP4, with each clip's own sound fading in and out at every cut. It scores

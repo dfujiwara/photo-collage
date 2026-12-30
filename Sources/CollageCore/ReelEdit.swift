@@ -197,6 +197,8 @@ struct ReelDocument {
         var segment: Segment?
         /// An edit file clip's date label; always nil in a plan or a version 1 edit file.
         var label: String?
+        /// A plan clip's capture date; always nil in an edit file.
+        var date: ReelCaptureDate?
     }
 
     var settings: ReelSettings
@@ -209,6 +211,7 @@ struct ReelDocument {
                 let start: Double?
                 let end: Double?
                 let label: String?
+                let date: String?
             }
             let version: Int?
             let title: String?
@@ -253,7 +256,15 @@ struct ReelDocument {
                 throw UsageError("\(kind.capitalName) lists clip \(id) more than once; a reel plays each clip once.")
             }
             let label = readsLabels ? entry.label.flatMap { $0.isEmpty ? nil : $0 } : nil
-            clips.append(Clip(id: id, segment: segment, label: label))
+            var date: ReelCaptureDate?
+            if kind == .plan, let text = entry.date {
+                guard let parsed = ReelCaptureDate(iso: text) else {
+                    throw UsageError("Clip \(id) in the plan has the date \"\(text)\", which is not ISO 8601. Copy it "
+                                     + "from photos search, such as 2026-12-24 or 2026-12-24T09:30:00-08:00.")
+                }
+                date = parsed
+            }
+            clips.append(Clip(id: id, segment: segment, label: label, date: date))
         }
         settings = ReelSettings(
             title: title, subtitle: fields.subtitle ?? "",
