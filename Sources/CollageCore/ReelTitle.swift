@@ -3,23 +3,23 @@ import CoreImage
 import Foundation
 
 /// The reel's opening title: the title and subtitle in the collage title card's lettering, light with
-/// a soft shadow so it reads over any footage, in the lower part of the frame over the first clip.
-/// It holds for two seconds, then fades out.
+/// a soft shadow so it reads over any clip, in the lower part of the frame over the first clip.
+/// It holds for two seconds, then fades out, and is always gone before the first clip ends.
 public enum ReelTitle {
-    /// Seconds into the reel the title starts to fade.
+    /// Seconds into the reel the title starts to fade, over an opening clip at least `fadeEnd` long.
     public static let fadeStart = 2.0
-    /// Seconds into the reel the title is gone.
+    /// Seconds into the reel the title is gone, over an opening clip at least this long.
     public static let fadeEnd = 2.75
 
     /// The overlay drawing the title, or nil when there is no title or subtitle to draw. It works out
-    /// its size from the frame it is given, so it suits the final reel and the smaller preview alike.
+    /// its size from the frame it is given, so it suits the final reel and the smaller preview MP4 alike.
     public static func overlay(title: String, subtitle: String) -> ReelOverlay? {
         guard !(title.isEmpty && subtitle.isEmpty) else { return nil }
         let lettering = TitleLettering(title: title, subtitle: subtitle, titleInk: .white,
                                        subtitleInk: RGBColor(red: 0.93, green: 0.93, blue: 0.93))
         let images = LetteringImages(lettering)
-        return { frame, time in
-            let opacity = self.opacity(at: time)
+        return { frame, time, opening in
+            let opacity = self.opacity(at: time, opening: opening)
             guard opacity > 0, let image = images.image(for: frame.extent.size) else { return frame }
             let faded = opacity >= 1 ? image : image.applyingFilter("CIColorMatrix", parameters: [
                 "inputAVector": CIVector(x: 0, y: 0, z: 0, w: CGFloat(opacity)),
@@ -28,9 +28,13 @@ public enum ReelTitle {
         }
     }
 
-    /// 1 until the fade starts, falling evenly to 0 when it ends.
-    static func opacity(at time: Double) -> Double {
-        min(1, max(0, (fadeEnd - time) / (fadeEnd - fadeStart)))
+    /// 1 until the fade starts, falling evenly to 0 when it ends. Over an opening clip shorter than
+    /// `fadeEnd`, the hold and the fade shrink in proportion, so the title is gone as the clip ends.
+    static func opacity(at time: Double, opening: Double) -> Double {
+        let scale = min(1, max(0, opening) / fadeEnd)
+        let start = fadeStart * scale, end = fadeEnd * scale
+        guard end > start else { return 0 }
+        return min(1, max(0, (end - time) / (end - start)))
     }
 
     /// Where the lettering sits on a canvas (bottom-left origin): a band across the frame centred a

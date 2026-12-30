@@ -23,8 +23,9 @@ public struct ReelSegment: Equatable, Sendable {
 public typealias ReelFit = @Sendable (_ segment: ReelSegment, _ frame: CIImage, _ canvas: CGSize,
                                       _ subject: CGRect?) -> CIImage
 
-/// Draws over a composed canvas-sized frame, `time` seconds into the reel: the opening title (`ReelTitle`).
-public typealias ReelOverlay = @Sendable (_ frame: CIImage, _ time: Double) -> CIImage
+/// Draws over a composed canvas-sized frame of the reel's opening clip, `time` seconds into the reel,
+/// when that clip plays for `opening` seconds: the opening title (`ReelTitle`).
+public typealias ReelOverlay = @Sendable (_ frame: CIImage, _ time: Double, _ opening: Double) -> CIImage
 
 public enum ReelFitting {
     /// How far a clip's aspect ratio may be from the canvas's, as the larger of the two ratios
@@ -200,9 +201,10 @@ enum ReelRender {
             if ReelFitting.cropsToFill(CGSize(width: abs(upright.width), height: abs(upright.height)), canvas: canvas) {
                 subject = await self.subject(of: asset, at: (range.start + range.end).seconds / 2, detect: detectSubjects)
             }
+            // The overlay draws over the opening clip alone.
             instructions.append(ReelInstruction(timeRange: placed, trackID: video.trackID, segment: segment,
                                                 transform: transform, canvas: canvas, subject: subject, fit: fit,
-                                                overlay: overlay))
+                                                overlay: instructions.isEmpty ? overlay : nil))
             used.append(segment)
             placedRanges.append(placed.start.seconds...placed.end.seconds)
             cursor = placed.end
@@ -319,7 +321,7 @@ final class ReelInstruction: NSObject, AVVideoCompositionInstructionProtocol, @u
     func draw(_ frame: CIImage, at time: Double) -> CIImage {
         let black = CIImage(color: .black).cropped(to: CGRect(origin: .zero, size: canvas))
         var image = fit(segment, upright(frame), canvas, subject).composited(over: black)
-        if let overlay { image = overlay(image, time) }
+        if let overlay { image = overlay(image, time, timeRange.duration.seconds) }
         return image.cropped(to: CGRect(origin: .zero, size: canvas))
     }
 }

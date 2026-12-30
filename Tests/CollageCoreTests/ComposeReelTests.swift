@@ -165,6 +165,31 @@ final class ReelWork {
         #expect(try await reel.lettering(at: 4.5).count == 0)
     }
 
+    @Test func theTitleIsGoneBeforeAShortOpeningClipEnds() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 1, bands: [.blue])
+        try await work.clip("b.mov", seconds: 2.5, bands: [.red])
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"}]"#)
+        try work.edit([("A", 0, 1), ("B", 0, 2.5)])
+        let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
+            .run().output)
+
+        // Over the one-second opening clip, then never over the second.
+        #expect(try await reel.lettering(at: 0.3).count > 2_000)
+        for time in [1.05, 1.5, 2.2] { #expect(try await reel.lettering(at: time).count == 0, "\(time)") }
+    }
+
+    @Test func overALongOpeningClipTheTitleHoldsForTwoSecondsThenFadesByTwoAndThreeQuarters() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 4, bands: [.blue])
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"}]"#)
+        try work.edit([("A", 0, 4)])
+        let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
+            .run().output)
+        #expect(try await reel.lettering(at: 1.9).count > 2_000)
+        #expect(try await reel.lettering(at: 2.8).count == 0)
+    }
+
     @Test func aPlanWithoutASubtitleShowsTheTitleAlone() async throws {
         let work = try ReelWork()
         try await work.clip("a.mov", seconds: 1, bands: [.blue])
