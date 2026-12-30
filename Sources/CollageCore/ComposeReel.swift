@@ -131,7 +131,7 @@ struct ReelCommandLine {
     }
 
     func canvas(default fallback: CollageCanvas) throws -> CollageCanvas {
-        try LayoutPlan.choice(options.values["--canvas"], default: fallback, for: "--canvas")
+        try ReelSettings.canvas(options.values["--canvas"], default: fallback, for: "--canvas")
     }
 
     func quality(default fallback: ClipQuality) throws -> ClipQuality {
@@ -192,7 +192,7 @@ public struct ReelRequest: Sendable {
     /// The draft's preview MP4 renders with the same overlay, so it shows the title too.
     public var overlay: ReelOverlay?
 
-    public var pixelSize: PixelSize { reelPixelSize(canvas: edit.canvas, quality: edit.quality) }
+    public var pixelSize: PixelSize { edit.settings.pixelSize }
 
     /// The manifest written beside the reel, named after the whole output file name.
     public var manifest: URL { output.appendingPathExtension("manifest.json") }
@@ -216,7 +216,7 @@ public struct ReelRequest: Sendable {
             throw UsageError("Invalid --edit-from file \(editPath): \(error.message)")
         }
         segments = edit.segments(files: try line.files(for: edit.ids, of: .editFile))
-        overlay = edit.titleOverlay
+        overlay = edit.settings.titleOverlay
     }
 
     /// Renders the reel and writes it with its manifest.
@@ -224,9 +224,8 @@ public struct ReelRequest: Sendable {
         let size = pixelSize
         let outcome = try await ReelRender.render(segments, to: output, size: size, fit: fit,
                                                   detectSubjects: detectSubjects, overlay: overlay)
-        let record = ReelManifest(title: edit.title, subtitle: edit.subtitle, canvas: edit.canvas,
-                                  quality: edit.quality,
-                                  clips: outcome.used.map { ReelManifest.Clip(id: $0.id, start: $0.start, end: $0.end) })
+        let record = ReelManifest(settings: edit.settings,
+                                  clips: outcome.used.map { ReelManifest.Clip(id: $0.id, segment: $0.segment) })
         try record.write(to: manifest)
         return ReelResult(output: output, manifest: manifest, width: size.width, height: size.height,
                           duration: outcome.duration, used: outcome.used.count, notUsed: outcome.notUsed)
