@@ -100,10 +100,35 @@ extension Collage {
     ///
     /// With 1-3 photos every photo is featured; when none is, the first one is. No photos give a
     /// layout holding only the title card. The seed fixes the structure (which sides the ring wraps,
-    /// where the cluster sits, which corners the featured photos tuck at, how the ring is spaced) and
-    /// each print's tilt, reach, size and offset: the same photos and seed always give the same placements.
+    /// which corners the featured photos tuck at, which prints reach deep) and its candidates
+    /// (`layoutCandidates`); the layout is the best-scoring candidate (`score`), the first of those
+    /// scoring equally. The same photos and seed always give the same placements.
     public static func layout(_ photos: [LayoutPhoto], canvas: CGSize, titleCorner: TitleCorner,
                               seed: Int = defaultSeed) -> CollageLayout {
+        var best: (layout: CollageLayout, value: Double)?
+        for candidate in layoutCandidates(photos, canvas: canvas, titleCorner: titleCorner, seed: seed) {
+            let value = score(candidate, canvas: canvas).value
+            if best.map({ value > $0.value }) ?? true { best = (candidate, value) }
+        }
+        return best!.layout
+    }
+
+    /// The `Tuning.candidates` layouts a seed chooses among. They share the seed's structure and differ
+    /// in everything its sub-seeds draw: where the cluster sits within its room and how its photos
+    /// tilt, where the title card is nudged, how the ring is spaced, and each print's tilt, reach, size
+    /// and offset. The first candidate's sub-seed is the seed itself.
+    public static func layoutCandidates(_ photos: [LayoutPhoto], canvas: CGSize, titleCorner: TitleCorner,
+                                        seed: Int = defaultSeed) -> [CollageLayout] {
+        var subSeeds = SeededRandom(seed: seed)
+        return (0..<max(1, Tuning.candidates)).map { k in
+            let stream = k == 0 ? seed : Int(truncatingIfNeeded: subSeeds.next())
+            return arrange(photos, canvas: canvas, titleCorner: titleCorner, seed: seed, stream: stream)
+        }
+    }
+
+    /// One candidate: the structure from `seed`, every seeded amount drawn from `stream`.
+    private static func arrange(_ photos: [LayoutPhoto], canvas: CGSize, titleCorner: TitleCorner,
+                                seed: Int, stream: Int) -> CollageLayout {
         let featured = featuredIndices(photos)
         let small = photos.indices.filter { !featured.contains($0) }
 
@@ -111,7 +136,7 @@ extension Collage {
         let unit = min(canvas.width, canvas.height) / 1600
         let gap = unit * 28
         let bounds = CGRect(origin: .zero, size: canvas).insetBy(dx: gap, dy: gap)
-        var random = SeededRandom(seed: seed)
+        var random = SeededRandom(seed: stream)
         let (printBorder, featuredBorder) = (unit * 22, unit * 12)
         let featuredPhotos = featured.map { photos[$0] }
         let featuredCluster = FeaturedCluster(featuredPhotos, border: featuredBorder)
@@ -259,9 +284,18 @@ extension Collage {
 
     /// The axis-aligned box around a placement's turned frame.
     static func outline(of placement: PhotoPlacement) -> CGRect {
+        // The four corners turned one by one, as `boundingBox` turns them, without building arrays:
+        // the layout asks this for every spot it tries.
         let frame = placement.frame
-        return boundingBox(corners(of: frame), turnedBy: placement.rotation,
-                           about: CGPoint(x: frame.midX, y: frame.midY))
+        let (cx, cy) = (frame.midX, frame.midY)
+        let (cosine, sine) = (cos(placement.rotation), sin(placement.rotation))
+        var (lowX, highX, lowY, highY) = (CGFloat.infinity, -CGFloat.infinity, CGFloat.infinity, -CGFloat.infinity)
+        for (px, py) in [(frame.minX, frame.minY), (frame.maxX, frame.minY), (frame.minX, frame.maxY), (frame.maxX, frame.maxY)] {
+            let x = cx + (px - cx) * cosine - (py - cy) * sine
+            let y = cy + (px - cx) * sine + (py - cy) * cosine
+            (lowX, highX, lowY, highY) = (min(lowX, x), max(highX, x), min(lowY, y), max(highY, y))
+        }
+        return CGRect(x: lowX, y: lowY, width: highX - lowX, height: highY - lowY)
     }
 
     private static func corners(of rect: CGRect) -> [CGPoint] {
@@ -433,10 +467,11 @@ private struct Showing {
     private static func corners(of placement: PhotoPlacement) -> [CGPoint] {
         let frame = placement.frame
         let (c, s) = (cos(placement.rotation), sin(placement.rotation))
-        return [(-1, -1), (1, -1), (1, 1), (-1, 1)].map { (sx: CGFloat, sy: CGFloat) in
-            let (x, y) = (sx * frame.width / 2, sy * frame.height / 2)
-            return CGPoint(x: frame.midX + x * c - y * s, y: frame.midY + x * s + y * c)
-        }
+        let (x, y) = (frame.width / 2, frame.height / 2)
+        return [CGPoint(x: frame.midX - x * c + y * s, y: frame.midY - x * s - y * c),
+                CGPoint(x: frame.midX + x * c + y * s, y: frame.midY + x * s - y * c),
+                CGPoint(x: frame.midX + x * c - y * s, y: frame.midY + x * s + y * c),
+                CGPoint(x: frame.midX - x * c - y * s, y: frame.midY - x * s + y * c)]
     }
 }
 
