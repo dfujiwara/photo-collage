@@ -194,9 +194,15 @@ extension Collage {
         // Faces already on the canvas, which no print placed after them may cover.
         var covered = featured.flatMap { faceBoxes(photos[$0].protected, in: placements[$0]) }
         // What shows of each photo already on the canvas, which no print placed after it may bury.
-        var showing = featured.map { Showing(placements[$0], under: ring.titleCard) }
+        let card = TurnedFrame(ring.titleCard, rotation: 0)
+        func underCard(_ placement: PhotoPlacement) -> Showing {
+            var shown = Showing(placement)
+            shown.cover(card)
+            return shown
+        }
+        var showing = featured.map { underCard(placements[$0]) }
         for (later, index) in featured.enumerated() {
-            for earlier in 0..<later { showing[earlier].cover(placements[index]) }
+            for earlier in 0..<later { showing[earlier].cover(TurnedFrame(placements[index])) }
         }
         let scatter = Scatter(canvas: CGRect(origin: .zero, size: canvas), clearance: gap / 2, titleCard: ring.titleCard,
                               featured: anchors, overlap: overlap(forPrints: small.count),
@@ -216,7 +222,8 @@ extension Collage {
                 guard !covered.contains(where: outline.intersects) else { return nil }
                 let faces = faceBoxes(photos[index].protected, in: candidate)
                 guard !faces.contains(where: { face in laterCells.contains(where: face.intersects) }) else { return nil }
-                guard !showing.contains(where: { $0.buried(by: candidate, outline: outline) }) else { return nil }
+                let turned = TurnedFrame(candidate)
+                guard !showing.contains(where: { $0.buried(by: turned) }) else { return nil }
                 return candidate
             } ?? {
                 // Its own cell, tilted inside it and grown to the floor; smaller only where a print at
@@ -229,12 +236,13 @@ extension Collage {
                 return tries.first { candidate in
                     let outline = Self.outline(of: candidate)
                     return !covered.contains(where: outline.intersects)
-                        && !showing.contains { $0.buried(by: candidate, outline: outline) }
+                        && !showing.contains { $0.buried(by: TurnedFrame(candidate)) }
                 } ?? tries.last!
             }()
             covered += faceBoxes(photos[index].protected, in: placements[index])
-            for below in showing.indices { showing[below].cover(placements[index]) }
-            showing.append(Showing(placements[index], under: ring.titleCard))
+            let turned = TurnedFrame(placements[index])
+            for below in showing.indices { showing[below].cover(turned) }
+            showing.append(underCard(placements[index]))
             prints.append(placements[index])
         }
 
@@ -273,45 +281,18 @@ extension Collage {
     /// with it. Each box is the whole face, even where the crop leaves part of it out, so a face
     /// crossing the crop's edge never counts as clear.
     static func faceBoxes(_ faces: [CGRect], in placement: PhotoPlacement) -> [CGRect] {
-        let crop = placement.crop, image = placement.imageFrame, frame = placement.frame
+        let crop = placement.crop, image = placement.imageFrame, turned = TurnedFrame(placement)
         return faces.map { face in
-            boundingBox(corners(of: face).map { point in
+            turned.outline(of: [CGPoint(x: face.minX, y: face.minY), CGPoint(x: face.maxX, y: face.maxY),
+                                CGPoint(x: face.minX, y: face.maxY), CGPoint(x: face.maxX, y: face.minY)].map { point in
                 CGPoint(x: image.minX + (point.x - crop.minX) / crop.width * image.width,
                         y: image.minY + (point.y - crop.minY) / crop.height * image.height)
-            }, turnedBy: placement.rotation, about: CGPoint(x: frame.midX, y: frame.midY))
+            })
         }
     }
 
     /// The axis-aligned box around a placement's turned frame.
-    static func outline(of placement: PhotoPlacement) -> CGRect {
-        // The four corners turned one by one, as `boundingBox` turns them, without building arrays:
-        // the layout asks this for every spot it tries.
-        let frame = placement.frame
-        let (cx, cy) = (frame.midX, frame.midY)
-        let (cosine, sine) = (cos(placement.rotation), sin(placement.rotation))
-        var (lowX, highX, lowY, highY) = (CGFloat.infinity, -CGFloat.infinity, CGFloat.infinity, -CGFloat.infinity)
-        for (px, py) in [(frame.minX, frame.minY), (frame.maxX, frame.minY), (frame.minX, frame.maxY), (frame.maxX, frame.maxY)] {
-            let x = cx + (px - cx) * cosine - (py - cy) * sine
-            let y = cy + (px - cx) * sine + (py - cy) * cosine
-            (lowX, highX, lowY, highY) = (min(lowX, x), max(highX, x), min(lowY, y), max(highY, y))
-        }
-        return CGRect(x: lowX, y: lowY, width: highX - lowX, height: highY - lowY)
-    }
-
-    private static func corners(of rect: CGRect) -> [CGPoint] {
-        [CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.minY),
-         CGPoint(x: rect.minX, y: rect.maxY), CGPoint(x: rect.maxX, y: rect.maxY)]
-    }
-
-    private static func boundingBox(_ points: [CGPoint], turnedBy angle: CGFloat, about centre: CGPoint) -> CGRect {
-        let (cosine, sine) = (cos(angle), sin(angle))
-        let turned = points.map { p in
-            CGPoint(x: centre.x + (p.x - centre.x) * cosine - (p.y - centre.y) * sine,
-                    y: centre.y + (p.x - centre.x) * sine + (p.y - centre.y) * cosine)
-        }
-        let xs = turned.map(\.x), ys = turned.map(\.y)
-        return CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
-    }
+    static func outline(of placement: PhotoPlacement) -> CGRect { TurnedFrame(placement).outline }
 
     /// How much each print grows past its cell, as a fraction of the cell: the more prints share the
     /// ring, the smaller their cells and the more they overlap each other.
@@ -360,119 +341,6 @@ extension Collage {
     }
 
     private static func faceUnion(_ faces: [CGRect]) -> CGRect { faces.reduce(CGRect.null) { $0.union($1) } }
-}
-
-/// What shows of one placed photo: a lattice of points over its turned frame, each marked once a
-/// photo drawn above it, or the title card, covers it. The share of points left uncovered stands
-/// for the share of the photo's area left visible.
-private struct Showing {
-    /// Points across each side of the frame: fine enough that the share is within about a percent.
-    private static let lattice = 40
-    private let placement: PhotoPlacement
-    private let outline: CGRect
-    /// Row by row: point `i * lattice + j` is the centre of the lattice cell `i` across and `j` up.
-    private let points: [CGPoint]
-    private var hidden: [Bool]
-    private var hiddenCount = 0
-
-    init(_ placement: PhotoPlacement, under card: CGRect) {
-        let frame = placement.frame, n = Self.lattice
-        let (c, s) = (cos(placement.rotation), sin(placement.rotation))
-        self.placement = placement
-        outline = Collage.outline(of: placement)
-        // Plain loops, as in `newlyHidden`: this runs for every photo placed.
-        var points: [CGPoint] = []
-        points.reserveCapacity(n * n)
-        var i = 0
-        while i < n {
-            let x = (CGFloat(i) + 0.5) / CGFloat(n) * frame.width - frame.width / 2
-            var j = 0
-            while j < n {
-                let y = (CGFloat(j) + 0.5) / CGFloat(n) * frame.height - frame.height / 2
-                points.append(CGPoint(x: frame.midX + x * c - y * s, y: frame.midY + x * s + y * c))
-                j += 1
-            }
-            i += 1
-        }
-        self.points = points
-        hidden = Array(repeating: false, count: n * n)
-        if outline.intersects(card) {
-            var k = 0
-            while k < n * n {
-                if card.contains(points[k]) { hide(k) }
-                k += 1
-            }
-        }
-    }
-
-    /// Marks the points this placement, drawn above, covers.
-    mutating func cover(_ above: PhotoPlacement) {
-        for k in newlyHidden(by: above, outline: Collage.outline(of: above)) { hide(k) }
-    }
-
-    /// Whether `above`, whose turned frame lies in `outline`, drawn above, would hide more of the
-    /// photo and leave less than `Tuning.visibleShare` of it showing.
-    func buried(by above: PhotoPlacement, outline other: CGRect) -> Bool {
-        let most = (1 - Collage.Tuning.visibleShare) * CGFloat(points.count)
-        let more = newlyHidden(by: above, outline: other).count
-        return more > 0 && CGFloat(hiddenCount + more) > most
-    }
-
-    private mutating func hide(_ k: Int) {
-        hidden[k] = true
-        hiddenCount += 1
-    }
-
-    /// The points not yet hidden that lie inside `above`'s turned frame. Only the lattice cells under
-    /// the box round that frame, seen from this photo's own turned axes, are tried.
-    private func newlyHidden(by above: PhotoPlacement, outline other: CGRect) -> [Int] {
-        guard outline.intersects(other) else { return [] }
-        let n = Self.lattice
-        let (frame, angle) = (placement.frame, placement.rotation)
-        let (c, s) = (cos(angle), sin(angle))
-        // Its corners on this photo's lattice, in cells from the frame's bottom-left corner. The loops
-        // below avoid generic sequences: they run for every spot tried, and unoptimised builds (the
-        // tests) are slow through them.
-        var (lowX, highX, lowY, highY) = (CGFloat.infinity, -CGFloat.infinity, CGFloat.infinity, -CGFloat.infinity)
-        for p in Self.corners(of: above) {
-            let (dx, dy) = (p.x - frame.midX, p.y - frame.midY)
-            let x = (dx * c + dy * s + frame.width / 2) / frame.width * CGFloat(n)
-            let y = (-dx * s + dy * c + frame.height / 2) / frame.height * CGFloat(n)
-            (lowX, highX, lowY, highY) = (min(lowX, x), max(highX, x), min(lowY, y), max(highY, y))
-        }
-        let firstI = max(0, Int((lowX - 0.5).rounded(.up))), lastI = min(n - 1, Int((highX - 0.5).rounded(.down)))
-        let firstJ = max(0, Int((lowY - 0.5).rounded(.up))), lastJ = min(n - 1, Int((highY - 0.5).rounded(.down)))
-        guard firstI <= lastI, firstJ <= lastJ else { return [] }
-        let aboveFrame = above.frame
-        let (ac, as_) = (cos(above.rotation), sin(above.rotation))
-        let (halfWidth, halfHeight) = (aboveFrame.width / 2, aboveFrame.height / 2)
-        var found: [Int] = []
-        var i = firstI
-        while i <= lastI {
-            var j = firstJ
-            while j <= lastJ {
-                let k = i * n + j
-                if !hidden[k] {
-                    let dx = points[k].x - aboveFrame.midX, dy = points[k].y - aboveFrame.midY
-                    if abs(dx * ac + dy * as_) <= halfWidth && abs(-dx * as_ + dy * ac) <= halfHeight { found.append(k) }
-                }
-                j += 1
-            }
-            i += 1
-        }
-        return found
-    }
-
-    /// A placement's four corners on the canvas, turned with it.
-    private static func corners(of placement: PhotoPlacement) -> [CGPoint] {
-        let frame = placement.frame
-        let (c, s) = (cos(placement.rotation), sin(placement.rotation))
-        let (x, y) = (frame.width / 2, frame.height / 2)
-        return [CGPoint(x: frame.midX - x * c + y * s, y: frame.midY - x * s - y * c),
-                CGPoint(x: frame.midX + x * c + y * s, y: frame.midY + x * s - y * c),
-                CGPoint(x: frame.midX + x * c - y * s, y: frame.midY + x * s + y * c),
-                CGPoint(x: frame.midX - x * c - y * s, y: frame.midY - x * s + y * c)]
-    }
 }
 
 /// Arrangements of the featured photos in the cluster area, the preferred first. Each frame has its
@@ -841,8 +709,7 @@ private struct Scatter {
     /// The frame of this size and tilt nearest `centre` whose rotated outline stays inside the
     /// canvas and clear of the title card, or nil when there is none nearby.
     private func fit(_ size: CGSize, around centre: CGPoint, rotation: CGFloat) -> CGRect? {
-        let reach = CGSize(width: size.width * abs(cos(rotation)) + size.height * abs(sin(rotation)),
-                           height: size.width * abs(sin(rotation)) + size.height * abs(cos(rotation)))
+        let reach = TurnedFrame(CGRect(origin: .zero, size: size), rotation: rotation).outline.size
         let room = canvas.insetBy(dx: clearance, dy: clearance)
         guard reach.width <= room.width, reach.height <= room.height else { return nil }
         func clamp(_ middle: CGPoint) -> CGPoint {

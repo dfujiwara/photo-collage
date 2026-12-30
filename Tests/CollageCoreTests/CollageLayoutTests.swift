@@ -491,6 +491,11 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
             for (kind, input) in inputs {
                 for (corner, seed) in samples(count, featured, Int(canvas.width), kind.count) {
                     let layout = Collage.layout(input, canvas: canvas, titleCorner: corner, seed: seed)
+                    // The layout measures what shows exactly as its score does, so the score's most
+                    // hidden photo never falls short of the share, not even by a rounding error.
+                    let scored = Collage.score(layout, canvas: canvas).leastVisible
+                    #expect(scored >= Double(least) - 1e-9,
+                            "least visible \(scored) scored, \(count) photos, \(kind), featured \(featured), seed \(seed), \(corner)")
                     for (index, placement) in layout.photos.enumerated() {
                         let share = visibleShare(placement, in: layout)
                         #expect(share >= least - 0.01,
