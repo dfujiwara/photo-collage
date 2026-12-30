@@ -3,8 +3,10 @@ import CoreImage
 import Foundation
 
 /// The reel's opening title: the title and subtitle in the collage title card's lettering, light with
-/// a soft shadow so it reads over any clip, in the lower part of the frame over the first clip.
-/// It holds for two seconds, then fades out, and is always gone before the first clip ends.
+/// a soft shadow, in the lower part of the frame over the first clip. A soft dark band behind it,
+/// strongest at the lettering and fading to nothing above and below, keeps it readable over bright
+/// clips such as snow, sand or sky. Title and band hold for two seconds, then fade out together, and
+/// are always gone before the first clip ends.
 public enum ReelTitle {
     /// Seconds into the reel the title starts to fade, over an opening clip at least `fadeEnd` long.
     public static let fadeStart = 2.0
@@ -45,6 +47,19 @@ public enum ReelTitle {
         return CGRect(x: (canvas.width - size.width) / 2, y: canvas.height * 0.22 - size.height / 2,
                       width: size.width, height: size.height)
     }
+
+    /// The band behind the lettering: the full width of the frame, from `bandReach` lettering boxes
+    /// below the box to as far above it, black at `bandStrength` across the box and easing to clear at its ends.
+    static func band(in canvas: CGSize) -> (bottom: CGFloat, top: CGFloat) {
+        let box = box(in: canvas)
+        return (box.minY - box.height * bandReach, box.maxY + box.height * bandReach)
+    }
+
+    /// How far the band reaches past the lettering box, in box heights, so its edges are too gradual to see.
+    static let bandReach: CGFloat = 0.9
+    /// How dark the band is behind the lettering: enough to set white strokes apart from a white clip,
+    /// light enough that it reads as shade over the video rather than a box on it.
+    static let bandStrength: CGFloat = 0.5
 }
 
 /// The title's lettering drawn once per frame size, on a transparent canvas, and kept for every frame.
@@ -71,10 +86,32 @@ private final class LetteringImages: @unchecked Sendable {
               let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                       space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        drawBand(on: canvas, context: context)
         let short = min(canvas.width, canvas.height)
         context.setShadow(offset: CGSize(width: 0, height: -short * 0.003), blur: short * 0.015,
                           color: CGColor(gray: 0, alpha: 0.65))
         lettering.draw(in: ReelTitle.box(in: canvas), context: context)
         return context.makeImage().map { CIImage(cgImage: $0) }
+    }
+
+    private func drawBand(on canvas: CGSize, context: CGContext) {
+        let box = ReelTitle.box(in: canvas), band = ReelTitle.band(in: canvas)
+        let span = band.top - band.bottom
+        guard span > 0 else { return }
+        // Eased in and out (smoothstep) between clear at the band's ends and full shade at the box's,
+        // so neither end of the ramp shows as a line.
+        let below = (box.minY - band.bottom) / span, above = (band.top - box.maxY) / span
+        let steps = 12
+        var locations: [CGFloat] = [], colors: [CGColor] = []
+        func stop(_ location: CGFloat, _ share: CGFloat) {
+            locations.append(location)
+            colors.append(CGColor(gray: 0, alpha: ReelTitle.bandStrength * share * share * (3 - 2 * share)))
+        }
+        for step in 0...steps { let t = CGFloat(step) / CGFloat(steps); stop(below * t, t) }
+        for step in 0...steps { let t = CGFloat(step) / CGFloat(steps); stop(1 - above + above * t, 1 - t) }
+        guard let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
+                                        colors: colors as CFArray, locations: locations) else { return }
+        context.drawLinearGradient(gradient, start: CGPoint(x: 0, y: band.bottom), end: CGPoint(x: 0, y: band.top),
+                                   options: [])
     }
 }
