@@ -234,8 +234,9 @@ final class ReelWork {
         // A tall clip on a landscape canvas: whole in the middle, its enlarged copy at the sides.
         try await work.clip("b.mov", width: 160, height: 480, seconds: 1, bands: [.red, .green, .blue])
         try work.write("tall.json", #"[{"id":"A","path":"b.mov"}]"#)
+        try work.edit([("A", 0, 1)], canvas: "landscape", name: "landscape.json")
         let landscape = ReelReader(try await work.request(
-            "--output l.mp4 --edit-from edit.json --inputs tall.json --canvas landscape").run().output)
+            "--output l.mp4 --edit-from landscape.json --inputs tall.json").run().output)
         #expect(try await landscape.color(at: 0.5, x: 0.45, y: 0.5).matches(.red))
         #expect(try await landscape.color(at: 0.5, x: 0.55, y: 0.5).matches(.blue))
         for (x, color) in [(0.05, RGB.red), (0.95, RGB.blue)] {
@@ -243,14 +244,12 @@ final class ReelWork {
         }
     }
 
-    @Test func qualityAndCanvasOptionsOverrideTheEditFile() async throws {
+    @Test func theFinalReelTakesItsCanvasAndQualityFromTheEditFile() async throws {
         let work = try ReelWork()
         try await work.clip("a.mov", seconds: 0.5, bands: [.red])
         try work.write("clips.json", #"[{"id":"A","path":"a.mov"}]"#)
-        try work.edit([("A", 0, 0.5)], canvas: "landscape", quality: 1080)
-        let request = try work.request("--output r.mp4 --edit-from edit.json --inputs clips.json --canvas square --quality 2160")
-        #expect(request.edit.canvas == .square && request.edit.quality == .uhd2160)
-        let result = try await request.run()
+        try work.edit([("A", 0, 0.5)], canvas: "square", quality: 2160)
+        let result = try await work.request("--output r.mp4 --edit-from edit.json --inputs clips.json").run()
         #expect(result.width == 2160 && result.height == 2160)
         #expect(try await ReelReader(result.output).size() == CGSize(width: 2160, height: 2160))
         #expect(try ReelManifest.read(from: result.manifest).quality == .uhd2160)
@@ -321,10 +320,12 @@ final class ReelWork {
         ("--output reel.mp4 --edit-from edit.json --inputs missing.json", "Could not read the --inputs file missing.json."),
         ("--output reel.mp4 --edit-from edit.json --inputs edit.json",
          "Invalid --inputs file edit.json: " + (CollageError.notAnInputList.errorDescription ?? "")),
-        ("--output reel.mp4 --edit-from edit.json --inputs clips.json --canvas round",
-         "--canvas must be one of: landscape, portrait, square."),
-        ("--output reel.mp4 --edit-from edit.json --inputs clips.json --quality 4k",
-         "--quality must be one of: 1080, 2160."),
+        ("--output reel.mp4 --edit-from edit.json --inputs clips.json --canvas square",
+         "--canvas is for a --draft; the final reel is rendered exactly as the edit file says. "
+            + "Set the canvas in the plan and draft again."),
+        ("--output reel.mp4 --edit-from edit.json --inputs clips.json --quality 2160",
+         "--quality is for a --draft; the final reel is rendered exactly as the edit file says. "
+            + "Set the quality in the plan and draft again."),
     ])
     func rejectsInvalidCommandLines(line: String, expected: String) throws {
         let work = try ReelWork()

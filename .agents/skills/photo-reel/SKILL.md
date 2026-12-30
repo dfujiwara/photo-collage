@@ -169,6 +169,8 @@ jq --slurpfile doc "$WORK/draft.mp4.edit.json" '[.[] | select(.path and (.id | I
 ./scripts/compose-reel --output "$WORK/reel.mp4" --edit-from "$WORK/draft.mp4.edit.json" --inputs "$WORK/inputs.json"
 ```
 
+Don't pass `--canvas` or `--quality` here: the final run takes them from the edit file and rejects both with exit 2. To change either, change `plan.json` and draft again (re-exporting the clips for a new quality).
+
 This renders the edit file's segments exactly as written, with no new scoring: hard cuts at 30 fps, an SDR H.264 MP4 at the canvas and quality, each clip's own sound fading at every cut, and the title and subtitle over the opening clip. It writes `$WORK/reel.mp4.manifest.json` beside the reel, recording the Photos IDs, the segments, the order, the canvas, the quality and the title.
 
 It prints `{"status","output","manifest","width","height","duration","used","notUsed"}`. If `notUsed` is not empty (`unreadable` or `segment_out_of_range`), the command exits 4 after writing the reel without those clips. That is not a failure to retry: report them in step 11.

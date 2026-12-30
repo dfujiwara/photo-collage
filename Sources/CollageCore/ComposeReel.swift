@@ -10,7 +10,7 @@ public enum ReelInvocation {
     public static let usage = """
         Usage: compose-reel --draft --output <draft.mp4> --plan <plan.json> --inputs <clips.json>
                             [--duration <seconds>] [options]
-               compose-reel --output <reel.mp4> --edit-from <draft.mp4.edit.json> --inputs <clips.json> [options]
+               compose-reel --output <reel.mp4> --edit-from <draft.mp4.edit.json> --inputs <clips.json>
 
         A --draft chooses which seconds of each of the plan's clips to play and writes them as an edit file
         beside the output, named after the whole output file: draft.mp4 gets draft.mp4.edit.json. The
@@ -28,7 +28,8 @@ public enum ReelInvocation {
 
         The final run renders the clips an edit file names, in its order, into one reel: hard cuts at
         30 fps, as an SDR H.264 MP4, with each clip's own sound fading in and out at every cut. It scores
-        nothing: it plays the edit file's segments as written. Writes a manifest beside it, named after
+        nothing: it plays the edit file's segments as written, at its canvas and quality, so it takes no
+        --canvas or --quality; to change them, set them in the plan and draft again. Writes a manifest beside it, named after
         the whole output file: reel.mp4 gets reel.mp4.manifest.json.
 
         The edit file is a JSON object:
@@ -55,8 +56,8 @@ public enum ReelInvocation {
                                               ([{id, path} | {id, error}]), or an array of
                                               {"file": "...", "photoID": "..."}. Its files must be for
                                               exactly the plan's or edit file's clip IDs
-          --canvas portrait|landscape|square  overrides the plan's or edit file's canvas
-          --quality 1080|2160                 overrides the plan's or edit file's quality
+          --canvas portrait|landscape|square  a --draft's canvas, overriding the plan's
+          --quality 1080|2160                 a --draft's quality, overriding the plan's
 
         Prints a JSON result once the reel is written: {status, output, manifest, width, height,
         duration, used, notUsed}. duration is in seconds; notUsed lists the clips left out, each as
@@ -168,7 +169,7 @@ struct ReelCommandLine {
 /// `compose-reel`: which clips to play, which seconds of each, and where to write the reel.
 public struct ReelRequest: Sendable {
     public var output: URL
-    /// The edit file as read, with any --canvas and --quality applied.
+    /// The edit file as read: the final reel is rendered exactly as it says.
     public var edit: ReelEdit
     /// The edit file's clips in order, each with its file.
     public var segments: [ReelSegment]
@@ -191,6 +192,10 @@ public struct ReelRequest: Sendable {
             throw UsageError("\(option) is for a --draft. Render the final reel from the draft's edit file "
                              + "with --edit-from.")
         }
+        for (option, field) in [("--canvas", "canvas"), ("--quality", "quality")] where line.options.values[option] != nil {
+            throw UsageError("\(option) is for a --draft; the final reel is rendered exactly as the edit file says. "
+                             + "Set the \(field) in the plan and draft again.")
+        }
         guard let editPath = line.options.values["--edit-from"], let editData = try line.contents("--edit-from") else {
             throw UsageError("Give an --edit-from file and the --inputs list of files for its clips.")
         }
@@ -199,8 +204,6 @@ public struct ReelRequest: Sendable {
         } catch let error as UsageError {
             throw UsageError("Invalid --edit-from file \(editPath): \(error.message)")
         }
-        edit.canvas = try line.canvas(default: edit.canvas)
-        edit.quality = try line.quality(default: edit.quality)
         let files = try line.files(for: edit.ids, missing: "Give an --edit-from file and the --inputs list of files for its clips.",
                                    document: "the edit file \(editPath)", documentShort: "the edit file")
         segments = edit.clips.map { ReelSegment(id: $0.id, file: files[$0.id]!, start: $0.start, end: $0.end) }

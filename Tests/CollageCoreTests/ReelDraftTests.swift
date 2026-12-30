@@ -223,6 +223,8 @@ private func readEdit(_ url: URL) throws -> ReelEdit {
          "--duration must be the reel's length in seconds, such as 45."),
         ("--draft --output d.mp4 --plan plan.json --inputs clips.json --canvas round",
          "--canvas must be one of: landscape, portrait, square."),
+        ("--draft --output d.mp4 --plan plan.json --inputs clips.json --quality 4k",
+         "--quality must be one of: 1080, 2160."),
         ("--draft --output d.mp4 --plan plan.json a.mov",
          "compose-reel takes its clips from --plan and --inputs, not as arguments: a.mov."),
         ("--draft --output d.mp4 --plan missing.json --inputs clips.json", "Could not read the --plan file missing.json."),
