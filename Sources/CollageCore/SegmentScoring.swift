@@ -46,6 +46,11 @@ public enum VisionSegmentScorer {
     // Each part is 0...1, so the score is too. The parts multiply rather than add: a blurred frame
     // stays poor however steady it is or whoever is in it, and a missing face or a shake takes the
     // same share off every frame.
+    //
+    // These settings were checked on a real reel on 2026-12-31 (#52): 13 clips across a year,
+    // mostly iPhone videos with movement plus Live Photos, all kept and judged fine when watched,
+    // so they stay as they are. One long clip leaned to a steady stretch with the person half out
+    // of frame; if that recurs across reels, raise faceWeight first.
 
     /// The sharpness scale: the Laplacian variance at which sharpness is one half. Sharpness is
     /// `variance / (variance + sharpnessScale)`, so it rises steeply through soft frames and levels
