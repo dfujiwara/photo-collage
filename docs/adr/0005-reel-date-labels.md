@@ -27,6 +27,13 @@ Reels that play in date order across more than one day get a **date label**: a s
 
 The thresholds (31 days, 8 s, 1.75 s, the size) are starting values. The size is very small: 1.08% of the short edge, an 11.7 pt font at 1080 with capitals about 8 px tall, and is to be checked on real multi-day and year reels before it is called settled.
 
+**Checked on a real year reel (December 2026, [#59](https://github.com/dfujiwara/photo-collage/issues/59)).** A 45 s portrait reel of 14 clips from one year was watched and found to work, so the starting values stay. It got three month labels (February, May, September). Two things to look at first if the labels feel too sparse or too brief:
+
+- With clips of about 3 s, the 8 s gap holds back most months in a year reel. Seven months went unlabelled, and December missed by about 0.1 s. A shorter gap for month labels would show more of them.
+- Over a Live Photo segment under 2 s, a label shrinks in proportion and is on screen for less than 1.75 s.
+
+A multi-day reel, such as a trip, hasn't been checked on its own yet.
+
 ## 03 Privacy boundary
 
 Date labels keep the boundary of ADRs 0003 and 0004. Their text is only a date or a month, formatted by `compose-reel` from the capture dates `photos search` already prints. The agent copies those dates and never writes label text, so a label can't carry a place, a name or anything read from the clips. The agent sees labels only on the storyboard, which it already views; the preview MP4 and the final reel stay file paths only.
