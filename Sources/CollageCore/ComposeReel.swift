@@ -65,7 +65,7 @@ public enum ReelInvocation {
         duration, used, notUsed}. duration is in seconds; notUsed lists the clips left out, each as
         {id, reason, message}, with reason unreadable or segment_out_of_range.
 
-        A draft prints {status, edit, storyboard, preview, duration, target, shortfall, used, notUsed}:
+        A draft prints {status, edit, storyboard, previewMP4, duration, target, shortfall, used, notUsed}:
         duration is the edit file's length and shortfall how many seconds short of --duration it is. notUsed lists the plan's
         clips left out, with reason unreadable, segment_out_of_range (a plan's end past the clip),
         too_short, no_usable_segment or no_room (more clips than --duration holds at 2 s each).
@@ -185,7 +185,7 @@ public struct ReelRequest: Sendable {
     /// Finds the subject a clip's crop aims at; on-device Vision unless replaced.
     public var detectSubjects: SubjectDetector = { VisionSubjects.detect(in: $0) }
     /// Draws over each finished frame: the edit file's title over the opening seconds, unless replaced.
-    /// The draft's preview renders with the same overlay, so it shows the title too.
+    /// The draft's preview MP4 renders with the same overlay, so it shows the title too.
     public var overlay: ReelOverlay?
 
     public var pixelSize: PixelSize { reelPixelSize(canvas: edit.canvas, quality: edit.quality) }

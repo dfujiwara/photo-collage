@@ -38,7 +38,7 @@ public struct ReelPlan: Equatable, Sendable {
 public struct ReelDraftRequest: Sendable {
     public static let defaultDuration = 45.0
     /// The long edge of the preview MP4, in pixels, whatever the quality.
-    public static let previewLongEdge = 640
+    public static let previewMP4LongEdge = 640
 
     /// The draft's output path: the preview MP4. The edit file is written beside it, named after the
     /// whole file name.
@@ -51,12 +51,12 @@ public struct ReelDraftRequest: Sendable {
     public var duration: Double
     /// Scores the moments of each clip whose segment the plan leaves to the draft.
     public var scoreSegments: SegmentScorer = { await VisionSegmentScorer.score($0, length: $1) }
-    /// Finds the subject a clip's crop aims at in the preview; on-device Vision unless replaced.
+    /// Finds the subject a clip's crop aims at in the preview MP4; on-device Vision unless replaced.
     public var detectSubjects: SubjectDetector = { VisionSubjects.detect(in: $0) }
 
-    /// The preview MP4's dimensions: the canvas's shape, `previewLongEdge` pixels on the long edge.
-    public var previewSize: PixelSize {
-        reelPixelSize(canvas: plan.canvas, quality: plan.quality).scaled(toLongEdge: Self.previewLongEdge)
+    /// The preview MP4's dimensions: the canvas's shape, `previewMP4LongEdge` pixels on the long edge.
+    public var previewMP4Size: PixelSize {
+        reelPixelSize(canvas: plan.canvas, quality: plan.quality).scaled(toLongEdge: Self.previewMP4LongEdge)
     }
 
     /// The edit file beside the output: draft.mp4 gets draft.mp4.edit.json.
@@ -132,18 +132,18 @@ public struct ReelDraftRequest: Sendable {
         } catch {
             throw CollageError.cannotWrite(edit.path)
         }
-        // The preview renders the way the final reel will: the same fit, subjects and title.
+        // The preview MP4 renders the way the final reel will: the same fit, subjects and title.
         let segments = record.clips.map { ReelSegment(id: $0.id, file: files[$0.id]!, start: $0.start, end: $0.end) }
-        let outcome = try await ReelRender.render(segments, to: output, size: previewSize,
+        let outcome = try await ReelRender.render(segments, to: output, size: previewMP4Size,
                                                   detectSubjects: detectSubjects,
                                                   overlay: ReelTitle.overlay(title: record.title,
                                                                              subtitle: record.subtitle))
-        // The storyboard's frames come from the preview, so the agent sees them as the reel shows them.
+        // The storyboard's frames come from the preview MP4, so the agent sees them as the reel shows them.
         try await ReelStoryboard.write(from: output, rows: zip(outcome.used, outcome.placed).map {
             ReelStoryboard.Row(start: $0.start, end: $0.end, placed: $1)
-        }, frameSize: previewSize, to: storyboard)
+        }, frameSize: previewMP4Size, to: storyboard)
         let total = choice.clips.reduce(0) { $0 + $1.duration }
-        return ReelDraftResult(edit: edit, storyboard: storyboard, preview: output, duration: total,
+        return ReelDraftResult(edit: edit, storyboard: storyboard, previewMP4: output, duration: total,
                                target: duration, used: choice.clips.count, notUsed: notUsed)
     }
 
@@ -162,7 +162,7 @@ public struct ReelDraftResult: Equatable {
     /// The storyboard JPEG: a row per clip of the first, middle and last frames of its segment, for the agent.
     public let storyboard: URL
     /// The low-resolution preview MP4 of the reel the edit file describes, for the user to watch.
-    public let preview: URL
+    public let previewMP4: URL
     /// The length of the reel the edit file describes, in seconds.
     public let duration: Double
     /// The --duration asked for.
@@ -172,25 +172,25 @@ public struct ReelDraftResult: Equatable {
     /// The plan's clips left out, with reasons.
     public let notUsed: [ReelClipFailure]
 
-    /// How many seconds short of the target the reel is, when there is not enough usable footage.
+    /// How many seconds short of the target the reel is, when the usable clips run short.
     public var shortfall: Double { max(0, ((target - duration) * 1000).rounded() / 1000) }
 
-    /// `{status, edit, storyboard, preview, duration, target, shortfall, used, notUsed}`.
+    /// `{status, edit, storyboard, previewMP4, duration, target, shortfall, used, notUsed}`.
     public func json() throws -> String {
         struct Result: Encodable {
             let status = "ok"
             let edit: String
             let storyboard: String
-            let preview: String
+            let previewMP4: String
             let duration: Double
             let target: Double
             let shortfall: Double
             let used: Int
             let notUsed: [ReelClipFailure]
 
-            enum CodingKeys: CodingKey { case status, edit, storyboard, preview, duration, target, shortfall, used, notUsed }
+            enum CodingKeys: CodingKey { case status, edit, storyboard, previewMP4, duration, target, shortfall, used, notUsed }
         }
-        return try JSONOutput.string(Result(edit: edit.path, storyboard: storyboard.path, preview: preview.path, duration: (duration * 1000).rounded() / 1000,
+        return try JSONOutput.string(Result(edit: edit.path, storyboard: storyboard.path, previewMP4: previewMP4.path, duration: (duration * 1000).rounded() / 1000,
                                             target: target, shortfall: shortfall, used: used, notUsed: notUsed))
     }
 
@@ -239,7 +239,7 @@ extension ReelClipFailure {
 enum ReelSegmentChoice {
     /// A clip's share of the reel is at least this long, or the whole clip when it is shorter...
     static let shortestShare = 2.0
-    /// ...and grows up to this long when footage runs short. It never exceeds the clip itself.
+    /// ...and grows up to this long when the clips run short. It never exceeds the clip itself.
     static let longestShare = 5.0
     /// Clips shorter than this, in seconds, are left out.
     static let shortestClip = 1.0
@@ -310,7 +310,7 @@ enum ReelSegmentChoice {
     }
 
     /// Shares of `total` seconds in proportion to each clip's weight, each between the shortest and
-    /// longest share and never longer than its clip. With too little footage every clip gets as much
+    /// longest share and never longer than its clip. When the clips run short every clip gets as much
     /// as it can, and the shares fall short of `total`. `choose` leaves out clips until every share
     /// can be at least the shortest.
     static func divide(_ total: Double, among clips: [(weight: Double, length: Double)]) -> [Double] {

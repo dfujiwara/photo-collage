@@ -111,7 +111,7 @@ private func readEdit(_ url: URL) throws -> ReelEdit {
         #expect(abs(result.duration - 9) < 0.01)
     }
 
-    @Test func shortFootageStretchesSharesToAboutFiveSecondsButNeverPastAClipAndThenTheReelIsShorter() async throws {
+    @Test func shortClipsStretchSharesToAboutFiveSecondsButNeverPastAClipAndThenTheReelIsShorter() async throws {
         let work = try ReelWork()
         // Two Live Photo-length clips and one longer video.
         try await work.clip("a.mov", seconds: 3, bands: [.red], tone: false)
@@ -299,8 +299,8 @@ private func readEdit(_ url: URL) throws -> ReelEdit {
         let result = try await work.draft("--draft --output draft.mp4 --plan plan.json --inputs clips.json --duration 5",
                                           scores: ["a.mov": everywhere(0.5)]).run()
 
-        #expect(result.preview == work.file("draft.mp4"))
-        let preview = ReelReader(result.preview)
+        #expect(result.previewMP4 == work.file("draft.mp4"))
+        let preview = ReelReader(result.previewMP4)
         // Portrait, small whatever the quality: 640 pixels on the long edge.
         #expect(try await preview.size() == CGSize(width: 360, height: 640))
         #expect(abs(try await preview.duration - result.duration) < 0.1 && abs(result.duration - 5) < 0.01)
@@ -308,7 +308,7 @@ private func readEdit(_ url: URL) throws -> ReelEdit {
         #expect(try await preview.color(at: 1, y: 0.1).matches(.blue))
         #expect(try await preview.color(at: 4, y: 0.1).matches(.red))
         let json = try result.json()
-        #expect(json.contains(#""preview":"\#(work.file("draft.mp4").path)""#), "\(json)")
+        #expect(json.contains(#""previewMP4":"\#(work.file("draft.mp4").path)""#), "\(json)")
     }
 
     @Test func aDraftsStoryboardHasARowPerClipOfTheFirstMiddleAndLastFramesOfItsSegmentAndItsTimeRange() async throws {
@@ -353,7 +353,7 @@ private func readEdit(_ url: URL) throws -> ReelEdit {
 
     @Test func helpDescribesTheDraft() {
         for text in ["--draft", "--plan <plan.json>", "--duration <seconds>", "edit.json", "too_short", "no_usable_segment", "no_room",
-                     "shortfall", "draft.mp4.storyboard.jpg", "preview MP4", "{status, edit, storyboard, preview,"] {
+                     "shortfall", "draft.mp4.storyboard.jpg", "preview MP4", "{status, edit, storyboard, previewMP4,"] {
             #expect(ReelInvocation.usage.contains(text), "\(text)")
         }
     }

@@ -12,7 +12,7 @@ A **clip** is a video or the motion part of a Live Photo. A clip's **segment** i
 Tell the user this before the first preview:
 
 - **Previews and the storyboard go to the model.** You look at one small frame (512 px) from the middle of each clip to choose clips, and at a low-resolution storyboard of each draft to check its segments. Viewing them sends them to the AI service, so they may leave the Mac. Running locally doesn't make the AI local.
-- **Clips, the preview MP4 and the final reel never go to the model.** Treat exported clips, the draft's preview MP4, the final reel and its manifest as file paths only. Don't open, view, play, attach, upload or publish them. The user watches the preview and the reel on their Mac.
+- **Clips, the preview MP4 and the final reel never go to the model.** Treat exported clips, the draft's preview MP4, the final reel and its manifest as file paths only. Don't open, view, play, attach, upload or publish them. The user watches the preview MP4 and the reel on their Mac.
 - **The title carries no private details.** It is written from the dates and general themes only (step 7).
 - Keep every file in one working folder for this run: `WORK=~/Movies/Reels/<YYYY-MM-DD>-<short-slug>` (for example `~/Movies/Reels/2026-12-28-winter-break`), dated today. Make it with `mkdir -p`, and if the name is already taken, add `-2`, `-3` and so on. Previews go in `$WORK/previews` and exported clips in `$WORK/clips`. Read the `albums`, `search` and `metadata` output directly instead of saving it to files. Only the working files named in these steps are written to `$WORK`. Step 10 deletes everything except the reel and its manifest once the reel is written. Pass absolute paths.
 
@@ -129,7 +129,7 @@ Write `$WORK/plan.json` with your file tool (not a shell command, since it holds
 ```
 
 - **clips:** every clip that exported in step 6, in flow order, each once. Leave out `start` and `end`: the draft chooses each segment.
-- **title:** a short title from the dates plus themes you saw in the previews, for example "Snow Days & Sledding" or "A Summer of Lakes". Use only dates and general themes. Never use names, places, schools, teams or any text read from the footage (signs, shirts, cakes, documents).
+- **title:** a short title from the dates plus themes you saw in the previews, for example "Snow Days & Sledding" or "A Summer of Lakes". Use only dates and general themes. Never use names, places, schools, teams or any text read from the clips (signs, shirts, cakes, documents).
 - **subtitle:** the date range, for example "December 20–28, 2026" or "October 10–11, 2026".
 - **canvas** and **quality:** from step 1. The quality must be the one the clips were exported at.
 
@@ -140,11 +140,11 @@ jq --slurpfile doc "$WORK/plan.json" '[.[] | select(.path and (.id | IN($doc[0].
 ./scripts/compose-reel --draft --output "$WORK/draft.mp4" --plan "$WORK/plan.json" --inputs "$WORK/draft-inputs.json" --duration SECONDS
 ```
 
-The draft divides the target length among the clips, about 2–5 s each and longer for better clips, and plays the best-scoring stretch of each, scored on this Mac. A clip never gets less than 2 s (or its whole length, if shorter): if the plan has more clips than that fits, the lowest-scoring ones are left out as `no_room`. It writes three files and prints `{"status","edit","storyboard","preview","duration","target","shortfall","used","notUsed"}`:
+The draft divides the target length among the clips, about 2–5 s each and longer for better clips, and plays the best-scoring stretch of each, scored on this Mac. A clip never gets less than 2 s (or its whole length, if shorter): if the plan has more clips than that fits, the lowest-scoring ones are left out as `no_room`. It writes three files and prints `{"status","edit","storyboard","previewMP4","duration","target","shortfall","used","notUsed"}`:
 
 - `edit`: the **edit file**, `$WORK/draft.mp4.edit.json`, with every clip it plays in order and its segment's `start` and `end`. The final reel is rendered from it.
 - `storyboard`: `$WORK/draft.mp4.storyboard.jpg`, one row per played clip in order, labelled with its number and time range, showing the first, middle and last frame of its segment.
-- `preview`: `$WORK/draft.mp4`, a 640 px preview MP4 for the user. Never open it.
+- `previewMP4`: `$WORK/draft.mp4`, a 640 px preview MP4 for the user. Never open it.
 
 If it exits 2 saying the `--inputs` clips do not match the plan, make `draft-inputs.json` again from the current `plan.json`.
 
@@ -198,4 +198,4 @@ Tell the user:
 - which clips couldn't be used, from export errors and `notUsed`, and which you replaced
 - any limitation from step 1, such as an unsupported filter or fewer clips than needed
 
-Don't play, preview or attach the reel.
+Don't open, play or attach the reel.

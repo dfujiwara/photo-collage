@@ -11,7 +11,7 @@ enum ReelStoryboard {
         /// The segment, in seconds of its clip.
         var start: Double
         var end: Double
-        /// Where the segment plays in the preview, in seconds.
+        /// Where the segment plays in the preview MP4, in seconds.
         var placed: ClosedRange<Double>
     }
 
@@ -34,7 +34,7 @@ enum ReelStoryboard {
     }
 
     /// Draws the rows from the preview MP4, whose frames are `frameSize`, and writes the JPEG.
-    static func write(from preview: URL, rows: [Row], frameSize frame: PixelSize, to url: URL) async throws {
+    static func write(from previewMP4: URL, rows: [Row], frameSize frame: PixelSize, to url: URL) async throws {
         let cell = frameSize(rows: rows.count, frame: frame)
         let width = labelWidth + 3 * cell.width + 5 * gap
         let height = gap + rows.count * (cell.height + gap)
@@ -47,7 +47,7 @@ enum ReelStoryboard {
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         context.interpolationQuality = .high
 
-        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: preview))
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: previewMP4))
         generator.requestedTimeToleranceBefore = .zero
         generator.requestedTimeToleranceAfter = .zero
         // Half a frame inside each end, so a frame at a cut is the segment's own.
@@ -61,7 +61,7 @@ enum ReelStoryboard {
                          row.placed.upperBound - inset]
             for (column, time) in times.enumerated() {
                 guard let frame = try? await generator.image(at: CMTime(seconds: time, preferredTimescale: 600)).image
-                else { throw ReelError.exportFailed("the preview's frames could not be read for the storyboard.") }
+                else { throw ReelError.exportFailed("the preview MP4's frames could not be read for the storyboard.") }
                 let x = labelWidth + 2 * gap + column * (cell.width + gap)
                 context.draw(frame, in: CGRect(x: x, y: bottom, width: cell.width, height: cell.height))
             }
