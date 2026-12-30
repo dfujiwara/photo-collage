@@ -34,13 +34,16 @@ public enum ReelInvocation {
         nothing: it plays the edit file's segments as written, at its canvas and quality, so it takes no
         --canvas or --quality; to change them, set them in the plan and draft again. Writes a manifest
         beside it, named after the whole output file: reel.mp4 gets reel.mp4.manifest.json, recording
-        the clips by Photos ID with their segments, the order, canvas, quality and title.
+        the clips by Photos ID with their segments and date labels, the order, canvas, quality and title.
 
-        The edit file is a JSON object:
-          {"title": "...", "subtitle": "...", "canvas": "portrait", "quality": 1080,
-           "clips": [{"id": "ID1", "start": 0.0, "end": 3.0}, ...]}
+        The edit file is a JSON object, version 2:
+          {"version": 2, "title": "...", "subtitle": "...", "canvas": "portrait", "quality": 1080,
+           "clips": [{"id": "ID1", "start": 0.0, "end": 3.0}, {"id": "ID2", "start": 1.0, "end": 4.0,
+                     "label": "Dec 24"}, ...]}
           clips     the clips by Photos ID in the order they play, each once; start and end are the
-                    seconds of the clip to play
+                    seconds of the clip to play; label, optional, is the clip's date label, drawn
+                    exactly as written
+          version   optional; an edit file of version 1 still renders, with no date labels
           canvas    portrait|landscape|square (default portrait): 1080x1920, 1920x1080 or 1080x1080
           quality   1080|2160 (default 1080); 2160 doubles the size
           subtitle  optional
@@ -49,7 +52,9 @@ public enum ReelInvocation {
         landscape clip on a portrait canvas, is drawn whole over a blurred, enlarged copy of itself.
         The title and subtitle are drawn over the opening clip, in the collage title card's lettering,
         on a soft shade. They fade in over the first 0.25 s and out between 2 and 2.75 s, or sooner
-        over a shorter opening clip, so they are gone before it ends.
+        over a shorter opening clip, so they are gone before it ends. A clip's date label is drawn
+        small in the lower-left corner, light with a soft shadow and no shade behind it. It fades in
+        over the clip's first 0.25 s and out between 1.25 and 1.75 s, or sooner over a shorter clip.
 
         Options:
           --draft                             choose the segments and write the edit file, storyboard
@@ -223,8 +228,9 @@ public struct ReelRequest: Sendable {
         let size = pixelSize
         let outcome = try await ReelRender.render(clips, to: output, size: size, fit: fit,
                                                   detectSubjects: detectSubjects)
-        let record = ReelManifest(settings: edit.settings,
-                                  clips: outcome.used.map { ReelManifest.Clip(id: $0.id, segment: $0.segment) })
+        // The edit file's clips that played, as written: segments and date labels.
+        let played = Set(outcome.used.map(\.id))
+        let record = ReelManifest(settings: edit.settings, clips: edit.clips.filter { played.contains($0.id) })
         try record.write(to: manifest)
         return ReelResult(output: output, manifest: manifest, width: size.width, height: size.height,
                           duration: outcome.duration, used: outcome.used.count, notUsed: outcome.notUsed)

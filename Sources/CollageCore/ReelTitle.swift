@@ -22,23 +22,26 @@ public enum ReelTitle {
         guard !(title.isEmpty && subtitle.isEmpty) else { return nil }
         let lettering = TitleLettering(title: title, subtitle: subtitle, titleInk: .white,
                                        subtitleInk: RGBColor(red: 0.93, green: 0.93, blue: 0.93))
-        let images = LetteringImages(lettering)
-        // The opening clip's segment starts the reel, so its time is the reel's.
-        return { frame, time, opening in
-            let opacity = self.opacity(at: time, opening: opening)
-            guard opacity > 0, let image = images.image(for: frame.extent.size) else { return frame }
-            let faded = opacity >= 1 ? image : image.applyingFilter("CIColorMatrix", parameters: [
-                "inputAVector": CIVector(x: 0, y: 0, z: 0, w: CGFloat(opacity)),
-            ])
-            return faded.composited(over: frame)
+        let images = LetteringImages { canvas, context in
+            drawBand(on: canvas, context: context)
+            let short = min(canvas.width, canvas.height)
+            context.setShadow(offset: CGSize(width: 0, height: -short * 0.003), blur: short * 0.015,
+                              color: shadowColor)
+            lettering.draw(in: box(in: canvas), context: context)
         }
+        // The opening clip's segment starts the reel, so its time is the reel's.
+        return images.overlay(fadeIn: fadeIn, fadeStart: fadeStart, fadeEnd: fadeEnd)
     }
 
-    /// Rising evenly from 0 at the start to 1 at `fadeIn`, 1 until the fade out starts, and falling
-    /// evenly to 0 when it ends. Over an opening clip shorter than `fadeEnd`, the fades and the hold
-    /// shrink in proportion, so the title is gone as the clip ends.
-    static func opacity(at time: Double, opening: Double) -> Double {
-        let scale = min(1, max(0, opening) / fadeEnd)
+    /// The soft shadow under the title's lettering, and under a date label's.
+    static let shadowColor = CGColor(gray: 0, alpha: 0.65)
+
+    /// Rising evenly from 0 at the start to 1 at `fadeIn`, 1 until the fade out starts at `fadeStart`,
+    /// and falling evenly to 0 at `fadeEnd`. Over a segment shorter than `fadeEnd`, the fades and the
+    /// hold shrink in proportion, so the lettering is gone as the segment ends.
+    static func opacity(at time: Double, length: Double, fadeIn: Double, fadeStart: Double,
+                        fadeEnd: Double) -> Double {
+        let scale = min(1, max(0, length) / fadeEnd)
         let shown = fadeIn * scale, start = fadeStart * scale, end = fadeEnd * scale
         guard end > start, shown > 0 else { return 0 }
         return min(1, max(0, min(time / shown, (end - time) / (end - start))))
@@ -68,40 +71,53 @@ public enum ReelTitle {
     static let bandStrength: CGFloat = 0.45
 }
 
-/// The title's lettering drawn once per frame size, on a transparent canvas, and kept for every frame.
-private final class LetteringImages: @unchecked Sendable {
-    private let lettering: TitleLettering
+/// Lettering drawn once per frame size, on a transparent canvas, and kept for every frame.
+final class LetteringImages: @unchecked Sendable {
+    private let draw: (CGSize, CGContext) -> Void
     private let lock = NSLock()
     private var drawn: [String: CIImage] = [:]
 
-    init(_ lettering: TitleLettering) { self.lettering = lettering }
+    /// `draw` draws the lettering on a transparent canvas of the given size (bottom-left origin).
+    init(draw: @escaping (CGSize, CGContext) -> Void) { self.draw = draw }
 
     func image(for canvas: CGSize) -> CIImage? {
         let key = "\(Int(canvas.width))x\(Int(canvas.height))"
         lock.lock()
         defer { lock.unlock() }
         if let image = drawn[key] { return image }
-        guard let image = draw(on: canvas) else { return nil }
+        guard let image = render(on: canvas) else { return nil }
         drawn[key] = image
         return image
     }
 
-    private func draw(on canvas: CGSize) -> CIImage? {
+    /// An overlay drawing the lettering over each frame, fading as `ReelTitle.opacity` says over the
+    /// segment it is drawn over.
+    func overlay(fadeIn: Double, fadeStart: Double, fadeEnd: Double) -> ReelOverlay {
+        { frame, time, length in
+            let opacity = ReelTitle.opacity(at: time, length: length, fadeIn: fadeIn, fadeStart: fadeStart,
+                                            fadeEnd: fadeEnd)
+            guard opacity > 0, let image = self.image(for: frame.extent.size) else { return frame }
+            let faded = opacity >= 1 ? image : image.applyingFilter("CIColorMatrix", parameters: [
+                "inputAVector": CIVector(x: 0, y: 0, z: 0, w: CGFloat(opacity)),
+            ])
+            return faded.composited(over: frame)
+        }
+    }
+
+    private func render(on canvas: CGSize) -> CIImage? {
         let (width, height) = (Int(canvas.width), Int(canvas.height))
         guard width > 0, height > 0,
               let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                       space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        drawBand(on: canvas, context: context)
-        let short = min(canvas.width, canvas.height)
-        context.setShadow(offset: CGSize(width: 0, height: -short * 0.003), blur: short * 0.015,
-                          color: CGColor(gray: 0, alpha: 0.65))
-        lettering.draw(in: ReelTitle.box(in: canvas), context: context)
+        draw(canvas, context)
         return context.makeImage().map { CIImage(cgImage: $0) }
     }
+}
 
-    private func drawBand(on canvas: CGSize, context: CGContext) {
-        let box = ReelTitle.box(in: canvas), band = ReelTitle.band(in: canvas)
+extension ReelTitle {
+    fileprivate static func drawBand(on canvas: CGSize, context: CGContext) {
+        let box = box(in: canvas), band = band(in: canvas)
         let span = band.top - band.bottom
         guard span > 0 else { return }
         // Eased in and out (smoothstep) between clear at the band's ends and full shade at the box's,
@@ -111,7 +127,7 @@ private final class LetteringImages: @unchecked Sendable {
         var locations: [CGFloat] = [], colors: [CGColor] = []
         func stop(_ location: CGFloat, _ share: CGFloat) {
             locations.append(location)
-            colors.append(CGColor(gray: 0, alpha: ReelTitle.bandStrength * share * share * (3 - 2 * share)))
+            colors.append(CGColor(gray: 0, alpha: bandStrength * share * share * (3 - 2 * share)))
         }
         for step in 0...steps { let t = CGFloat(step) / CGFloat(steps); stop(below * t, t) }
         for step in 0...steps { let t = CGFloat(step) / CGFloat(steps); stop(1 - above + above * t, 1 - t) }

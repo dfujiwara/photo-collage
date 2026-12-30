@@ -378,9 +378,22 @@ struct ReelReader {
     }
 
     /// Where near-white pixels (lettering) are in the frame at `seconds`: how many there are, and
-    /// the fractions of the frame's height (from the top) between which they lie. `rows` limits the
-    /// count to a stretch of the frame's height, as fractions from the top.
-    func lettering(at seconds: Double, rows: ClosedRange<Double> = 0...1) async throws
+    /// the fractions of the frame's height (from the top) between which they lie. `rows` and `columns`
+    /// limit the count to a stretch of the frame's height and width, as fractions from the top left.
+    func lettering(at seconds: Double, rows: ClosedRange<Double> = 0...1, columns: ClosedRange<Double> = 0...1)
+        async throws -> (count: Int, top: Double, bottom: Double) {
+        try await pixels(at: seconds, rows: rows, columns: columns) { $0 > 215 && $1 > 215 && $2 > 215 }
+    }
+
+    /// How many pixels in a stretch of the frame at `seconds` are shaded: below 200 in every channel,
+    /// and where they lie, as `lettering` gives it.
+    func shade(at seconds: Double, rows: ClosedRange<Double> = 0...1, columns: ClosedRange<Double> = 0...1)
+        async throws -> (count: Int, top: Double, bottom: Double) {
+        try await pixels(at: seconds, rows: rows, columns: columns) { $0 < 200 && $1 < 200 && $2 < 200 }
+    }
+
+    private func pixels(at seconds: Double, rows: ClosedRange<Double>, columns: ClosedRange<Double>,
+                        matching: (UInt8, UInt8, UInt8) -> Bool) async throws
         -> (count: Int, top: Double, bottom: Double) {
         let generator = AVAssetImageGenerator(asset: asset)
         generator.requestedTimeToleranceBefore = .zero
@@ -396,10 +409,11 @@ struct ReelReader {
         }
         var count = 0, top = height, bottom = -1
         let first = Int(rows.lowerBound * Double(height)), last = Int(rows.upperBound * Double(height))
+        let left = Int(columns.lowerBound * Double(width)), right = Int(columns.upperBound * Double(width))
         for y in max(0, first)..<min(height, last) {
-            for x in 0..<width {
+            for x in max(0, left)..<min(width, right) {
                 let pixel = (y * width + x) * 4
-                guard pixels[pixel] > 215, pixels[pixel + 1] > 215, pixels[pixel + 2] > 215 else { continue }
+                guard matching(pixels[pixel], pixels[pixel + 1], pixels[pixel + 2]) else { continue }
                 count += 1
                 top = min(top, y)
                 bottom = max(bottom, y)
