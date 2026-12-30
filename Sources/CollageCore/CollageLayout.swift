@@ -100,9 +100,9 @@ extension Collage {
     ///
     /// With 1-3 photos every photo is featured; when none is, the first one is. No photos give a
     /// layout holding only the title card. The seed fixes the structure (which sides the ring wraps,
-    /// which corners the featured photos tuck at, which prints reach deep) and its candidates
-    /// (`layoutCandidates`); the layout is the best-scoring candidate (`score`), the first of those
-    /// scoring equally. The same photos and seed always give the same placements.
+    /// where the cluster sits, which corners the featured photos tuck at, which prints reach deep) and
+    /// its candidates (`layoutCandidates`); the layout is the best-scoring candidate (`score`, which
+    /// counts a print left alone or a strip of prints against it), the first of those scoring equally. The same photos and seed always give the same placements.
     public static func layout(_ photos: [LayoutPhoto], canvas: CGSize, titleCorner: TitleCorner,
                               seed: Int = defaultSeed) -> CollageLayout {
         var best: (layout: CollageLayout, value: Double)?
