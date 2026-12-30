@@ -95,8 +95,8 @@ enum ReelStoryboard {
                 let x = left + labelWidth + gap + position * (cell.width + gap)
                 context.draw(frame, in: CGRect(x: x, y: bottom, width: cell.width, height: cell.height))
             }
-            let label = String(format: "%d   %.2f\u{2013}%.2f s", index + 1, row.start, row.end)
-            drawLabel([label] + (row.label.map { [$0] } ?? []), size: fontSize,
+            let heading = String(format: "%d   %.2f\u{2013}%.2f s", index + 1, row.start, row.end)
+            drawLabel([heading] + (row.label.map { [$0] } ?? []), size: fontSize,
                       in: CGRect(x: left, y: bottom, width: labelWidth, height: cell.height), context: context)
         }
         guard let image = context.makeImage() else { throw RenderError.cannotDraw }
