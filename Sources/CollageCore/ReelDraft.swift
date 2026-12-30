@@ -142,9 +142,16 @@ public struct ReelDraftRequest: Sendable {
         // labels. A clip it cannot render is left out with the render's reason, so the edit file, and
         // the final reel, play what the user watched. The labels are chosen from the clips played, so
         // when leaving one out changes them, the preview MP4 renders again with the new ones.
+        var dates: [String: ReelCaptureDate] = [:]
+        for clip in plan.clips { dates[clip.id] = clip.date }
+        /// The clips with the date labels chosen for them from the plan's dates.
+        func labelled(_ clips: [ReelEdit.Clip]) -> [ReelEdit.Clip] {
+            ReelDateLabelChoice.label(clips, dates: dates, locale: locale, timeZone: timeZone)
+        }
         var played = labelled(choice.clips)
         var outcome: ReelRender.Outcome
-        while true {
+        var labelsChanged: Bool
+        repeat {
             do {
                 outcome = try await ReelRender.render(ReelEdit(settings: plan.settings, clips: played)
                                                         .reelClips(files: files),
@@ -155,10 +162,10 @@ public struct ReelDraftRequest: Sendable {
             notUsed += outcome.notUsed
             let rendered = Set(outcome.used.map(\.id))
             let kept = played.filter { rendered.contains($0.id) }
-            let relabelled = labelled(kept)
-            played = relabelled
-            if relabelled == kept { break }
-        }
+            played = labelled(kept)
+            // Render again only when leaving a clip out changed the labels.
+            labelsChanged = played != kept
+        } while labelsChanged
         let record = ReelEdit(settings: plan.settings, clips: played)
         try record.write(to: edit)
         // The storyboard's frames come from the preview MP4, so the agent sees them as the reel shows them.
@@ -169,13 +176,6 @@ public struct ReelDraftRequest: Sendable {
         let total = record.clips.reduce(0) { $0 + $1.duration }
         return ReelDraftResult(edit: edit, storyboard: storyboard, previewMP4: output, duration: total,
                                target: duration, used: record.clips.count, notUsed: inPlanOrder(notUsed))
-    }
-
-    /// The clips with the date labels chosen for them from the plan's dates.
-    private func labelled(_ clips: [ReelEdit.Clip]) -> [ReelEdit.Clip] {
-        var dates: [String: ReelCaptureDate] = [:]
-        for clip in plan.clips { dates[clip.id] = clip.date }
-        return ReelDateLabelChoice.label(clips, dates: dates, locale: locale, timeZone: timeZone)
     }
 
     /// Clips left out, reported in the plan's order.
