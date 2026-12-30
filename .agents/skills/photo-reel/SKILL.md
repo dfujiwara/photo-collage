@@ -198,7 +198,7 @@ Tell the user:
 
 - the reel's path and its manifest's path
 - the title and subtitle on the reel, its length, canvas and quality
-- that date labels were added, when the edit file has any, with how many and their unit (day or month); if the user asked for no dates, that the reel has none
+- that date labels were added, when there are any
 - that the previews, exported clips, draft and working files were deleted, while the originals stay in Photos
 - how many clips were used, and any shortfall from the target length
 - which clips couldn't be used, from export errors and `notUsed`, and which you replaced

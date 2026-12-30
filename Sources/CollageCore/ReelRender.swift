@@ -11,7 +11,7 @@ public struct ReelClip: Sendable {
     /// The seconds of the clip to play.
     public var segment: Segment
     /// Draws over the clip's frames while its segment plays: the opening title over the opening clip,
-    /// nothing over the others.
+    /// and the clip's date label over any clip that has one; nil when there is nothing to draw.
     public var overlay: ReelOverlay?
 
     public init(id: String, file: URL, segment: Segment, overlay: ReelOverlay? = nil) {
@@ -29,7 +29,8 @@ public typealias ReelFit = @Sendable (_ clip: ReelClip, _ frame: CIImage, _ canv
                                       _ subject: CGRect?) -> CIImage
 
 /// Draws over a composed canvas-sized frame of one clip, `time` seconds into that clip's segment, when
-/// the segment plays for `length` seconds: the opening title (`ReelTitle`) over the opening clip.
+/// the segment plays for `length` seconds: the opening title (`ReelTitle`) over the opening clip, and a
+/// date label (`ReelDateLabel`) over a clip that has one.
 public typealias ReelOverlay = @Sendable (_ frame: CIImage, _ time: Double, _ length: Double) -> CIImage
 
 public enum ReelFitting {

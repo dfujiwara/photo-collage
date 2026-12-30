@@ -73,7 +73,7 @@ The short label showing a clip's date, or its month, briefly over that clip when
 _Avoid_: Date stamp, caption, timestamp
 
 **Storyboard**:
-A single low-resolution image of a reel draft with one row per clip, showing the first, middle and last frame of its segment and its time range.
+A single low-resolution image of a reel draft with one row per clip, showing the first, middle and last frame of its segment, its time range and any date label.
 _Avoid_: Contact sheet
 
 **Preview MP4**:
