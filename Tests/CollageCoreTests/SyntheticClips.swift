@@ -1,0 +1,344 @@
+import AVFoundation
+import CoreGraphics
+import CoreVideo
+import Foundation
+import ImageIO
+import Vision
+
+/// A colour as 0-255 sRGB components.
+struct RGB: Equatable {
+    var red: Int, green: Int, blue: Int
+
+    static let red = RGB(red: 230, green: 20, blue: 20)
+    static let green = RGB(red: 20, green: 200, blue: 20)
+    static let blue = RGB(red: 20, green: 20, blue: 230)
+
+    /// Whether `other` is this colour, give or take what video compression does to it.
+    func matches(_ other: RGB, tolerance: Int = 60) -> Bool {
+        abs(red - other.red) <= tolerance && abs(green - other.green) <= tolerance
+            && abs(blue - other.blue) <= tolerance
+    }
+}
+
+/// Writes small H.264 clips for tests: solid colours (or vertical bands of colour, left to right),
+/// optionally with a steady sine tone as AAC audio. `scenes` changes the colours from each one's
+/// time in seconds on.
+enum SyntheticClip {
+    static func write(to url: URL, width: Int, height: Int, seconds: Double, bands: [RGB],
+                      scenes: [(from: Double, bands: [RGB])] = [], tone: Bool = true, fps: Int32 = 30) async throws {
+        try? FileManager.default.removeItem(at: url)
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+        let video = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
+        ])
+        video.expectsMediaDataInRealTime = false
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: video, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height,
+        ])
+        writer.add(video)
+        let sampleRate = 44_100.0
+        var audio: AVAssetWriterInput?
+        if tone {
+            let input = AVAssetWriterInput(mediaType: .audio, outputSettings: [
+                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: sampleRate, AVNumberOfChannelsKey: 1,
+                AVEncoderBitRateKey: 64_000,
+            ])
+            input.expectsMediaDataInRealTime = false
+            writer.add(input)
+            audio = input
+        }
+        guard writer.startWriting() else { throw writer.error ?? CancellationError() }
+        writer.startSession(atSourceTime: .zero)
+
+        // Feed each input from its own queue whenever it is ready, so neither stalls the other.
+        let frames = Int((seconds * Double(fps)).rounded())
+        let pixels = try frame(width: width, height: height, bands: bands)
+        let scenePixels = try scenes.map { (from: $0.from, pixels: try frame(width: width, height: height, bands: $0.bands)) }
+        let totalSamples = Int(seconds * sampleRate)
+        let group = DispatchGroup()
+        nonisolated(unsafe) var failed = false
+
+        group.enter()
+        nonisolated(unsafe) var index = 0
+        video.requestMediaDataWhenReady(on: DispatchQueue(label: "synthetic.video")) {
+            while video.isReadyForMoreMediaData && index < frames {
+                let time = Double(index) / Double(fps)
+                let current = scenePixels.last { $0.from <= time + 1e-9 }?.pixels ?? pixels
+                if !adaptor.append(current, withPresentationTime: CMTime(value: CMTimeValue(index), timescale: fps)) {
+                    failed = true
+                    index = frames
+                }
+                index += 1
+            }
+            if index >= frames {
+                video.markAsFinished()
+                group.leave()
+            }
+        }
+        if let audio {
+            group.enter()
+            nonisolated(unsafe) var written = 0
+            audio.requestMediaDataWhenReady(on: DispatchQueue(label: "synthetic.audio")) {
+                while audio.isReadyForMoreMediaData && written < totalSamples {
+                    let count = min(4096, totalSamples - written)
+                    guard let buffer = try? toneBuffer(start: written, count: count, sampleRate: sampleRate),
+                          audio.append(buffer) else {
+                        failed = true
+                        written = totalSamples
+                        break
+                    }
+                    written += count
+                }
+                if written >= totalSamples {
+                    audio.markAsFinished()
+                    group.leave()
+                }
+            }
+        }
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            group.notify(queue: .global()) { done.resume() }
+        }
+        if failed { throw writer.error ?? CancellationError() }
+        await writer.finishWriting()
+        if writer.status != .completed { throw writer.error ?? CancellationError() }
+    }
+
+    private static func frame(width: Int, height: Int, bands: [RGB]) throws -> CVPixelBuffer {
+        var buffer: CVPixelBuffer?
+        CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, nil, &buffer)
+        guard let buffer else { throw CancellationError() }
+        CVPixelBufferLockBaseAddress(buffer, [])
+        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+        let base = CVPixelBufferGetBaseAddress(buffer)!.assumingMemoryBound(to: UInt8.self)
+        let row = CVPixelBufferGetBytesPerRow(buffer)
+        for y in 0..<height {
+            for x in 0..<width {
+                let color = bands[min(bands.count - 1, x * bands.count / width)]
+                let pixel = base + y * row + x * 4
+                pixel[0] = UInt8(color.blue)
+                pixel[1] = UInt8(color.green)
+                pixel[2] = UInt8(color.red)
+                pixel[3] = 255
+            }
+        }
+        return buffer
+    }
+
+    /// A 440 Hz tone at half of full scale, as 16-bit mono PCM.
+    private static func toneBuffer(start: Int, count: Int, sampleRate: Double) throws -> CMSampleBuffer {
+        var samples = [Int16](repeating: 0, count: count)
+        for index in 0..<count {
+            let t = Double(start + index) / sampleRate
+            samples[index] = Int16(sin(2 * .pi * 440 * t) * 16_000)
+        }
+        var description = AudioStreamBasicDescription(
+            mSampleRate: sampleRate, mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked,
+            mBytesPerPacket: 2, mFramesPerPacket: 1, mBytesPerFrame: 2, mChannelsPerFrame: 1, mBitsPerChannel: 16,
+            mReserved: 0)
+        var format: CMAudioFormatDescription?
+        CMAudioFormatDescriptionCreate(allocator: nil, asbd: &description, layoutSize: 0, layout: nil,
+                                       magicCookieSize: 0, magicCookie: nil, extensions: nil,
+                                       formatDescriptionOut: &format)
+        var block: CMBlockBuffer?
+        let bytes = count * 2
+        CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: nil, blockLength: bytes,
+                                           blockAllocator: nil, customBlockSource: nil, offsetToData: 0,
+                                           dataLength: bytes, flags: kCMBlockBufferAssureMemoryNowFlag,
+                                           blockBufferOut: &block)
+        guard let block, let format else { throw CancellationError() }
+        samples.withUnsafeBytes { raw in
+            _ = CMBlockBufferReplaceDataBytes(with: raw.baseAddress!, blockBuffer: block, offsetIntoDestination: 0,
+                                              dataLength: bytes)
+        }
+        var buffer: CMSampleBuffer?
+        CMAudioSampleBufferCreateReadyWithPacketDescriptions(
+            allocator: nil, dataBuffer: block, formatDescription: format, sampleCount: count,
+            presentationTimeStamp: CMTime(value: CMTimeValue(start), timescale: CMTimeScale(sampleRate)),
+            packetDescriptions: nil, sampleBufferOut: &buffer)
+        guard let buffer else { throw CancellationError() }
+        return buffer
+    }
+}
+
+/// Reads a rendered reel back the way someone watching it would.
+struct ReelReader {
+    let asset: AVURLAsset
+
+    init(_ url: URL) { asset = AVURLAsset(url: url) }
+
+    var duration: Double {
+        get async throws { try await asset.load(.duration).seconds }
+    }
+
+    func videoTrack() async throws -> AVAssetTrack {
+        guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw CancellationError() }
+        return track
+    }
+
+    func size() async throws -> CGSize { try await videoTrack().load(.naturalSize) }
+
+    func frameRate() async throws -> Float { try await videoTrack().load(.nominalFrameRate) }
+
+    func codec() async throws -> FourCharCode? {
+        try await videoTrack().load(.formatDescriptions).first.map(CMFormatDescriptionGetMediaSubType)
+    }
+
+    func hasAudio() async throws -> Bool { !(try await asset.loadTracks(withMediaType: .audio)).isEmpty }
+
+    /// The colour at a fraction of the frame's width and height (from the top left) at `seconds`.
+    func color(at seconds: Double, x: Double = 0.5, y: Double = 0.5) async throws -> RGB {
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        let image = try await generator.image(at: CMTime(seconds: seconds, preferredTimescale: 600)).image
+        var pixel = [UInt8](repeating: 0, count: 4)
+        pixel.withUnsafeMutableBytes { raw in
+            let context = CGContext(data: raw.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                    space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                    bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+            // Draw the image shifted so the sampled pixel lands on the 1x1 context.
+            let px = Double(image.width) * x, py = Double(image.height) * (1 - y)
+            context.draw(image, in: CGRect(x: -px.rounded(.down), y: -py.rounded(.down),
+                                           width: Double(image.width), height: Double(image.height)))
+        }
+        return RGB(red: Int(pixel[0]), green: Int(pixel[1]), blue: Int(pixel[2]))
+    }
+
+    /// Where near-white pixels (lettering) are in the frame at `seconds`: how many there are, and
+    /// the fractions of the frame's height (from the top) between which they lie.
+    func lettering(at seconds: Double) async throws -> (count: Int, top: Double, bottom: Double) {
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        let image = try await generator.image(at: CMTime(seconds: seconds, preferredTimescale: 600)).image
+        let (width, height) = (image.width, image.height)
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        pixels.withUnsafeMutableBytes { raw in
+            let context = CGContext(data: raw.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                    bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                    bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        }
+        var count = 0, top = height, bottom = -1
+        for y in 0..<height {
+            for x in 0..<width {
+                let pixel = (y * width + x) * 4
+                guard pixels[pixel] > 215, pixels[pixel + 1] > 215, pixels[pixel + 2] > 215 else { continue }
+                count += 1
+                top = min(top, y)
+                bottom = max(bottom, y)
+            }
+        }
+        return (count, Double(top) / Double(height), Double(bottom + 1) / Double(height))
+    }
+
+    /// The loudest sample, as a fraction of full scale, in each window of `window` seconds from the start.
+    func loudness(window: Double) async throws -> [Double] {
+        guard let track = try await asset.loadTracks(withMediaType: .audio).first else { return [] }
+        let reader = try AVAssetReader(asset: asset)
+        let rate = 44_100.0
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+            AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true,
+            AVLinearPCMIsNonInterleaved: false, AVNumberOfChannelsKey: 1, AVSampleRateKey: rate,
+        ])
+        reader.add(output)
+        reader.startReading()
+        var samples: [Float] = []
+        while let buffer = output.copyNextSampleBuffer() {
+            guard let block = CMSampleBufferGetDataBuffer(buffer) else { continue }
+            let length = CMBlockBufferGetDataLength(block)
+            var chunk = [Float](repeating: 0, count: length / 4)
+            chunk.withUnsafeMutableBytes { raw in
+                _ = CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: raw.baseAddress!)
+            }
+            samples += chunk
+        }
+        let size = Int(window * rate)
+        return stride(from: 0, to: samples.count, by: size).map { start in
+            Double(samples[start..<min(samples.count, start + size)].map(abs).max() ?? 0)
+        }
+    }
+}
+
+/// Reads a draft's storyboard back the way the agent looking at it would.
+struct StoryboardReader {
+    let image: CGImage
+
+    init(_ url: URL) throws {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { throw CancellationError() }
+        self.image = image
+    }
+
+    var width: Int { image.width }
+    var height: Int { image.height }
+
+    /// The frames' colours, row by row in playing order, each row left to right. Each band of the image
+    /// holding colourful pixels is a line of frames, and each colourful stretch across its middle a frame.
+    /// A line of more than three frames holds a row from each column of rows; columns are read in turn,
+    /// left to right, each from the top.
+    func rows() -> [[RGB]] {
+        var columns: [[[RGB]]] = []
+        for line in lines() {
+            for (column, start) in stride(from: 0, to: line.count, by: 3).enumerated() {
+                if columns.count <= column { columns.append([]) }
+                columns[column].append(Array(line[start..<min(start + 3, line.count)]))
+            }
+        }
+        return columns.flatMap { $0 }
+    }
+
+    /// The height in pixels of the first line of frames.
+    var frameHeight: Int { bands().first?.count ?? 0 }
+
+    private func lines() -> [[RGB]] { bands(colours: true).1 }
+    private func bands() -> [Range<Int>] { bands(colours: false).0 }
+
+    private func bands(colours: Bool) -> ([Range<Int>], [[RGB]]) {
+        let (width, height) = (image.width, image.height)
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        pixels.withUnsafeMutableBytes { raw in
+            let context = CGContext(data: raw.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                    bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                    bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        }
+        func color(_ x: Int, _ y: Int) -> RGB {
+            let pixel = (y * width + x) * 4
+            return RGB(red: Int(pixels[pixel]), green: Int(pixels[pixel + 1]), blue: Int(pixels[pixel + 2]))
+        }
+        func colourful(_ x: Int, _ y: Int) -> Bool {
+            let c = color(x, y)
+            return max(c.red, c.green, c.blue) - min(c.red, c.green, c.blue) > 80
+        }
+        /// Stretches of `true`, merging gaps of a few pixels.
+        func stretches(_ marks: [Bool]) -> [Range<Int>] {
+            var found: [Range<Int>] = []
+            for (index, mark) in marks.enumerated() where mark {
+                if let last = found.last, index - last.upperBound <= 3 {
+                    found[found.count - 1] = last.lowerBound..<index + 1
+                } else {
+                    found.append(index..<index + 1)
+                }
+            }
+            return found
+        }
+        let bands = stretches((0..<height).map { y in (0..<width).contains { colourful($0, y) } })
+        guard colours else { return (bands, []) }
+        return (bands, bands.map { band in
+            let y = (band.lowerBound + band.upperBound) / 2
+            return stretches((0..<width).map { colourful($0, y) }).map { color(($0.lowerBound + $0.upperBound) / 2, y) }
+        })
+    }
+
+    /// The text on-device Vision reads in the storyboard.
+    func text() throws -> [String] {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        try VNImageRequestHandler(cgImage: image).perform([request])
+        return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+    }
+}

@@ -60,11 +60,7 @@ public struct CollageManifest: Codable, Equatable, Sendable {
     }
 
     public func write(to file: URL) throws {
-        do {
-            try JSONOutput.data(self, pretty: true).write(to: file, options: .atomic)
-        } catch {
-            throw CollageError.cannotWrite(file.path)
-        }
+        try JSONOutput.write(self, to: file)
     }
 
     /// Reads a manifest of the current version that records its placements; older manifests are not

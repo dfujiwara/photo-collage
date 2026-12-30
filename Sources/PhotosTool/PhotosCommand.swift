@@ -1,3 +1,4 @@
+import AVFoundation
 import CollageCore
 import Darwin
 import Foundation
@@ -31,6 +32,8 @@ struct PhotosCommand {
             await albums()
         case .export(let request):
             await export(request)
+        case .exportClips(let request):
+            await exportClips(request)
         case .metadata(let id):
             await metadata(id)
         case .fingerprint:
@@ -71,9 +74,10 @@ struct PhotosCommand {
             guard let members = photos.members(ofAlbum: album) else { fail(Album.unknown(album).message) }
             albumMembers = members
         }
-        let results = request.results(photos.fetch(in: request.window).candidates, albumMembers: albumMembers)
+        let results = request.results(photos.fetch(in: request.window, media: request.media),
+                                      albumMembers: albumMembers)
         do {
-            print(try SearchRequest.json(results))
+            print(try SearchRequest.json(results, media: request.media))
         } catch {
             fail("Could not format the search results as JSON.")
         }
@@ -107,9 +111,37 @@ struct PhotosCommand {
     private static func thumbnail(of asset: PHAsset?, to file: URL, _ request: ThumbnailsRequest,
                                   _ photos: PhotosSource) async -> PhotoOutcome {
         guard let asset else { return .failed(.notFound) }
-        guard case .finished(let loaded) = await photos.imageData(for: asset) else { return .failed(.timedOut(.preview)) }
-        guard let image = loaded, let preview = try? request.preview(of: image.data, orientation: image.orientation)
-        else { return .failed(.unavailable()) }
+        let preview: Data
+        let isLivePhoto = asset.mediaType == .image && asset.mediaSubtypes.contains(.photoLive)
+        switch request.source(isVideo: asset.mediaType == .video, isLivePhoto: isLivePhoto) {
+        case .clipMiddleFrame:
+            guard case .finished(let loaded) = await photos.video(for: asset) else { return .failed(.timedOut(.preview)) }
+            guard let video = loaded, let frame = try? await request.middleFrame(of: video.asset)
+            else { return .failed(.unavailable()) }
+            preview = frame
+        case .motionMiddleFrame:
+            guard let staging = try? FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                                             appropriateFor: request.output, create: true)
+            else { return .failed(.outputFailed) }
+            defer { try? FileManager.default.removeItem(at: staging) }
+            let motion = staging.appendingPathComponent("motion.mov")
+            switch await photos.liveMotion(of: asset, to: motion) {
+            case .timedOut: return .failed(.timedOut(.preview))
+            case .finished(let error?): return .failed(.unavailable(detail: error))
+            case .finished(nil): break
+            }
+            guard let frame = try? await request.middleFrame(of: AVURLAsset(url: motion))
+            else { return .failed(.unavailable()) }
+            preview = frame
+        case .image:
+            // A Live Photo's still is the key frame Photos picked from its motion.
+            guard case .finished(let loaded) = await photos.imageData(for: asset) else {
+                return .failed(.timedOut(.preview))
+            }
+            guard let image = loaded, let still = try? request.preview(of: image.data, orientation: image.orientation)
+            else { return .failed(.unavailable()) }
+            preview = still
+        }
         do {
             try preview.write(to: file, options: .atomic)
             return .saved(file)
@@ -137,6 +169,25 @@ struct PhotosCommand {
             fail("Could not create the output folder \(request.output.path). Choose a folder you can write to.")
         }
         let report = ExportReport(await PhotosSource().exportOriginals(ids: request.ids, to: request.output))
+        do {
+            print(try report.json())
+        } catch {
+            fail("Could not format the export results as JSON.")
+        }
+        if let failure = report.failure { fail(failure) }
+    }
+
+    private static func exportClips(_ request: ClipExportRequest) async {
+        await requireAccess()
+        // Exported clips and any newly created folders are private to this macOS user.
+        umask(0o077)
+        do {
+            try FileManager.default.createDirectory(at: request.output, withIntermediateDirectories: true)
+        } catch {
+            fail("Could not create the output folder \(request.output.path). Choose a folder you can write to.")
+        }
+        let report = ExportReport(clips: await PhotosSource().exportClips(ids: request.ids, quality: request.quality,
+                                                                          to: request.output))
         do {
             print(try report.json())
         } catch {

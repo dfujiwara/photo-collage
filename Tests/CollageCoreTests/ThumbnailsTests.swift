@@ -1,3 +1,4 @@
+import AVFoundation
 import CollageCore
 import CoreGraphics
 import Foundation
@@ -42,6 +43,49 @@ private func pixelSize(of jpeg: Data) -> (width: Int, height: Int) {
     return (image.width, image.height)
 }
 
+/// A 3-second, 30 fps clip stored 400x200 with a 90° clockwise display rotation. Its first and
+/// last second are green; the middle second's left half is red and its right half blue.
+private func sidewaysClip() async throws -> URL {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mov")
+    let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+    let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+        AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 400, AVVideoHeightKey: 200,
+    ])
+    input.transform = CGAffineTransform(rotationAngle: .pi / 2)
+    let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+        kCVPixelBufferWidthKey as String: 400, kCVPixelBufferHeightKey as String: 200,
+    ])
+    writer.add(input)
+    writer.startWriting()
+    writer.startSession(atSourceTime: .zero)
+    for frame in 0..<90 {
+        while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(5)) }
+        var buffer: CVPixelBuffer?
+        CVPixelBufferPoolCreatePixelBuffer(nil, adaptor.pixelBufferPool!, &buffer)
+        CVPixelBufferLockBaseAddress(buffer!, [])
+        let context = CGContext(data: CVPixelBufferGetBaseAddress(buffer!), width: 400, height: 200,
+                                bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(buffer!),
+                                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue
+                                    | CGBitmapInfo.byteOrder32Little.rawValue)!
+        if (30..<60).contains(frame) {
+            context.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+            context.fill(CGRect(x: 0, y: 0, width: 200, height: 200))
+            context.setFillColor(red: 0, green: 0, blue: 1, alpha: 1)
+            context.fill(CGRect(x: 200, y: 0, width: 200, height: 200))
+        } else {
+            context.setFillColor(red: 0, green: 1, blue: 0, alpha: 1)
+            context.fill(CGRect(x: 0, y: 0, width: 400, height: 200))
+        }
+        CVPixelBufferUnlockBaseAddress(buffer!, [])
+        adaptor.append(buffer!, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: 30))
+    }
+    input.markAsFinished()
+    await writer.finishWriting()
+    return url
+}
+
 @Suite struct ThumbnailsTests {
     @Test func parsesIdsSizeAndOutput() throws {
         let request = try thumbnails("thumbnails --ids A1/L0/001,B2/L0/001 --size 256 --output /tmp/previews")
@@ -74,11 +118,29 @@ private func pixelSize(of jpeg: Data) -> (width: Int, height: Int) {
         ("thumbnails --ids A --output previews --size 0", "Use a whole number from 16 to 2048 for --size."),
         ("thumbnails --ids A --output previews --size 4096", "Use a whole number from 16 to 2048 for --size."),
         ("thumbnails --ids A --output previews --size big", "Use a whole number from 16 to 2048 for --size."),
+        ("thumbnails --ids A --output previews --media video", "Use photo or live for --media."),
+        ("thumbnails --ids A --output previews --media photo,live", "Use photo or live for --media."),
         ("thumbnails --ids A --output previews --count 3",
          "Unknown option --count for photos thumbnails. Run photos --help for usage."),
     ])
     func rejectsInvalidArguments(line: String, expected: String) {
         #expect(message { _ = try thumbnails(line) } == expected)
+    }
+
+    @Test func aLivePhotoIsPreviewedFromItsStillUnlessMediaLiveAsksForItsMotion() throws {
+        let still = try thumbnails("thumbnails --ids A --output previews")
+        #expect(still.media == .photo)
+        #expect(still.source(isVideo: false, isLivePhoto: true) == .image)
+        #expect(still.source(isVideo: false, isLivePhoto: false) == .image)
+        #expect(still.source(isVideo: true, isLivePhoto: false) == .clipMiddleFrame)
+
+        let motion = try thumbnails("thumbnails --ids A --output previews --media live")
+        #expect(motion.media == .live)
+        #expect(motion.source(isVideo: false, isLivePhoto: true) == .motionMiddleFrame)
+        // A still photo and a video are previewed as without it.
+        #expect(motion.source(isVideo: false, isLivePhoto: false) == .image)
+        #expect(motion.source(isVideo: true, isLivePhoto: false) == .clipMiddleFrame)
+        #expect(try thumbnails("thumbnails --ids A --output previews --media photo").media == .photo)
     }
 
     @Test func previewFileNamesKeepThePhotoIdReadable() {
@@ -148,6 +210,24 @@ private func pixelSize(of jpeg: Data) -> (width: Int, height: Int) {
     @Test func smallPhotosAreNotEnlarged() throws {
         let request = ThumbnailsRequest(ids: [], size: 2048, output: URL(fileURLWithPath: "/tmp"))
         #expect(pixelSize(of: try request.preview(of: sidewaysPhoto(), orientation: .up)) == (400, 200))
+    }
+
+    @Test func clipPreviewIsTheMiddleFrameUprightWithinTheSize() async throws {
+        let clip = try await sidewaysClip()
+        defer { try? FileManager.default.removeItem(at: clip) }
+        let request = ThumbnailsRequest(ids: [], size: 100, output: URL(fileURLWithPath: "/tmp"))
+        let preview = try await request.middleFrame(of: AVURLAsset(url: clip))
+        // Turned upright: the stored left (red) edge is at the top, the right (blue) at the bottom.
+        #expect(pixelSize(of: preview) == (50, 100))
+        #expect(color(of: preview, x: 25, y: 10).red > 200)
+        #expect(color(of: preview, x: 25, y: 90).blue > 200)
+    }
+
+    @Test func smallClipsAreNotEnlarged() async throws {
+        let clip = try await sidewaysClip()
+        defer { try? FileManager.default.removeItem(at: clip) }
+        let request = ThumbnailsRequest(ids: [], size: 2048, output: URL(fileURLWithPath: "/tmp"))
+        #expect(pixelSize(of: try await request.middleFrame(of: AVURLAsset(url: clip))) == (200, 400))
     }
 
     @Test func undecodableDataIsRejected() {

@@ -1,0 +1,126 @@
+import AppKit
+import AVFoundation
+import CoreGraphics
+import CoreText
+
+/// A reel draft's storyboard: one row per clip, in playing order, of the first, middle and last frames
+/// of its segment, labelled with the row's number and the segment's time range. It is small, within a
+/// collage draft's long edge, so the agent can look at it in place of the video; many rows are set in
+/// columns so their frames stay large enough to judge.
+enum ReelStoryboard {
+    struct Row {
+        /// The segment, in seconds of its clip.
+        var start: Double
+        var end: Double
+        /// Where the segment plays in the preview MP4, in seconds.
+        var placed: ClosedRange<Double>
+    }
+
+    /// The space around and between frames, in pixels.
+    static let gap = 6
+    /// The width of the label beside each row, in pixels.
+    static let labelWidth = 150
+    /// Frames are never taller than this, in pixels, however few the rows.
+    static let tallestFrame = 240
+    static let longEdge = CollageSettings.draftLongEdge
+
+    /// How the rows are laid out: in `columns` side-by-side columns of rows, filled top to bottom and
+    /// then left to right, each frame `frame` pixels.
+    struct Layout: Equatable {
+        var columns: Int
+        var frame: PixelSize
+        var rowsPerColumn: Int
+    }
+
+    /// The layout for `rows` rows of frames shaped like `frame`: as many columns of rows (up to three)
+    /// as makes the frames largest within the long edge, each row with its label beside it.
+    static func layout(rows: Int, frame: PixelSize) -> Layout {
+        let aspect = Double(frame.width) / Double(frame.height)
+        let rows = max(1, rows)
+        return (1...min(3, rows)).map { columns -> Layout in
+            let rowsPerColumn = (rows + columns - 1) / columns
+            let byHeight = Double((longEdge - gap) / rowsPerColumn - gap)
+            let byWidth = Double((longEdge - gap) / columns - labelWidth - 4 * gap) / 3 / aspect
+            let height = max(4, Int(min(Double(tallestFrame), Double(frame.height), byHeight, byWidth)))
+            let size = PixelSize(width: max(4, Int((Double(height) * aspect).rounded(.down))), height: height)
+            return Layout(columns: columns, frame: size, rowsPerColumn: rowsPerColumn)
+        }.max { $0.frame.height < $1.frame.height }!
+    }
+
+    /// The width of one column of rows: its label and three frames, with the gaps after them.
+    static func columnWidth(_ layout: Layout) -> Int { labelWidth + 3 * layout.frame.width + 4 * gap }
+
+    /// The times to show for a segment placed at `placed` in a video of `frameRate` frames a second:
+    /// the middle of its first whole frame, its middle, and the middle of its last frame. A cut can fall
+    /// partway through a frame, and that frame shows the clip before it.
+    static func sampleTimes(_ placed: ClosedRange<Double>, frameRate: Int32) -> [Double] {
+        let rate = Double(frameRate)
+        // The first frame that starts at or after the cut, and the last that starts before the end. The
+        // tolerance keeps a cut that is a whole frame from being read as just past one.
+        let first = (placed.lowerBound * rate - 1e-6).rounded(.up)
+        let last = max(first, (placed.upperBound * rate - 1e-6).rounded(.up) - 1)
+        return [(first + 0.5) / rate, (placed.lowerBound + placed.upperBound) / 2, (last + 0.5) / rate]
+    }
+
+    /// Draws the rows from the preview MP4, whose frames are `frameSize`, and writes the JPEG.
+    static func write(from previewMP4: URL, rows: [Row], frameSize frame: PixelSize, to url: URL) async throws {
+        let layout = layout(rows: rows.count, frame: frame)
+        let cell = layout.frame
+        let width = gap + layout.columns * columnWidth(layout)
+        let height = gap + layout.rowsPerColumn * (cell.height + gap)
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
+            throw RenderError.cannotDraw
+        }
+        context.setFillColor(CGColor(gray: 0.12, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        context.interpolationQuality = .high
+
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: previewMP4))
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        let fontSize = CGFloat(min(16, max(9, Double(cell.height) * 0.35)))
+
+        for (index, row) in rows.enumerated() {
+            let column = index / layout.rowsPerColumn
+            let left = gap + column * columnWidth(layout)
+            // Core Graphics counts from the bottom; rows run down from the top.
+            let bottom = height - (index % layout.rowsPerColumn + 1) * (cell.height + gap)
+            for (position, time) in sampleTimes(row.placed, frameRate: ReelRender.frameRate).enumerated() {
+                guard let frame = try? await generator.image(at: CMTime(seconds: time, preferredTimescale: 600)).image
+                else { throw ReelError.exportFailed("the preview MP4's frames could not be read for the storyboard.") }
+                let x = left + labelWidth + gap + position * (cell.width + gap)
+                context.draw(frame, in: CGRect(x: x, y: bottom, width: cell.width, height: cell.height))
+            }
+            let label = String(format: "%d   %.2f\u{2013}%.2f s", index + 1, row.start, row.end)
+            drawLabel(label, size: fontSize, in: CGRect(x: left, y: bottom, width: labelWidth, height: cell.height),
+                      context: context)
+        }
+        guard let image = context.makeImage() else { throw RenderError.cannotDraw }
+        do {
+            try JPEG.encode(image).write(to: url, options: .atomic)
+        } catch {
+            throw CollageError.cannotWrite(url.path)
+        }
+    }
+
+    /// One line of light text, centred vertically in `box` and shrunk to fit its width.
+    private static func drawLabel(_ text: String, size: CGFloat, in box: CGRect, context: CGContext) {
+        func line(_ size: CGFloat) -> CTLine {
+            let attributes: [NSAttributedString.Key: Any] = [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: .medium),
+                .foregroundColor: CGColor(gray: 0.95, alpha: 1),
+            ]
+            return CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
+        }
+        var drawn = line(size)
+        let fits = box.width - CGFloat(gap)
+        let natural = CTLineGetTypographicBounds(drawn, nil, nil, nil)
+        if natural > fits { drawn = line(size * fits / natural) }
+        var ascent: CGFloat = 0, descent: CGFloat = 0
+        CTLineGetTypographicBounds(drawn, &ascent, &descent, nil)
+        context.textPosition = CGPoint(x: box.minX, y: box.midY - (ascent - descent) / 2)
+        CTLineDraw(drawn, context)
+    }
+}

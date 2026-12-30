@@ -8,6 +8,11 @@ private func photo(_ id: String, _ iso: String, favorite: Bool = false) -> Candi
     Candidate(id: id, date: date(iso), favorite: favorite, width: 4032, height: 3024)
 }
 
+private func clip(_ id: String, _ iso: String, _ kind: MediaKind, seconds: Double = 3,
+                  favorite: Bool = false) -> Candidate {
+    Candidate(id: id, date: date(iso), favorite: favorite, width: 1920, height: 1080, kind: kind, duration: seconds)
+}
+
 @Suite struct SearchTests {
     let april = try! DateWindow(from: "2026-04-01", through: "2026-04-30", timeZone: utc)
 
@@ -48,12 +53,63 @@ private func photo(_ id: String, _ iso: String, favorite: Bool = false) -> Candi
         #expect(SearchRequest(window: april, limit: 100).results(photos).map(\.id) == ["a", "b"])
     }
 
+    @Test func mediaKeepsOnlyTheRequestedKinds() {
+        let items = [
+            photo("still", "2026-04-10T12:00:00Z"),
+            clip("movie", "2026-04-11T12:00:00Z", .video, seconds: 12.5),
+            clip("motion", "2026-04-12T12:00:00Z", .live),
+        ]
+        #expect(SearchRequest(window: april).results(items).map(\.id) == ["still"])
+        #expect(SearchRequest(window: april, media: [.video]).results(items).map(\.id) == ["movie"])
+        #expect(SearchRequest(window: april, media: [.video, .live]).results(items).map(\.id) == ["movie", "motion"])
+    }
+
+    @Test func aLivePhotoCanBeListedAsBothItsStillAndItsMotion() {
+        let items = [photo("LP", "2026-04-10T12:00:00Z"), clip("LP", "2026-04-10T12:00:00Z", .live)]
+        let results = SearchRequest(window: april, limit: 10, media: [.photo, .live]).results(items)
+        #expect(results.map(\.kind) == [.photo, .live])
+    }
+
+    @Test func favoritesAlbumAndLimitApplyToClipsToo() {
+        let items = (1...20).map { day in
+            clip("v\(day)", String(format: "2026-04-%02dT12:00:00Z", day), .video, favorite: day.isMultiple(of: 2))
+        }
+        let album: Set<String> = ["v2", "v3", "v4", "v8", "v16"]
+        let picks = SearchRequest(window: april, favoritesOnly: true, limit: 3, media: [.video])
+            .results(items, albumMembers: album)
+        #expect(picks.count == 3)
+        #expect(picks.allSatisfy { album.contains($0.id) && $0.favorite })
+        // Sampled across the month, not the first three days.
+        #expect(picks.last?.id == "v16")
+    }
+
     @Test func printsTheDocumentedShapeWithLocalCalendarDates() throws {
         let tokyo = TimeZone(identifier: "Asia/Tokyo")!
         // 16:00 UTC on Aug 14 is already Aug 15 in Tokyo.
         let photos = [photo("ABC-123", "2026-08-14T16:00:00Z", favorite: true)]
         #expect(try SearchRequest.json(photos, timeZone: tokyo)
             == #"[{"date":"2026-08-15","favorite":true,"height":3024,"id":"ABC-123","width":4032}]"#)
+    }
+
+    @Test func clipsCarryTheirKindAndDurationAndPhotosTheirKind() throws {
+        let items = [
+            photo("still", "2026-04-10T12:00:00Z"),
+            clip("movie", "2026-04-11T12:00:00Z", .video, seconds: 12.5),
+            clip("motion", "2026-04-12T12:00:00Z", .live, seconds: 2.8),
+        ]
+        #expect(try SearchRequest.json(items, media: [.photo, .video, .live], timeZone: utc) == """
+            [{"date":"2026-04-10","favorite":false,"height":3024,"id":"still","kind":"photo","width":4032},\
+            {"date":"2026-04-11","duration":12.5,"favorite":false,"height":1080,"id":"movie","kind":"video",\
+            "width":1920},\
+            {"date":"2026-04-12","duration":2.8,"favorite":false,"height":1080,"id":"motion","kind":"live",\
+            "width":1920}]
+            """)
+    }
+
+    @Test func askingForPhotosByNamePrintsTheSameAsTheDefault() throws {
+        let items = [photo("ABC-123", "2026-04-10T12:00:00Z")]
+        #expect(try SearchRequest.json(items, media: [.photo], timeZone: utc)
+            == SearchRequest.json(items, timeZone: utc))
     }
 
     @Test func noMatchesIsAnEmptyArray() throws {

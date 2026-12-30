@@ -1,0 +1,73 @@
+# Photo Collage
+
+Tools that turn a time period of the user's Apple Photos library into something to keep or share: a printed or on-screen **collage** of still photos, or a short **reel** of video. The agent judges the story from small previews; the tools do the geometry and the timing.
+
+## Shared language
+
+**Photos ID**:
+The Photos library's own identifier for a photo or clip, used everywhere a photo or clip is named.
+_Avoid_: Filename, asset name
+
+**Preview**:
+A small still image the agent reviews in place of the real photo or clip: a photo scaled down, or one frame from the middle of a clip.
+_Avoid_: Thumbnail (except as the `photos thumbnails` command name)
+
+**Title**:
+The short heading and date-range subtitle the agent writes for a collage or reel, from the dates and general themes only, never names, places, schools or text read from photos.
+
+**Draft**:
+A cheap, low-resolution rehearsal of the output that the agent checks before the one final render, which follows the draft exactly.
+
+**Manifest**:
+The record written beside a final output that says which Photos IDs went into it and how they were arranged.
+_Avoid_: Log, metadata file
+
+## Collage
+
+**Collage**:
+A single still image (JPEG, optionally also a PDF) arranging a set of photos on a paper background.
+
+**Layout plan**:
+The agent's description of a collage: title, canvas shape, print size, reading order, featured photos and title-card corner.
+_Avoid_: Layout, config
+
+**Featured photo**:
+One of the 1–3 strongest photos of a collage, drawn large to anchor the page.
+_Avoid_: Hero
+
+**Title card**:
+The paper-label piece inside a collage's arrangement that carries the title.
+_Avoid_: Banner, caption
+
+**Layout file**:
+The record a collage draft writes of every photo's placement, from which the final collage is drawn.
+
+## Reel
+
+**Reel**:
+A 30–90 second highlight video built from the clips of a time period, an album or favorites, joined with hard cuts.
+_Avoid_: Movie, montage, slideshow
+
+**Clip**:
+A piece of motion from the library that can go into a reel: a video, or the motion part of a Live Photo.
+_Avoid_: Video (when Live Photos are included), footage
+
+**Segment**:
+The stretch of a clip, from a start time to an end time, that plays in the reel.
+_Avoid_: Cut, trim, excerpt
+
+**Reel plan**:
+The agent's description of a reel for a draft: title, canvas, quality and the clips in playing order, each optionally with the segment to keep. The draft chooses the other segments.
+_Avoid_: Plan (on its own, where the collage's layout plan could be meant)
+
+**Edit file**:
+The record of a reel's clips in playing order with each one's segment, plus the canvas, quality and title, from which the final reel is rendered.
+_Avoid_: Timeline, edit list
+
+**Storyboard**:
+A single low-resolution image of a reel draft with one row per clip, showing the first, middle and last frame of its segment and its time range.
+_Avoid_: Contact sheet
+
+**Preview MP4**:
+The small, low-resolution video a reel draft writes for the user to watch before the final render. Not a preview in the shared sense.
+_Avoid_: Preview (on its own)
