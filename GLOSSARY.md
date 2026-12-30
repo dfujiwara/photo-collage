@@ -52,6 +52,10 @@ _Avoid_: Movie, montage, slideshow
 A piece of motion from the library that can go into a reel: a video, or the motion part of a Live Photo.
 _Avoid_: Video (when Live Photos are included), footage
 
+**Estimated length**:
+A live clip's `duration` when it is the fixed guess of about 3 seconds rather than its motion's measured length, flagged by `durationEstimated: true`. Search always gives the estimate, so it never loads every motion; metadata measures it.
+_Avoid_: Approximate duration, default length
+
 **Segment**:
 The stretch of a clip, from a start time to an end time, that plays in the reel.
 _Avoid_: Cut, trim, excerpt
