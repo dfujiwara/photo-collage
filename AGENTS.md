@@ -17,3 +17,7 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 ### Architecture
 
 How the tools, hand-off files and cross-cutting rules fit together: `docs/ARCHITECTURE.md`. Read it before changing a tool's boundary or a file passed between steps.
+
+### Verification
+
+How changes are checked, what needs a human run, and the definition of done: `docs/VERIFICATION.md`. Read it before finishing a change or opening a PR.
