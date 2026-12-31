@@ -48,29 +48,11 @@ public struct PhotoMetadata {
         let width: Int
         let height: Int
         let favorite: Bool
-        let latitude: Double?
-        let longitude: Double?
+        // The coordinate keys are always written, as null when absent; the clip keys only for a clip.
+        @Nullable var latitude: Double?
+        @Nullable var longitude: Double?
         let kind: MediaKind?
         let duration: Double?
         let durationEstimated: Bool?
-
-        enum CodingKeys: String, CodingKey {
-            case id, date, width, height, favorite, latitude, longitude, kind, duration, durationEstimated
-        }
-
-        // Always emit the coordinate keys, as null when absent, so the shape never varies.
-        func encode(to encoder: Encoder) throws {
-            var container = encoder.container(keyedBy: CodingKeys.self)
-            try container.encode(id, forKey: .id)
-            try container.encode(date, forKey: .date)
-            try container.encode(width, forKey: .width)
-            try container.encode(height, forKey: .height)
-            try container.encode(favorite, forKey: .favorite)
-            try container.encode(latitude, forKey: .latitude)
-            try container.encode(longitude, forKey: .longitude)
-            try container.encodeIfPresent(kind, forKey: .kind)
-            try container.encodeIfPresent(duration, forKey: .duration)
-            try container.encodeIfPresent(durationEstimated, forKey: .durationEstimated)
-        }
     }
 }
