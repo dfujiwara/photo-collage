@@ -45,8 +45,14 @@ public struct ReelSettings: Codable, Equatable, Sendable {
 /// An edit file: the reel's title, canvas and quality, and its clips in order by Photos ID, each with
 /// the segment to play and any date label. `compose-reel --edit-from` renders it exactly as written.
 /// Version 2 added the date labels; a version 1 edit file still reads, with none.
-public struct ReelEdit: ReelRecord, Equatable, Sendable {
+///
+/// The manifest written beside a reel, named after the whole output file name (reel.mp4 gets
+/// reel.mp4.manifest.json), has the same shape at its own version: the clips played, in order. In
+/// JSON the settings are top-level fields beside the version and the clips, not an object of their own.
+public struct ReelEdit: Codable, Equatable, Sendable {
     public static let currentVersion = 2
+    /// The version of the manifest beside a reel.
+    public static let manifestVersion = 1
     /// The edit file versions this compose-reel reads.
     static let readableVersions = 1...currentVersion
 
@@ -101,8 +107,38 @@ public struct ReelEdit: ReelRecord, Equatable, Sendable {
         }
     }
 
+    /// The manifest beside a reel that played `clips` with these settings.
+    static func manifest(settings: ReelSettings, clips: [Clip]) -> ReelEdit {
+        ReelEdit(version: manifestVersion, settings: settings, clips: clips)
+    }
+
+    /// Reads the manifest beside a reel.
+    public static func readManifest(from file: URL) throws -> ReelEdit {
+        guard let data = FileManager.default.contents(atPath: file.path),
+              let manifest = try? JSONDecoder().decode(ReelEdit.self, from: data) else {
+            throw UsageError("\(file.path) is not a reel manifest.")
+        }
+        return manifest
+    }
+
     func write(to file: URL) throws {
         try JSONOutput.write(self, to: file)
+    }
+
+    private enum CodingKeys: String, CodingKey { case version, clips }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(version: try container.decode(Int.self, forKey: .version),
+                  settings: try ReelSettings(from: decoder),
+                  clips: try container.decode([Clip].self, forKey: .clips))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(version, forKey: .version)
+        try settings.encode(to: encoder)
+        try container.encode(clips, forKey: .clips)
     }
 
     /// Parses and checks an edit file. Every problem is a `UsageError` saying what to fix. `version`
@@ -115,34 +151,6 @@ public struct ReelEdit: ReelRecord, Equatable, Sendable {
         }
         self.init(settings: document.settings,
                   clips: document.clips.map { Clip(id: $0.id, segment: $0.segment!, label: $0.detail) })
-    }
-}
-
-/// An edit file or a manifest: a version, the reel's settings and its clips with their segments. In
-/// JSON the settings are top-level fields beside the version and the clips, not an object of their own.
-public protocol ReelRecord: Codable {
-    var version: Int { get }
-    var settings: ReelSettings { get }
-    var clips: [ReelEdit.Clip] { get }
-
-    init(version: Int, settings: ReelSettings, clips: [ReelEdit.Clip])
-}
-
-private enum ReelRecordKeys: String, CodingKey { case version, clips }
-
-extension ReelRecord {
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: ReelRecordKeys.self)
-        self.init(version: try container.decode(Int.self, forKey: .version),
-                  settings: try ReelSettings(from: decoder),
-                  clips: try container.decode([ReelEdit.Clip].self, forKey: .clips))
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: ReelRecordKeys.self)
-        try container.encode(version, forKey: .version)
-        try settings.encode(to: encoder)
-        try container.encode(clips, forKey: .clips)
     }
 }
 
@@ -271,36 +279,5 @@ struct ReelDocument<Detail> {
             canvas: try CollageCanvas.parse(fields.canvas, default: .portrait, for: "canvas"),
             quality: try ClipQuality.parse(fields.quality.map(String.init), default: .hd1080, for: "quality"))
         self.clips = clips
-    }
-}
-
-/// The record written beside a reel, named after the whole output file name (reel.mp4 gets
-/// reel.mp4.manifest.json): the title, canvas and quality, and the clips played, in order, by Photos
-/// ID with their segments.
-public struct ReelManifest: ReelRecord, Equatable, Sendable {
-    public static let currentVersion = 1
-
-    public typealias Clip = ReelEdit.Clip
-
-    public var version: Int
-    public var settings: ReelSettings
-    public var clips: [Clip]
-
-    public init(version: Int = currentVersion, settings: ReelSettings, clips: [Clip]) {
-        self.version = version
-        self.settings = settings
-        self.clips = clips
-    }
-
-    public static func read(from file: URL) throws -> ReelManifest {
-        guard let data = FileManager.default.contents(atPath: file.path),
-              let manifest = try? JSONDecoder().decode(ReelManifest.self, from: data) else {
-            throw UsageError("\(file.path) is not a reel manifest.")
-        }
-        return manifest
-    }
-
-    func write(to file: URL) throws {
-        try JSONOutput.write(self, to: file)
     }
 }

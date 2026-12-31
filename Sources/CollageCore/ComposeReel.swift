@@ -202,7 +202,7 @@ public struct ReelRequest: Sendable {
                                                   detectSubjects: detectSubjects)
         // The edit file's clips that played, as written: segments and date labels.
         let played = Set(outcome.used.map(\.id))
-        let record = ReelManifest(settings: edit.settings, clips: edit.clips.filter { played.contains($0.id) })
+        let record = ReelEdit.manifest(settings: edit.settings, clips: edit.clips.filter { played.contains($0.id) })
         try record.write(to: manifest)
         return ReelResult(output: output, manifest: manifest, width: size.width, height: size.height,
                           duration: outcome.duration, used: outcome.used.count, notUsed: outcome.notUsed)

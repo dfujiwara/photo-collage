@@ -152,7 +152,7 @@ final class ReelWork: TemporaryFolder {
         #expect(result.manifest == work.file("out.mp4.manifest.json"))
 
         let text = try String(contentsOf: result.manifest, encoding: .utf8)
-        let manifest = try ReelManifest.read(from: result.manifest)
+        let manifest = try ReelEdit.readManifest(from: result.manifest)
         #expect(manifest.version == 1)
         #expect(manifest.settings.title == "Spring" && manifest.settings.subtitle == "April 2026")
         #expect(manifest.settings.canvas == .square && manifest.settings.quality == .hd1080)
@@ -180,7 +180,7 @@ final class ReelWork: TemporaryFolder {
         try work.edit([("A", 0, 1), ("B", 0, 1)], labels: ["B": "Dec 24"], version: 2)
         let result = try await work.request("--output out.mp4 --edit-from edit.json --inputs clips.json").run()
 
-        let manifest = try ReelManifest.read(from: result.manifest)
+        let manifest = try ReelEdit.readManifest(from: result.manifest)
         #expect(manifest.clips.map(\.label) == [nil, "Dec 24"])
         // A clip without a label has no label field, not an empty one.
         let text = try String(contentsOf: result.manifest, encoding: .utf8)
@@ -202,7 +202,7 @@ final class ReelWork: TemporaryFolder {
         #expect(try await reel.lettering(at: 0.3).count > 2_000)  // The title, as before.
         let corner = Self.labelCorner
         #expect(try await reel.lettering(at: 1.6, rows: corner.rows, columns: corner.columns).count == 0)
-        #expect(try ReelManifest.read(from: result.manifest).clips.map(\.label) == [nil, nil])
+        #expect(try ReelEdit.readManifest(from: result.manifest).clips.map(\.label) == [nil, nil])
     }
 
     @Test func theTitleAndSubtitleShowOverTheOpeningClipThenFadeOut() async throws {
@@ -833,7 +833,7 @@ final class ReelWork: TemporaryFolder {
         let result = try await work.request("--output r.mp4 --edit-from edit.json --inputs clips.json").run()
         #expect(result.width == 2160 && result.height == 2160)
         #expect(try await ReelReader(result.output).size() == CGSize(width: 2160, height: 2160))
-        #expect(try ReelManifest.read(from: result.manifest).settings.quality == .uhd2160)
+        #expect(try ReelEdit.readManifest(from: result.manifest).settings.quality == .uhd2160)
 
         // An edit file at 2160 doubles the portrait canvas; leaving out canvas and quality gives 1080 portrait.
         try work.edit([("A", 0, 0.5)], canvas: "portrait", quality: 2160, name: "uhd.json")
@@ -953,7 +953,7 @@ final class ReelWork: TemporaryFolder {
             + #"video. Export the clip again.","reason":"unreadable"}"#))
         // The reel is still written, with what could be used.
         #expect(abs(try await ReelReader(result.output).duration - 1) < 0.1)
-        #expect(try ReelManifest.read(from: result.manifest).clips.map(\.id) == ["A"])
+        #expect(try ReelEdit.readManifest(from: result.manifest).clips.map(\.id) == ["A"])
     }
 
     @Test func aReelWithNoUsableClipFails() async throws {
