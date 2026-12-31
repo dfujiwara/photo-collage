@@ -187,24 +187,6 @@ final class ReelWork: TemporaryFolder {
         #expect(text.components(separatedBy: #""label""#).count == 2)
     }
 
-    @Test func aVersion1EditFileRendersAsBeforeWithNoDateLabels() async throws {
-        let work = try ReelWork()
-        try await work.clip("a.mov", seconds: 1, bands: [.blue])
-        try await work.clip("b.mov", seconds: 2.5, bands: [.red])
-        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"}]"#)
-        // Version 1 had no labels, so one written into it anyway is not drawn.
-        try work.edit([("A", 0, 1), ("B", 0, 2.5)], labels: ["B": "Dec 24"], version: 1)
-        let request = try work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
-        #expect(request.edit.clips.map(\.label) == [nil, nil])
-        let result = try await request.run()
-        let reel = ReelReader(result.output)
-
-        #expect(try await reel.lettering(at: 0.3).count > 2_000)  // The title, as before.
-        let corner = Self.labelCorner
-        #expect(try await reel.lettering(at: 1.6, rows: corner.rows, columns: corner.columns).count == 0)
-        #expect(try ReelEdit.readManifest(from: result.manifest).clips.map(\.label) == [nil, nil])
-    }
-
     @Test func theTitleAndSubtitleShowOverTheOpeningClipThenFadeOut() async throws {
         let work = try ReelWork()
         try await work.clip("a.mov", seconds: 2.5, bands: [.blue])
@@ -651,21 +633,6 @@ final class ReelWork: TemporaryFolder {
         }.count == 0)
     }
 
-    @Test func aVersion1EditFileStillEndsWithTheFade() async throws {
-        let work = try ReelWork()
-        try await work.clip("a.mov", seconds: 1, bands: [.blue])
-        try await work.clip("b.mov", seconds: 3, bands: [.red])
-        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"}]"#)
-        try work.edit([("A", 0, 1), ("B", 0, 3)], version: 1)
-        let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
-            .run().output)
-
-        #expect(try await reel.color(at: 2.9).matches(.red, tolerance: 20))
-        let partway = try await reel.color(at: 3.5).brightness
-        #expect(partway > 60 && partway < 190, "\(partway)")
-        #expect(try await reel.color(at: try await reel.duration - 0.01).isAboutBlack)
-    }
-
     @Test func aClipCloseToTheCanvasShapeIsCroppedToFillItAroundItsSubject() async throws {
         let work = try ReelWork()
         // A 3:4 clip, close to the portrait canvas, in quarters: red, green, green, blue.
@@ -877,7 +844,9 @@ final class ReelWork: TemporaryFolder {
         (#"{"title": "T", "quality": 720, "clips": [{"id": "A", "start": 0, "end": 1}]}"#,
          "quality must be one of: 1080, 2160."),
         (#"{"version": 3, "title": "T", "clips": [{"id": "A", "start": 0, "end": 1}]}"#,
-         "The edit file is version 3; this compose-reel reads versions 1 to 2. Draft the reel again."),
+         "The edit file is version 3; this compose-reel reads version 2. Draft the reel again."),
+        (#"{"version": 1, "title": "T", "clips": [{"id": "A", "start": 0, "end": 1}]}"#,
+         "The edit file is version 1; this compose-reel reads version 2. Draft the reel again."),
     ])
     func invalidEditFilesAreUsageErrors(edit: String, expected: String) throws {
         let work = try ReelWork()
@@ -926,7 +895,7 @@ final class ReelWork: TemporaryFolder {
         guard case .version = try work.parse("--version") else { Issue.record("expected version"); return }
         #expect(ReelInvocation.versionText == "compose-reel \(PhotoCollage.version)")
         for option in ["--output", "--edit-from <edit.json>", "--inputs <clips.json>", "quality   1080|2160",
-                       "Exit status", "date label", #""label": "Dec 24""#, "version 1", "fades to black",
+                       "Exit status", "date label", #""label": "Dec 24""#, "the only version read", "fades to black",
                        "its sound fades out with it"] {
             #expect(ReelInvocation.usage.contains(option), "\(option)")
         }

@@ -52,7 +52,7 @@ public enum ReelInvocation {
           clips     the clips by Photos ID in the order they play, each once; start and end are the
                     seconds of the clip to play; label, optional, is the clip's date label, drawn
                     exactly as written
-          version   optional; an edit file of version 1 still renders, with no date labels
+          version   optional; 2, the only version read
           canvas    portrait|landscape|square (default portrait): 1080x1920, 1920x1080 or 1080x1080
           quality   1080|2160 (default 1080); 2160 doubles the size
           subtitle  optional

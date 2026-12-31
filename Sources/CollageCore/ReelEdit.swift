@@ -44,7 +44,7 @@ public struct ReelSettings: Codable, Equatable, Sendable {
 
 /// An edit file: the reel's title, canvas and quality, and its clips in order by Photos ID, each with
 /// the segment to play and any date label. `compose-reel --edit-from` renders it exactly as written.
-/// Version 2 added the date labels; a version 1 edit file still reads, with none.
+/// Version 2 added the date labels; it is the only version read.
 ///
 /// The manifest written beside a reel, named after the whole output file name (reel.mp4 gets
 /// reel.mp4.manifest.json), has the same shape at its own version: the clips played, in order. In
@@ -53,8 +53,6 @@ public struct ReelEdit: Codable, Equatable, Sendable {
     public static let currentVersion = 2
     /// The version of the manifest beside a reel.
     public static let manifestVersion = 1
-    /// The edit file versions this compose-reel reads.
-    static let readableVersions = 1...currentVersion
 
     /// One clip's segment, the seconds from `start` to `end` of the clip, and the date label drawn
     /// over it, exactly as written, if it has one.
@@ -143,11 +141,10 @@ public struct ReelEdit: Codable, Equatable, Sendable {
 
     /// Parses and checks an edit file. Every problem is a `UsageError` saying what to fix. `version`
     /// (the current one), `subtitle`, `canvas` (portrait), `quality` (1080) and each clip's `label`
-    /// may be left out. A version 1 edit file reads with no labels.
+    /// may be left out.
     public init(json data: Data) throws {
-        let document = try ReelDocument(json: data, kind: .editFile) { entry, _, version in
-            // Date labels came with version 2 of the edit file.
-            (version ?? Self.currentVersion) >= 2 ? entry.label.flatMap { $0.isEmpty ? nil : $0 } : nil
+        let document = try ReelDocument(json: data, kind: .editFile) { entry, _ in
+            entry.label.flatMap { $0.isEmpty ? nil : $0 }
         }
         self.init(settings: document.settings,
                   clips: document.clips.map { Clip(id: $0.id, segment: $0.segment!, label: $0.detail) })
@@ -235,17 +232,16 @@ struct ReelDocument<Detail> {
     var settings: ReelSettings
     var clips: [Clip]
 
-    /// `detail` reads a clip's own detail from its entry, given its checked id and the document's
-    /// version, if it gives one; it throws a `UsageError` when the detail is wrong.
+    /// `detail` reads a clip's own detail from its entry, given its checked id; it throws a
+    /// `UsageError` when the detail is wrong.
     init(json data: Data, kind: Kind,
-         detail: (_ entry: ReelDocumentEntry, _ id: String, _ version: Int?) throws -> Detail) throws {
+         detail: (_ entry: ReelDocumentEntry, _ id: String) throws -> Detail) throws {
         guard let fields = try? JSONDecoder().decode(ReelDocumentFields.self, from: data) else {
             throw UsageError("\(kind.capitalName) must be a JSON object: \(kind.shape)")
         }
-        let versions = ReelEdit.readableVersions
-        if kind == .editFile, let version = fields.version, !versions.contains(version) {
-            throw UsageError("The edit file is version \(version); this compose-reel reads versions "
-                             + "\(versions.lowerBound) to \(versions.upperBound). Draft the reel again.")
+        if kind == .editFile, let version = fields.version, version != ReelEdit.currentVersion {
+            throw UsageError("The edit file is version \(version); this compose-reel reads version "
+                             + "\(ReelEdit.currentVersion). Draft the reel again.")
         }
         guard let title = fields.title else { throw UsageError("\(kind.capitalName) needs a title.") }
         guard let entries = fields.clips, !entries.isEmpty else {
@@ -272,7 +268,7 @@ struct ReelDocument<Detail> {
             guard !clips.contains(where: { $0.id == id }) else {
                 throw UsageError("\(kind.capitalName) lists clip \(id) more than once; a reel plays each clip once.")
             }
-            clips.append(Clip(id: id, segment: segment, detail: try detail(entry, id, fields.version)))
+            clips.append(Clip(id: id, segment: segment, detail: try detail(entry, id)))
         }
         settings = ReelSettings(
             title: title, subtitle: fields.subtitle ?? "",
