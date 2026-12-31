@@ -22,7 +22,7 @@ public struct ReelPlan: Equatable, Sendable {
 
     /// Parses and checks a plan. Every problem is a `UsageError` saying what to fix.
     public init(json data: Data) throws {
-        let document = try ReelDocument(json: data, kind: .plan) { entry, id, _ -> ReelCaptureDate? in
+        let document = try ReelDocument(json: data, kind: .plan) { entry, id -> ReelCaptureDate? in
             guard let text = entry.date else { return nil }
             guard let date = ReelCaptureDate(iso: text) else {
                 throw UsageError("Clip \(id) in the plan has the date \"\(text)\", which is not ISO 8601. Copy it "

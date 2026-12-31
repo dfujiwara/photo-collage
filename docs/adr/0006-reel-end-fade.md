@@ -4,6 +4,8 @@
 
 Spec: [#61 Reels fade to black at the end](https://github.com/dfujiwara/photo-collage/issues/61). Builds on ADRs 0003 and 0005.
 
+*Amended (#75): compose-reel no longer reads version 1 edit files (see ADR 0005), so "old edit files" below means version 2 ones.*
+
 ## 01 Context
 
 A reel ended on a hard cut: the last clip's picture stopped dead at its final frame, and its sound dropped away with the same 0.1 s fade it gets at every other cut. The ending felt abrupt, with no sense that the reel was finishing.
@@ -24,7 +26,7 @@ Every reel ends with an **end fade**: the picture, and the last clip's sound, fa
 ## 03 Consequences
 
 - The last second of the last clip is partly dark. The photo-reel skill tells the agent to leave the moment to end on before it.
-- Old edit files, of version 1 or 2, render unchanged and still end with the fade.
+- Old edit files render unchanged and still end with the fade.
 - The fade's length, colour and curve are fixed; there is no setting for them.
 
 ## 04 Options considered
