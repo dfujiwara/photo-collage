@@ -133,7 +133,8 @@ public enum ReelError: LocalizedError, Equatable {
 
 /// The fade to black that ends every reel: over the final `min(1 s, segment length / 3)` of the last
 /// clip that is used, the whole finished frame, lettering and all, darkens evenly from full brightness
-/// to black at the reel's last frame. It lies inside the last segment, so it adds no time (ADR 0006).
+/// to black at the reel's last frame, and the clip's sound fades to silence over the same span. It lies
+/// inside the last segment, so it adds no time (ADR 0006).
 public struct ReelEndFade: Equatable, Sendable {
     /// The longest the fade lasts, in seconds.
     public static let longest = 1.0
@@ -160,7 +161,8 @@ public struct ReelEndFade: Equatable, Sendable {
 }
 
 /// Renders clips' segments, in order with hard cuts, into an SDR H.264 MP4 at 30 fps, keeping each clip's
-/// own sound with short fades at every cut, and fades the last clip used to black (`ReelEndFade`).
+/// own sound with short fades at every cut, and fades the last clip used to black (`ReelEndFade`), its
+/// sound fading out over the same span in place of its short fade at the end.
 enum ReelRender {
     static let frameRate: Int32 = 30
     /// The fade in and out of each clip's sound at a cut, in seconds.
@@ -198,6 +200,9 @@ enum ReelRender {
         var placedRanges: [ClosedRange<Double>] = []
         var notUsed: [ReelClipFailure] = []
         var hasAudio = false
+        // Each sounded clip's fade out at its cut, set once the loop is done: the clip that ends the reel
+        // isn't known until then, and its sound fades over the end fade instead (ramps mustn't overlap).
+        var endRamps: [(clip: Int, range: CMTimeRange)] = []
         var cursor = CMTime.zero
 
         for clip in clips {
@@ -229,8 +234,7 @@ enum ReelRender {
                 let fade = CMTime(seconds: min(audioFade, range.duration.seconds / 4), preferredTimescale: 600)
                 fades.setVolumeRamp(fromStartVolume: 0, toEndVolume: 1,
                                     timeRange: CMTimeRange(start: placed.start, duration: fade))
-                fades.setVolumeRamp(fromStartVolume: 1, toEndVolume: 0,
-                                    timeRange: CMTimeRange(start: placed.end - fade, duration: fade))
+                endRamps.append((clip: used.count, range: CMTimeRange(start: placed.end - fade, duration: fade)))
             }
             let upright = natural.applying(transform)
             var subject: CGRect?
@@ -249,6 +253,13 @@ enum ReelRender {
         // Only now is the clip that ends the reel known: clips after it may have been left out.
         let endFade = ReelEndFade(segment: lastPlaced)
         last.endFade = endFade
+        for ramp in endRamps {
+            let range = ramp.clip == used.count - 1
+                ? CMTimeRange(start: CMTime(seconds: endFade.span.lowerBound, preferredTimescale: 600),
+                              end: CMTime(seconds: endFade.span.upperBound, preferredTimescale: 600))
+                : ramp.range
+            fades.setVolumeRamp(fromStartVolume: 1, toEndVolume: 0, timeRange: range)
+        }
         if !hasAudio { composition.removeTrack(audio) }
 
         let videoComposition = AVMutableVideoComposition()

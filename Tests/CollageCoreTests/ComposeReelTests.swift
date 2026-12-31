@@ -501,6 +501,52 @@ final class ReelWork {
         #expect(brightness(try await reel.color(at: duration - 0.01)) < 16)
     }
 
+    @Test func theLastClipsSoundFadesOutWithThePictureWhileOtherCutsKeepTheirShortDips() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 1, bands: [.red])
+        try await work.clip("b.mov", seconds: 3, bands: [.blue])
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"}]"#)
+        try work.edit([("A", 0, 1), ("B", 0, 3)])
+        let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
+            .run().output)
+
+        // The tone is at half of full scale; 10 ms windows. B plays from 1 s to 4 s, fading over 3 s to 4 s.
+        let loudness = try await reel.loudness(window: 0.01)
+        #expect(loudness.count >= 395)
+        // The cut between A and B still dips only briefly.
+        #expect(loudness[99] < 0.1 && loudness[100] < 0.1)
+        #expect(loudness[95] > 0.1 && loudness[105] > 0.1)
+        // Full until the fade starts.
+        #expect(loudness[250] > 0.35 && loudness[295] > 0.35)
+        // Across the final second the sound falls step by step, toward silence by the end.
+        var previous = 1.0
+        for index in [320, 340, 360, 380] {
+            #expect(loudness[index] < previous - 0.03, "\(index): \(loudness[index]) after \(previous)")
+            previous = loudness[index]
+        }
+        #expect(loudness[350] > 0.15 && loudness[350] < 0.35, "\(loudness[350])")
+        #expect(loudness[392] < 0.05, "\(loudness[392])")
+    }
+
+    @Test func aReelWhoseLastClipHasNoSoundStillRendersWithTheCutsShortDip() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 2, bands: [.red])
+        try await work.clip("b.mov", seconds: 3, bands: [.blue], tone: false)
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"}]"#)
+        try work.edit([("A", 0, 2), ("B", 0, 3)])
+        let result = try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json").run()
+        #expect(result.failure == nil)
+        let reel = ReelReader(result.output)
+        #expect(abs(try await reel.duration - 5) < 0.05)
+
+        // A keeps its full sound up to its short fade at the cut; B is silent.
+        let loudness = try await reel.loudness(window: 0.01)
+        #expect(loudness.count >= 199)
+        #expect(loudness[150] > 0.35 && loudness[195] > 0.1)
+        #expect(loudness[199] < 0.1)
+        #expect(loudness.dropFirst(205).allSatisfy { $0 < 0.02 })
+    }
+
     @Test func aShortLastClipFadesOnlyOverItsFinalThird() async throws {
         let work = try ReelWork()
         try await work.clip("a.mov", seconds: 1, bands: [.red])
@@ -816,7 +862,8 @@ final class ReelWork {
         guard case .version = try work.parse("--version") else { Issue.record("expected version"); return }
         #expect(ReelInvocation.versionText == "compose-reel \(PhotoCollage.version)")
         for option in ["--output", "--edit-from <edit.json>", "--inputs <clips.json>", "--canvas", "--quality 1080|2160",
-                       "Exit status", "date label", #""label": "Dec 24""#, "version 1", "fades to black"] {
+                       "Exit status", "date label", #""label": "Dec 24""#, "version 1", "fades to black",
+                       "its sound fades out with it"] {
             #expect(ReelInvocation.usage.contains(option), "\(option)")
         }
     }
