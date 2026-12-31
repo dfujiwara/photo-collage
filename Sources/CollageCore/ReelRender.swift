@@ -198,6 +198,9 @@ enum ReelRender {
         var placedRanges: [ClosedRange<Double>] = []
         var notUsed: [ReelClipFailure] = []
         var hasAudio = false
+        // Each sounded clip's fade out at its cut, set once the loop is done: the clip that ends the reel
+        // isn't known until then, and its sound fades over the end fade instead (ramps mustn't overlap).
+        var endRamps: [(clip: Int, range: CMTimeRange)] = []
         var cursor = CMTime.zero
 
         for clip in clips {
@@ -229,8 +232,7 @@ enum ReelRender {
                 let fade = CMTime(seconds: min(audioFade, range.duration.seconds / 4), preferredTimescale: 600)
                 fades.setVolumeRamp(fromStartVolume: 0, toEndVolume: 1,
                                     timeRange: CMTimeRange(start: placed.start, duration: fade))
-                fades.setVolumeRamp(fromStartVolume: 1, toEndVolume: 0,
-                                    timeRange: CMTimeRange(start: placed.end - fade, duration: fade))
+                endRamps.append((clip: used.count, range: CMTimeRange(start: placed.end - fade, duration: fade)))
             }
             let upright = natural.applying(transform)
             var subject: CGRect?
@@ -249,6 +251,13 @@ enum ReelRender {
         // Only now is the clip that ends the reel known: clips after it may have been left out.
         let endFade = ReelEndFade(segment: lastPlaced)
         last.endFade = endFade
+        for ramp in endRamps {
+            let range = ramp.clip == used.count - 1
+                ? CMTimeRange(start: CMTime(seconds: endFade.span.lowerBound, preferredTimescale: 600),
+                              end: CMTime(seconds: endFade.span.upperBound, preferredTimescale: 600))
+                : ramp.range
+            fades.setVolumeRamp(fromStartVolume: 1, toEndVolume: 0, timeRange: range)
+        }
         if !hasAudio { composition.removeTrack(audio) }
 
         let videoComposition = AVMutableVideoComposition()
