@@ -135,28 +135,46 @@ public enum ReelError: LocalizedError, Equatable {
 /// clip that is used, the whole finished frame, lettering and all, darkens evenly from full brightness
 /// to black at the reel's last frame, and the clip's sound fades to silence over the same span. It lies
 /// inside the last segment, so it adds no time (ADR 0006).
-public struct ReelEndFade: Equatable, Sendable {
+struct ReelEndFade: Sendable {
     /// The longest the fade lasts, in seconds.
-    public static let longest = 1.0
+    static let longest = 1.0
 
     /// Where the last used segment plays in the reel, in seconds from its start.
-    public var segment: ClosedRange<Double>
-
-    public init(segment: ClosedRange<Double>) { self.segment = segment }
+    var segment: ClosedRange<Double>
 
     /// How long the fade lasts: a second, or a third of a segment shorter than three.
-    public var length: Double { min(Self.longest, (segment.upperBound - segment.lowerBound) / 3) }
+    var length: Double { min(Self.longest, (segment.upperBound - segment.lowerBound) / 3) }
 
     /// Where the fade plays in the reel, ending as the reel ends.
-    public var span: ClosedRange<Double> { (segment.upperBound - length)...segment.upperBound }
+    var span: ClosedRange<Double> { (segment.upperBound - length)...segment.upperBound }
 
-    /// How bright the frame at `time` seconds into the reel is drawn, from 1 before the fade to 0 at
-    /// the reel's last frame, which starts `frameDuration` seconds before its end.
-    func brightness(at time: Double, frameDuration: Double) -> Double {
-        let start = span.lowerBound, last = span.upperBound - frameDuration
+    /// How bright the frame at `time` seconds into a reel of `frameRate` frames a second is drawn, from 1
+    /// before the fade to 0 at the reel's last frame: the last that starts before the reel ends, wherever
+    /// the end falls between frames. Any time from that frame's start on is black.
+    func brightness(at time: Double, frameRate: Int32 = ReelRender.frameRate) -> Double {
+        let rate = Double(frameRate)
+        // The tolerance keeps an end that is a whole frame from being read as just past one.
+        let last = ((span.upperBound * rate - 1e-6).rounded(.up) - 1) / rate
+        let start = span.lowerBound
         guard time > start else { return 1 }
-        guard last > start else { return 0 }
-        return min(1, max(0, (last - time) / (last - start)))
+        guard time < last - 1e-6, last > start else { return 0 }
+        return min(1, (last - time) / (last - start))
+    }
+
+    /// `image`, a finished frame of the reel at `time` seconds, darkened to `brightness(at:)`: scaled toward
+    /// black in sRGB's gamma-encoded values, not Core Image's linear ones, so the picture darkens evenly to
+    /// the eye rather than holding and then dropping (ADR 0006). Frames before the fade come back as they are.
+    func apply(to image: CIImage, at time: Double) -> CIImage {
+        let brightness = brightness(at: time)
+        guard brightness < 1 else { return image }
+        let scale = CGFloat(brightness)
+        return image.applyingFilter("CILinearToSRGBToneCurve")
+            .applyingFilter("CIColorMatrix", parameters: [
+                "inputRVector": CIVector(x: scale, y: 0, z: 0, w: 0),
+                "inputGVector": CIVector(x: 0, y: scale, z: 0, w: 0),
+                "inputBVector": CIVector(x: 0, y: 0, z: scale, w: 0),
+            ])
+            .applyingFilter("CISRGBToneCurveToLinear")
     }
 }
 
@@ -200,9 +218,10 @@ enum ReelRender {
         var placedRanges: [ClosedRange<Double>] = []
         var notUsed: [ReelClipFailure] = []
         var hasAudio = false
-        // Each sounded clip's fade out at its cut, set once the loop is done: the clip that ends the reel
-        // isn't known until then, and its sound fades over the end fade instead (ramps mustn't overlap).
-        var endRamps: [(clip: Int, range: CMTimeRange)] = []
+        // The last used clip's short fade out at its cut, if it has sound, set only once the next clip is
+        // used: until then it may be the clip that ends the reel, whose sound fades over the end fade
+        // instead (ramps mustn't overlap).
+        var pendingEndRamp: CMTimeRange?
         var cursor = CMTime.zero
 
         for clip in clips {
@@ -219,8 +238,8 @@ enum ReelRender {
                 notUsed.append(.segmentOutOfRange(clip.id, end: clip.segment.end, length: length.seconds))
                 continue
             }
-            let range = CMTimeRange(start: CMTime(seconds: clip.segment.start, preferredTimescale: 600),
-                                    end: CMTimeMinimum(CMTime(seconds: clip.segment.end, preferredTimescale: 600), length))
+            let wanted = CMTimeRange(seconds: clip.segment.start...clip.segment.end)
+            let range = CMTimeRange(start: wanted.start, end: CMTimeMinimum(wanted.end, length))
             do {
                 try video.insertTimeRange(range, of: source, at: cursor)
             } catch {
@@ -228,13 +247,16 @@ enum ReelRender {
                 continue
             }
             let placed = CMTimeRange(start: cursor, duration: range.duration)
+            // This clip is used, so the one before it doesn't end the reel and keeps its short fade.
+            if let ramp = pendingEndRamp { fades.setVolumeRamp(fromStartVolume: 1, toEndVolume: 0, timeRange: ramp) }
+            pendingEndRamp = nil
             if let sound = try? await asset.loadTracks(withMediaType: .audio).first,
                (try? audio.insertTimeRange(range, of: sound, at: cursor)) != nil {
                 hasAudio = true
                 let fade = CMTime(seconds: min(audioFade, range.duration.seconds / 4), preferredTimescale: 600)
                 fades.setVolumeRamp(fromStartVolume: 0, toEndVolume: 1,
                                     timeRange: CMTimeRange(start: placed.start, duration: fade))
-                endRamps.append((clip: used.count, range: CMTimeRange(start: placed.end - fade, duration: fade)))
+                pendingEndRamp = CMTimeRange(start: placed.end - fade, duration: fade)
             }
             let upright = natural.applying(transform)
             var subject: CGRect?
@@ -253,12 +275,8 @@ enum ReelRender {
         // Only now is the clip that ends the reel known: clips after it may have been left out.
         let endFade = ReelEndFade(segment: lastPlaced)
         last.endFade = endFade
-        for ramp in endRamps {
-            let range = ramp.clip == used.count - 1
-                ? CMTimeRange(start: CMTime(seconds: endFade.span.lowerBound, preferredTimescale: 600),
-                              end: CMTime(seconds: endFade.span.upperBound, preferredTimescale: 600))
-                : ramp.range
-            fades.setVolumeRamp(fromStartVolume: 1, toEndVolume: 0, timeRange: range)
+        if pendingEndRamp != nil {
+            fades.setVolumeRamp(fromStartVolume: 1, toEndVolume: 0, timeRange: CMTimeRange(seconds: endFade.span))
         }
         if !hasAudio { composition.removeTrack(audio) }
 
@@ -328,6 +346,14 @@ enum ReelRender {
     }
 }
 
+extension CMTimeRange {
+    /// A range of seconds as a time range at 600 ticks a second, the timescale the reel's times use.
+    fileprivate init(seconds: ClosedRange<Double>) {
+        self.init(start: CMTime(seconds: seconds.lowerBound, preferredTimescale: 600),
+                  end: CMTime(seconds: seconds.upperBound, preferredTimescale: 600))
+    }
+}
+
 /// What the compositor draws for one segment of the reel.
 final class ReelInstruction: NSObject, AVVideoCompositionInstructionProtocol, @unchecked Sendable {
     let timeRange: CMTimeRange
@@ -376,21 +402,7 @@ final class ReelInstruction: NSObject, AVVideoCompositionInstructionProtocol, @u
         if let overlay = clip.overlay {
             image = overlay(image, time - timeRange.start.seconds, timeRange.duration.seconds)
         }
-        if let endFade {
-            let brightness = endFade.brightness(at: time, frameDuration: 1 / Double(ReelRender.frameRate))
-            if brightness < 1 {
-                // Scaled toward the canvas's black in sRGB's gamma-encoded values, not Core Image's linear
-                // ones, so the picture darkens evenly to the eye rather than holding and then dropping.
-                let scale = CGFloat(brightness)
-                image = image.applyingFilter("CILinearToSRGBToneCurve")
-                    .applyingFilter("CIColorMatrix", parameters: [
-                        "inputRVector": CIVector(x: scale, y: 0, z: 0, w: 0),
-                        "inputGVector": CIVector(x: 0, y: scale, z: 0, w: 0),
-                        "inputBVector": CIVector(x: 0, y: 0, z: scale, w: 0),
-                    ])
-                    .applyingFilter("CISRGBToneCurveToLinear")
-            }
-        }
+        if let endFade { image = endFade.apply(to: image, at: time) }
         return image.cropped(to: CGRect(origin: .zero, size: canvas))
     }
 }

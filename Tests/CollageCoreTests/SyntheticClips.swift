@@ -21,6 +21,12 @@ struct RGB: Equatable {
         abs(red - other.red) <= tolerance && abs(green - other.green) <= tolerance
             && abs(blue - other.blue) <= tolerance
     }
+
+    /// The brightest of the channels: how bright a frame of one colour is drawn.
+    var brightness: Int { max(red, green, blue) }
+
+    /// Whether this is black, give or take what video compression does to it.
+    var isAboutBlack: Bool { brightness < 16 }
 }
 
 /// The colour at the middle of a frame.
