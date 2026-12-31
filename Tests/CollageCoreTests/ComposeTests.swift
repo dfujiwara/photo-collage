@@ -483,22 +483,4 @@ private let exportList = #"[{"id":"A","path":"a.jpg"},{"id":"B","error":"timed_o
         #expect(result.featuredMissing.isEmpty)
         #expect(try result.json().contains(#""featuredMissing":[]"#))
     }
-
-    @Test func manyRunsFromAsyncCodeWithVisionAllFinish() async throws {
-        let work = try Work()
-        try work.write("inputs.json", exportList)
-        try work.plan(["A"], featured: ["A"])
-        // More concurrent runs than the concurrency pool has threads, each with real Vision: had a run
-        // blocked a pool thread, the pool would starve and the test would hang.
-        let count = ProcessInfo.processInfo.activeProcessorCount * 2
-        let used = try await withThrowingTaskGroup(of: Int.self) { group in
-            for index in 0..<count {
-                guard case .compose(let request) = try work.parse(
-                    "--output async\(index).jpg --plan plan.json --inputs inputs.json --draft") else { return [Int]() }
-                group.addTask { try await request.run().used }
-            }
-            return try await group.reduce(into: []) { $0.append($1) }
-        }
-        #expect(used == Array(repeating: 1, count: count))
-    }
 }

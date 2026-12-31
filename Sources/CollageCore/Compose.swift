@@ -213,9 +213,9 @@ public struct ComposeRequest: Sendable {
     }
 
     /// Renders the collage and writes it with its manifest, or a draft with its layout file. Vision
-    /// blocks its thread, so from async code call the async `run()`, which keeps it off Swift's
-    /// concurrency pool.
-    @available(*, noasync, message: "Vision blocks its thread; call run() with await instead.")
+    /// blocks its thread, so it is not to be called from async code, where it would hold a thread of
+    /// Swift's concurrency pool.
+    @available(*, noasync, message: "Vision blocks its thread; run it outside Swift's concurrency pool.")
     public func run() throws -> ComposeResult {
         let render = try recorded.map {
             try Collage.render(photos, recorded: $0, plan: plan, seed: seed, format: format, draft: draft)
@@ -234,18 +234,6 @@ public struct ComposeRequest: Sendable {
                              skipped: render.skipped.map(\.file), notExported: notExported,
                              featuredMissing: plan.featured.filter { !render.plan.featured.contains($0) })
     }
-
-    /// Runs `run()` on a dispatch queue of its own, outside Swift's concurrency pool, so Vision
-    /// never blocks a thread that other tasks need.
-    public func run() async throws -> ComposeResult {
-        try await withCheckedThrowingContinuation { continuation in
-            Self.renderQueue.async {
-                continuation.resume(with: Result { try self.run() })
-            }
-        }
-    }
-
-    private static let renderQueue = DispatchQueue(label: "compose-collage.render")
 }
 
 /// What `compose-collage` wrote.
