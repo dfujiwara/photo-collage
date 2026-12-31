@@ -134,16 +134,8 @@ struct ReelCommandLine {
         }
     }
 
-    func resolve(_ path: String) -> URL { Options.file(path, in: workingDirectory) }
-
     /// The contents of the file an option names, or nil when the option is not given.
-    func contents(_ option: String) throws -> Data? {
-        guard let path = options.values[option] else { return nil }
-        guard let data = FileManager.default.contents(atPath: resolve(path).path) else {
-            throw UsageError("Could not read the \(option) file \(path).")
-        }
-        return data
-    }
+    func contents(_ option: String) throws -> Data? { try options.contents(option, in: workingDirectory) }
 
     func canvas(default fallback: CollageCanvas) throws -> CollageCanvas {
         try CollageCanvas.parse(options.values["--canvas"], default: fallback, for: "--canvas")
@@ -156,39 +148,12 @@ struct ReelCommandLine {
     /// The --inputs list's files by Photos ID, which must be for exactly `ids`, the clips of the edit
     /// file or plan.
     func files(for ids: [String], of kind: ReelDocumentKind) throws -> [String: URL] {
-        guard let inputsPath = options.values["--inputs"], let inputsData = try contents("--inputs") else {
+        guard let inputs = try InputList(options, in: workingDirectory, printedBy: "photos export-clips") else {
             throw UsageError(kind.missing)
         }
-        // The export report's shape: an entry with an error has no file and is left out.
-        struct Entry: Decodable {
-            let id: String
-            let path: String?
-            let error: String?
-        }
-        guard let entries = try? JSONDecoder().decode([Entry].self, from: inputsData),
-              entries.allSatisfy({ ($0.path == nil) != ($0.error == nil) }) else {
-            throw UsageError("Invalid --inputs file \(inputsPath): it must be the JSON printed by photos export-clips, "
-                             + "[{id, path} | {id, error, message}].")
-        }
-        var files: [String: URL] = [:]
-        var listed: [String] = []
-        for entry in entries {
-            if let path = entry.path, files[entry.id] == nil {
-                files[entry.id] = resolve(path)
-                listed.append(entry.id)
-            }
-        }
-        let missing = ids.filter { files[$0] == nil }
-        let extra = listed.filter { !ids.contains($0) }
-        guard missing.isEmpty, extra.isEmpty else {
-            let name = kind.name
-            var parts = ["The --inputs clips do not match \(name) \(options.values[kind.option] ?? "")."]
-            if !missing.isEmpty { parts.append("Missing: \(missing.joined(separator: ", ")).") }
-            if !extra.isEmpty { parts.append("Not in \(name): \(extra.joined(separator: ", ")).") }
-            parts.append("Export exactly \(name)'s clips, or take the missing ones out of \(name).")
-            throw UsageError(parts.joined(separator: " "))
-        }
-        return files
+        let name = kind.name
+        return try inputs.exactly(ids, items: "clips", document: "\(name) \(options.values[kind.option] ?? "")",
+                                  notIn: name, advice: "Export exactly \(name)'s clips, or take the missing ones out of \(name).")
     }
 }
 

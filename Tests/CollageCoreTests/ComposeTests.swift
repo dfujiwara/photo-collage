@@ -407,13 +407,14 @@ private let exportList = #"[{"id":"A","path":"a.jpg"},{"id":"B","error":"timed_o
         #expect(pdf.layout == jpeg.layout && pdf.format == .pdf)
     }
 
-    @Test func aMalformedInputsListIsAUsageError() throws {
+    @Test(arguments: [#"{"id":"A"}"#, #"[{"id":"A"}]"#, #"[{"file":"a.jpg","photoID":"A"}]"#, "not json"])
+    func aMalformedInputsListIsAUsageError(json: String) throws {
         let work = try Work()
-        try work.write("inputs.json", #"{"id":"A"}"#)
+        try work.write("inputs.json", json)
         try work.plan(["A"], featured: ["A"])
         let line = "--output c.jpg --plan plan.json --inputs inputs.json"
-        #expect(message { _ = try work.parse(line) } == "Invalid --inputs file inputs.json: "
-            + (CollageError.notAnInputList.errorDescription ?? ""))
+        #expect(message { _ = try work.parse(line) } == "Invalid --inputs file inputs.json: it must be the JSON "
+            + "printed by photos export or photos thumbnails, [{id, path} | {id, error, message}].")
         #expect(throws: UsageError.self) { _ = try work.parse(line) }
     }
 

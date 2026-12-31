@@ -73,7 +73,7 @@ private func titled(_ title: String, subtitle: String, printSize: PrintSize = .s
         CollagePhoto(file: try fixtures.photo("t\($0).jpg", orientation: $0 % 2 == 0 ? 1 : 6).path, photoID: "P\($0)")
     }
     let plan = LayoutPlan(title: title, subtitle: subtitle, canvas: .landscape, printSize: printSize,
-                          order: photos.map { $0.photoID! }, featured: ["P0", "P1"], titleCorner: .topRight)
+                          order: photos.map { $0.photoID }, featured: ["P0", "P1"], titleCorner: .topRight)
     return (photos, plan)
 }
 
@@ -147,7 +147,7 @@ private func visibleSamples(of index: Int, in layout: CollageLayout, pixels: Pix
         let photos = try (0..<5).map {
             CollagePhoto(file: try fixtures.photo("p\($0).jpg", orientation: $0 % 2 == 0 ? 1 : 6).path, photoID: "P\($0)")
         }
-        let plan = LayoutPlan(title: "T", canvas: .landscape, printSize: .size6x4, order: photos.map { $0.photoID! },
+        let plan = LayoutPlan(title: "T", canvas: .landscape, printSize: .size6x4, order: photos.map { $0.photoID },
                               featured: ["P0", "P1"], titleCorner: .topRight)
 
         // Nothing detected, so every crop is centred and shows both halves.
@@ -324,7 +324,7 @@ private func visibleSamples(of index: Int, in layout: CollageLayout, pixels: Pix
         let heic = CollagePhoto(file: try fixtures.photo("a.heic", orientation: 6, type: .heic).path, photoID: "A/L0/001")
         let broken = fixtures.folder.appendingPathComponent("broken.jpg")
         try Data("not an image".utf8).write(to: broken)
-        let missing = CollagePhoto(file: fixtures.folder.appendingPathComponent("missing.jpg").path)
+        let missing = CollagePhoto(file: fixtures.folder.appendingPathComponent("missing.jpg").path, photoID: "C/L0/001")
         let unreadable = CollagePhoto(file: broken.path, photoID: "B/L0/001")
 
         let plan = LayoutPlan(title: "T", canvas: .portrait, printSize: .size6x4, order: ["B/L0/001", "A/L0/001"],
@@ -342,7 +342,7 @@ private func visibleSamples(of index: Int, in layout: CollageLayout, pixels: Pix
 
     @Test func failsWhenNoPhotoCanBeRead() throws {
         let fixtures = try TemporaryFolder("collage-fixtures")
-        let missing = CollagePhoto(file: fixtures.folder.appendingPathComponent("missing.jpg").path)
+        let missing = CollagePhoto(file: fixtures.folder.appendingPathComponent("missing.jpg").path, photoID: "C/L0/001")
         #expect(message { _ = try Collage.render([missing], plan: portrait6x4, detectSubjects: noSubjects) }
             == "None of the input photos could be read as an image. Check that the files still exist and are "
             + "HEIC or JPEG, or export the photos again.")

@@ -158,8 +158,7 @@ extension Collage {
         var sources: [Source] = []
         var drawn: [PhotoPlacement] = []
         for photo in photos {
-            let id = photo.photoID ?? photo.file
-            if let placement = placements[id], let size = uprightSize(at: URL(fileURLWithPath: photo.file)) {
+            if let placement = placements[photo.photoID], let size = uprightSize(at: URL(fileURLWithPath: photo.file)) {
                 sources.append(Source(photo: photo, size: size, sample: nil))
                 drawn.append(placement)
             } else {
@@ -178,7 +177,7 @@ extension Collage {
         let size: CGSize
         let sample: CGImage?
 
-        var id: String { photo.photoID ?? photo.file }
+        var id: String { photo.photoID }
     }
 
     private static func checkCount(_ photos: [CollagePhoto]) throws {

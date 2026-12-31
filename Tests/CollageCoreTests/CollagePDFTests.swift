@@ -12,7 +12,7 @@ private func fixturePhoto(in folder: TemporaryFolder, orientation: Int = 1) thro
 
 private func plan(_ photos: [CollagePhoto], canvas: CollageCanvas = .landscape, printSize: PrintSize = .size6x4,
                   featured: Int = 1) -> LayoutPlan {
-    let ids = photos.map { $0.photoID! }
+    let ids = photos.map { $0.photoID }
     return LayoutPlan(title: "T", canvas: canvas, printSize: printSize, order: ids,
                       featured: Array(ids.prefix(featured)), titleCorner: .topLeft)
 }

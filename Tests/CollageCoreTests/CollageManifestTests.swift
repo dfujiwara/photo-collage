@@ -25,9 +25,9 @@ private func fixture() throws -> String {
                                         plan: LayoutPlan(title: "T", order: ["A"], featured: ["A"], titleCorner: .topLeft),
                                         detectSubjects: noSubjects)
         var layout = render.layout
-        layout.photos[0].id = photos[0].photoID!
+        layout.photos[0].id = photos[0].photoID
         layout.photos.append(layout.photos[0])
-        layout.photos[1].id = photos[1].photoID!
+        layout.photos[1].id = photos[1].photoID
         let manifest = CollageManifest(photos: photos, plan: plan, seed: 17, layout: layout, format: .pdf)
         let file = FileManager.default.temporaryDirectory
             .appendingPathComponent("manifest-\(UUID().uuidString).json")

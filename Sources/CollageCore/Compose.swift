@@ -34,9 +34,8 @@ public enum ComposeInvocation {
         Options:
           --plan <plan.json>                  the layout plan
           --inputs <photos.json>              the JSON printed by `photos export` or `photos thumbnails`
-                                              ([{id, path} | {id, error}]), or an array of
-                                              {"file": "...", "photoID": "..."}; each plan ID is drawn
-                                              from its file in this list
+                                              ([{id, path} | {id, error, message}]); each plan ID is
+                                              drawn from its file in this list
           --canvas landscape|portrait|square  overrides the plan's canvas
           --print-size 6x4|12x8|18x12         overrides the plan's print size
           --seed <N>                          a whole number that fixes the scatter (default \(Collage.defaultSeed));
@@ -112,31 +111,8 @@ public struct ComposeRequest: Sendable {
                                            "--canvas", "--print-size", "--seed"],
                                   acceptsArguments: true)
         func resolve(_ path: String) -> URL { Options.file(path, in: workingDirectory) }
-        func contents(_ option: String) throws -> Data? {
-            guard let path = options.values[option] else { return nil }
-            guard let data = FileManager.default.contents(atPath: resolve(path).path) else {
-                throw UsageError("Could not read the \(option) file \(path).")
-            }
-            return data
-        }
-        /// The --inputs list's files by Photos ID, and the IDs in the order listed.
-        func inputFiles() throws -> (files: [String: String], ids: [String])? {
-            guard let data = try contents("--inputs") else { return nil }
-            let inputs: CollageInputList
-            do {
-                inputs = try CollageInputList(json: data)
-            } catch let error as CollageError {
-                throw UsageError("Invalid --inputs file \(options.values["--inputs"]!): \(error.localizedDescription)")
-            }
-            var files: [String: String] = [:]
-            var ids: [String] = []
-            for photo in inputs.photos {
-                if let id = photo.photoID, files[id] == nil {
-                    files[id] = resolve(photo.file).path
-                    ids.append(id)
-                }
-            }
-            return (files, ids)
+        func inputs() throws -> InputList? {
+            try InputList(options, in: workingDirectory, printedBy: "photos export or photos thumbnails")
         }
         func printSize(_ plan: inout LayoutPlan) throws {
             plan.printSize = try PrintSize.parse(options.values["--print-size"], default: plan.printSize,
@@ -194,23 +170,16 @@ public struct ComposeRequest: Sendable {
                                  + "optionally --print-size with it.")
             }
             let file = try LayoutFile.read(from: resolve(layoutPath), name: layoutPath)
-            guard let inputs = try inputFiles() else {
+            guard let inputs = try inputs() else {
                 throw UsageError("Give the --inputs list of files for the layout's photos.")
             }
-            let missing = file.layout.ids.filter { inputs.files[$0] == nil }
-            let extra = inputs.ids.filter { !file.layout.ids.contains($0) }
-            guard missing.isEmpty, extra.isEmpty else {
-                var parts = ["The --inputs photos do not match the layout file \(layoutPath)."]
-                if !missing.isEmpty { parts.append("Missing: \(missing.joined(separator: ", ")).") }
-                if !extra.isEmpty { parts.append("Not in the layout: \(extra.joined(separator: ", ")).") }
-                parts.append("Render the drafts again from the photos you have.")
-                throw UsageError(parts.joined(separator: " "))
-            }
+            let files = try inputs.exactly(file.layout.ids, items: "photos", document: "the layout file \(layoutPath)",
+                                           notIn: "the layout", advice: "Render the drafts again from the photos you have.")
             plan = file.plan
             try printSize(&plan)
             seed = file.seed
             recorded = file.layout
-            photos = file.layout.ids.map { CollagePhoto(file: inputs.files[$0]!, photoID: $0) }
+            photos = file.layout.ids.map { CollagePhoto(file: files[$0]!.path, photoID: $0) }
             return
         }
 
@@ -218,7 +187,7 @@ public struct ComposeRequest: Sendable {
             guard let value = Int(text) else { throw UsageError("--seed must be a whole number, such as 1.") }
             seed = value
         }
-        guard let planData = try contents("--plan"), let inputs = try inputFiles() else {
+        guard let planData = try options.contents("--plan", in: workingDirectory), let inputs = try inputs() else {
             throw UsageError("Give a --plan file and the --inputs list of files for its photos.")
         }
         do {
@@ -231,7 +200,7 @@ public struct ComposeRequest: Sendable {
         photos = []
         for id in plan.order {
             if let file = inputs.files[id] {
-                photos.append(CollagePhoto(file: file, photoID: id))
+                photos.append(CollagePhoto(file: file.path, photoID: id))
             } else {
                 notExported.append(id)
             }
