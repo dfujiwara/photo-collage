@@ -38,6 +38,36 @@ The test suite never touches the real Photos library. Reel tests generate their 
 | Docs kept current | The architecture document, ADRs and glossary match the code | Each document's own update trigger, applied by hand | [`ARCHITECTURE.md`](ARCHITECTURE.md), [`docs/adr/`](adr/), [`GLOSSARY.md`](../GLOSSARY.md) | When the agent remembers | The agent making the change; the reviewer |
 | PR evidence | The reader can see what was checked and what wasn't | The PR description states the evidence (see [Definition of done](#definition-of-done)) | The pull request | Every PR | The reviewer |
 
+## The tests by group
+
+All tests are in `Tests/CollageCoreTests/`. Run the group for the area you're changing often, and the full suite before the PR.
+
+| Group | What it guards | Start with |
+|---|---|---|
+| Collage layout | Where each photo goes for a plan and seed: featured photos, the ring and the scatter, scoring candidate layouts, keeping faces and pets in view | `CollageLayoutTests`, `LayoutScoreTests`, `SubjectDetectionTests` |
+| Collage render and PDF | The JPEG and PDF pages: sizes, print resolution, title lettering, no source metadata in the PDF | `CollageRenderTests`, `CollagePDFTests`, `TitleLinesTests` |
+| Manifests and re-rendering | `compose-collage` from plan to draft, layout file, final and manifest; a re-render from a manifest gives the same collage | `ComposeTests`, `CollageManifestTests` |
+| Reel draft and segment scoring | Choosing segments and date labels, the edit file, the preview MP4 and the storyboard | `ReelDraftTests`, `SegmentScoringTests` |
+| Reel render | `compose-reel` from edit file to video: order, sound, fades, lettering, cropping, HDR, the manifest | `ComposeReelTests` |
+| Command lines and exit statuses | Each `photos` command's arguments, help and version; the message and exit status for each kind of failure | `CommandLineTests`, `PhotosFailureTests` |
+| Library-access requests | What each `photos` command asks for and prints: search, albums, previews, exports, clips, metadata, and export file names | `SearchTests`, `ThumbnailsTests`, `ExportTests` |
+| Scripts against a stand-in app | `scripts/photos` and `scripts/verify-library-unchanged` relay output and exit statuses, run against a stand-in for the app | `PhotosScriptTests`, `VerifyLibraryUnchangedTests` |
+| Watchdog and fingerprint | Stuck iCloud downloads time out; the library fingerprint changes with any edit | `WatchdogTests`, `LibraryFingerprintTests` |
+
+## Rules the tests guard
+
+The [architecture document](ARCHITECTURE.md)'s "Rules that hold everywhere", with the tests that fail if a change breaks one. A failing test here means a promise is broken, not just an implementation detail.
+
+| Rule | Tests that catch a break |
+|---|---|
+| The library is read-only | Exports never overwrite: `ExportTests.sharedFileNamesGetDistinctNumberedNames`, `ClipExportTests.sharedClipNamesGetNumberedNames`. The fingerprint sees edits: `LibraryFingerprintTests.anyEditChangesTheDigest`, `VerifyLibraryUnchangedTests.aChangedLibraryFailsAndShowsTheDifference`. That no code calls `performChanges`: nothing automatic |
+| Only previews and drafts reach the model | Nothing automatic: the skills' wording only. The date labels coming from capture dates: `ReelDraftTests.aMultiDayPlanInDateOrderLabelsTheClipsWhereTheDateMovesOnButNeverTheOpeningClip` |
+| The final follows the draft | `ComposeTests.theFinalFromADraftsLayoutFilePlacesEveryPhotoExactlyAsTheDraftDid`, `ComposeTests.aLayoutFileWhosePhotosDoNotMatchTheInputsIsAUsageError`, `ReelDraftTests.theFinalReelRenderedFromTheDraftsEditFilePlaysItsSegmentsExactly` |
+| Same inputs, same output | `ComposeTests.theSeedIsRecordedInTheManifestAndReRenderingReproducesTheCollage`, `ComposeTests.aPDFFromTheManifestReusesTheRecordedPlacementsWithoutDetection`, `CollageManifestTests.writingAndReadingBackReproducesThePlan` |
+| One working folder per run | Nothing automatic: the skills own the folder and its cleanup |
+| Machine-readable output | One test per exit status: `PhotosFailureTests.otherFailuresExitWithOne`, `PhotosFailureTests.usageErrorsExitWithTwo`, `PhotosFailureTests.deniedAccessPointsToSystemSettings`, `PhotosFailureTests.partialExportsExitWithFourAndPointToTheJSON`. Partial success in the compose tools: `ComposeTests.skippedPhotosExitWithFourAfterWritingTheCollage`, `ComposeReelTests.unreadableClipsAndSegmentsPastTheirClipAreLeftOutAndExitWithFour`. Sorted keys: `ExportTests.jsonMapsEveryIDToAFileOrAReasonInRequestOrder`. Relayed by the wrapper: `PhotosScriptTests.keepsTheToolsExitStatusAndMessage` |
+| Local only | Nothing automatic: it is a fact about where the tools can run, not something code checks |
+
 ## Workflow skills
 
 These skills are used on this repo but live in the owner's `~/.claude/skills/`, **not in the repo**. A contributor without them won't have the commands.
@@ -96,4 +126,6 @@ Known gaps, documented only:
 - **No evals for the skills.** Changes to the photo-collage and photo-reel `SKILL.md` files are checked only by reading them.
 - **No automatic check against PhotoKit's change APIs.** Nothing searches for `performChanges`; the library stays read-only by care, and `scripts/verify-library-unchanged` checks it only when someone runs it.
 - **No automatic check on the privacy boundary.** That only previews and drafts reach the model is held by the skills' wording alone.
+- **No check on the working folder.** That each run uses one folder and cleans it down to the output and its manifest is held by the skills alone.
+- **No check that a run is local.** Nothing stops a cloud agent from trying the tools; it simply has no Photos library or screen session.
 - **A flaky stand-in-app launch.** `PhotosScriptTests` sometimes fails to start its stand-in app.
