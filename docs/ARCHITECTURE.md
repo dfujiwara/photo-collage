@@ -84,6 +84,7 @@ Each step leaves a file the next one reads. The last column is the privacy bound
 ## Further reading
 
 - Why it is built this way: [ADR 0001](adr/0001-apple-photos-codex.md) (overall approach), [0002](adr/0002-collage-layout.md) (collage layout and drafts), [0003](adr/0003-reel-second-product.md) (the reel), [0004](adr/0004-reel-edited-versions.md) (edited versions), [0005](adr/0005-reel-date-labels.md) (date labels).
+- How changes are checked: [`VERIFICATION.md`](VERIFICATION.md).
 - Terms: [`GLOSSARY.md`](../GLOSSARY.md).
 - Workflows: the two `SKILL.md` files above.
 - Setup, privacy summary and tests: [`README.md`](../README.md).
