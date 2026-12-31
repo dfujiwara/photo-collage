@@ -9,12 +9,13 @@ public enum ComposeInvocation {
     public static let usage = """
         Usage: compose-collage --output <draft.jpg> --plan <plan.json> --inputs <previews.json> --draft [--seed N]
                compose-collage --output <collage.jpg|collage.pdf> --layout-from <draft.jpg.layout.json> --inputs <photos.json>
-               compose-collage --output <collage.jpg|collage.pdf> --plan <plan.json> --inputs <photos.json> [options]
                compose-collage --output <collage.jpg|collage.pdf> --manifest <manifest.json>
 
-        Renders the photos a layout plan names into one collage at 300 dpi and writes a manifest beside
-        it, named after the whole output file: collage.jpg gets collage.jpg.manifest.json and collage.pdf
-        gets collage.pdf.manifest.json, so a JPEG and a PDF of the same collage keep separate manifests.
+        A --draft arranges the photos a layout plan names into a small JPEG and records the arrangement
+        in a layout file. The final collage is drawn from a draft's layout file, exactly as the draft
+        placed its photos, at 300 dpi, with a manifest beside it, named after the whole output file:
+        collage.jpg gets collage.jpg.manifest.json and collage.pdf gets collage.pdf.manifest.json, so a
+        JPEG and a PDF of the same collage keep separate manifests.
         An --output ending in .pdf writes a printable one-page PDF whose page is the print size;
         otherwise .jpg or .jpeg writes a JPEG. Both use the same arrangement.
 
@@ -32,16 +33,16 @@ public enum ComposeInvocation {
         offsets, so the same plan and seed always give the same collage from the same files.
 
         Options:
-          --plan <plan.json>                  the layout plan
+          --plan <plan.json>                  the layout plan to draft from
           --inputs <photos.json>              the JSON printed by `photos export` or `photos thumbnails`
                                               ([{id, path} | {id, error, message}]); each plan ID is
                                               drawn from its file in this list
-          --canvas landscape|portrait|square  overrides the plan's canvas
-          --print-size 6x4|12x8|18x12         overrides the plan's print size
-          --seed <N>                          a whole number that fixes the scatter (default \(Collage.defaultSeed));
-                                              recorded in the manifest
-          --draft                             render a small JPEG (1024 px on the long edge) of the same
-                                              arrangement and write no manifest; give it the
+          --canvas landscape|portrait|square  a --draft's canvas, overriding the plan's
+          --print-size 6x4|12x8|18x12         overrides the plan's or layout file's print size
+          --seed <N>                          a --draft's whole number that fixes the scatter (default
+                                              \(Collage.defaultSeed)); recorded in the layout file and manifest
+          --draft                             arrange the plan's photos into a small JPEG (1024 px on the
+                                              long edge) and write no manifest; give it the
                                               `photos thumbnails` list as --inputs. Writes the layout
                                               beside the draft: draft1.jpg gets draft1.jpg.layout.json
           --layout-from <file>                render the final collage from a draft's layout file, at
@@ -183,6 +184,10 @@ public struct ComposeRequest: Sendable {
             return
         }
 
+        guard draft else {
+            throw UsageError("A final collage is drawn from a draft: render a --draft from the --plan, then the "
+                             + "final from the draft's layout file with --layout-from.")
+        }
         if let text = options.values["--seed"] {
             guard let value = Int(text) else { throw UsageError("--seed must be a whole number, such as 1.") }
             seed = value

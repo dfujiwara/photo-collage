@@ -26,6 +26,19 @@ private final class Work: TemporaryFolder {
         try ComposeInvocation(line.split(separator: " ").map(String.init), workingDirectory: folder)
     }
 
+    /// A final collage made the one way compose-collage draws one: a draft of plan.json from the
+    /// `previews` list at `seed`, then the final at `output` from the draft's layout file with the
+    /// `exported` list (the previews list unless given).
+    func final(_ output: String, previews: String = "inputs.json", exported: String? = nil, seed: Int? = nil,
+               detectSubjects: @escaping SubjectDetector = noSubjects) throws -> ComposeResult {
+        let draft = "draft-\(UUID().uuidString).jpg"
+        var request = try request("--output \(draft) --plan plan.json --inputs \(previews) --draft"
+                                  + (seed.map { " --seed \($0)" } ?? ""))
+        request.detectSubjects = detectSubjects
+        _ = try request.run()
+        return try self.request("--output \(output) --layout-from \(draft).layout.json --inputs \(exported ?? previews)").run()
+    }
+
     func request(_ line: String) throws -> ComposeRequest {
         guard case .compose(var request) = try parse(line) else {
             Issue.record("expected a compose request for \(line)")
@@ -45,7 +58,7 @@ private let exportList = #"[{"id":"A","path":"a.jpg"},{"id":"B","error":"timed_o
         // A thumbnails list holds more previews than the plan uses.
         try work.write("previews.json", #"[{"id":"A","path":"a.jpg"},{"id":"X","path":"x.jpg"},{"id":"C","path":"c.jpg"}]"#)
         try work.plan(["C", "A"], featured: ["A"])
-        let request = try work.request("--output out/collage.jpg --plan plan.json --inputs previews.json")
+        let request = try work.request("--output out/collage.jpg --plan plan.json --inputs previews.json --draft")
         #expect(request.output == work.file("out/collage.jpg").standardizedFileURL)
         #expect(request.format == .jpeg)
         #expect(request.plan == LayoutPlan(title: "Spring", subtitle: "April 2026", canvas: .landscape,
@@ -61,7 +74,7 @@ private let exportList = #"[{"id":"A","path":"a.jpg"},{"id":"B","error":"timed_o
         let work = try Work()
         try work.write("inputs.json", exportList)
         try work.plan(["A"], featured: ["A"])
-        let request = try work.request("--output c.jpg --plan plan.json --inputs inputs.json --canvas square --print-size 18x12")
+        let request = try work.request("--output c.jpg --plan plan.json --inputs inputs.json --draft --canvas square --print-size 18x12")
         #expect(request.settings == CollageSettings(canvas: .square, printSize: .size18x12))
     }
 
@@ -69,7 +82,7 @@ private let exportList = #"[{"id":"A","path":"a.jpg"},{"id":"B","error":"timed_o
         let work = try Work()
         try work.write("inputs.json", exportList)
         try work.write("plan.json", #"{"title": "T", "order": ["A"], "featured": ["A"], "titleCorner": "bottom-right"}"#)
-        let plan = try work.request("--output c.jpg --plan plan.json --inputs inputs.json").plan
+        let plan = try work.request("--output c.jpg --plan plan.json --inputs inputs.json --draft").plan
         #expect(plan == LayoutPlan(title: "T", order: ["A"], featured: ["A"], titleCorner: .bottomRight))
         #expect(plan.settings == CollageSettings(canvas: .landscape, printSize: .size12x8))
     }
@@ -99,7 +112,7 @@ private let exportList = #"[{"id":"A","path":"a.jpg"},{"id":"B","error":"timed_o
         let work = try Work()
         try work.write("inputs.json", exportList)
         try work.write("plan.json", plan)
-        let line = "--output c.jpg --plan plan.json --inputs inputs.json"
+        let line = "--output c.jpg --plan plan.json --inputs inputs.json --draft"
         #expect(message { _ = try work.parse(line) } == "Invalid --plan file plan.json: \(expected)")
         #expect(throws: UsageError.self) { _ = try work.parse(line) }
     }
@@ -113,15 +126,18 @@ private let exportList = #"[{"id":"A","path":"a.jpg"},{"id":"B","error":"timed_o
         ("--output collage.png", "The --output path must end in .jpg, .jpeg, or .pdf."),
         ("--output collage.jpg a.jpg",
          "compose-collage takes its photos from --plan and --inputs, not as arguments: a.jpg."),
-        ("--output collage.jpg --inputs inputs.json", "Give a --plan file and the --inputs list of files for its photos."),
-        ("--output collage.jpg --plan plan.json", "Give a --plan file and the --inputs list of files for its photos."),
-        ("--output collage.jpg --plan missing.json --inputs inputs.json", "Could not read the --plan file missing.json."),
-        ("--output collage.jpg --plan plan.json --inputs missing.json", "Could not read the --inputs file missing.json."),
-        ("--output collage.jpg --plan plan.json --inputs inputs.json --canvas round",
+        ("--output collage.jpg --plan plan.json --inputs inputs.json",
+         "A final collage is drawn from a draft: render a --draft from the --plan, then the final from the "
+            + "draft's layout file with --layout-from."),
+        ("--output collage.jpg --inputs inputs.json --draft", "Give a --plan file and the --inputs list of files for its photos."),
+        ("--output collage.jpg --plan plan.json --draft", "Give a --plan file and the --inputs list of files for its photos."),
+        ("--output collage.jpg --plan missing.json --inputs inputs.json --draft", "Could not read the --plan file missing.json."),
+        ("--output collage.jpg --plan plan.json --inputs missing.json --draft", "Could not read the --inputs file missing.json."),
+        ("--output collage.jpg --plan plan.json --inputs inputs.json --draft --canvas round",
          "--canvas must be one of: landscape, portrait, square."),
         ("--output collage.pdf --manifest m.json --plan plan.json",
          "--manifest already records the photos and plan; give only --output with it."),
-        ("--output collage.jpg --plan plan.json --inputs inputs.json --seed two",
+        ("--output collage.jpg --plan plan.json --inputs inputs.json --draft --seed two",
          "--seed must be a whole number, such as 1."),
         ("--output collage.pdf --manifest m.json --seed 2",
          "--manifest already records the photos and plan; give only --output with it."),
@@ -152,9 +168,11 @@ private let exportList = #"[{"id":"A","path":"a.jpg"},{"id":"B","error":"timed_o
 
     @Test func theManifestRecordsThePlanAndAPDFReRendersTheSameArrangement() throws {
         let work = try Work()
-        try work.write("inputs.json", #"[{"id":"A","path":"a.jpg"},{"id":"B","path":"broken.jpg"}]"#)
+        // B's preview could be read; its original cannot.
+        try work.write("inputs.json", #"[{"id":"A","path":"a.jpg"},{"id":"B","path":"a.jpg"}]"#)
+        try work.write("exported.json", #"[{"id":"A","path":"a.jpg"},{"id":"B","path":"broken.jpg"}]"#)
         try work.plan(["B", "A"], featured: ["A"])
-        let jpeg = try work.request("--output collage.jpg --plan plan.json --inputs inputs.json").run()
+        let jpeg = try work.final("collage.jpg", exported: "exported.json")
         #expect(jpeg.manifest == work.file("collage.jpg.manifest.json").standardizedFileURL)
 
         let recorded = try CollageManifest.read(from: try #require(jpeg.manifest))
@@ -178,7 +196,7 @@ private let exportList = #"[{"id":"A","path":"a.jpg"},{"id":"B","error":"timed_o
         let work = try Work()
         try work.write("inputs.json", exportList)
         try work.plan(["A"], featured: ["A"])
-        let result = try work.request("--output collage.jpg --plan plan.json --inputs inputs.json").run()
+        let result = try work.final("collage.jpg")
         #expect(result.failure == nil)
         #expect(result.used == 1)
         #expect(result.width == 1800 && result.height == 1200)
@@ -186,13 +204,19 @@ private let exportList = #"[{"id":"A","path":"a.jpg"},{"id":"B","error":"timed_o
 
     @Test func skippedPhotosExitWithFourAfterWritingTheCollage() throws {
         let work = try Work()
-        try work.write("inputs.json", #"[{"id":"A","path":"a.jpg"},{"id":"B","path":"broken.jpg"}]"#)
-        try work.plan(["A", "B"], featured: ["A"])
-        let result = try work.request("--output collage.jpg --plan plan.json --inputs inputs.json").run()
+        let ids = ["A", "B", "C", "D", "E", "F"]
+        func list(broken: String?) -> String {
+            "[" + ids.map { #"{"id":"\#($0)","path":"\#($0 == broken ? "broken" : "a").jpg"}"# }.joined(separator: ",") + "]"
+        }
+        // B's preview could be read, so the draft placed it as a small print; its original cannot.
+        try work.write("inputs.json", list(broken: nil))
+        try work.write("exported.json", list(broken: "B"))
+        try work.plan(ids, featured: ["A"])
+        let result = try work.final("collage.jpg", exported: "exported.json")
         #expect(FileManager.default.fileExists(atPath: result.output.path))
         #expect(result.skipped == [work.file("broken.jpg").standardizedFileURL.path])
         #expect(result.failure == PhotosFailure(
-            "1 of 2 photos were left out of the collage; see skipped and notExported in the JSON output.",
+            "1 of 6 photos were left out of the collage; see skipped and notExported in the JSON output.",
             exitCode: 4))
     }
 
@@ -201,7 +225,7 @@ private let exportList = #"[{"id":"A","path":"a.jpg"},{"id":"B","error":"timed_o
         try work.write("inputs.json", exportList)
         // B failed to export; C is not in the list at all.
         try work.plan(["A", "B", "C"], featured: ["B"])
-        let request = try work.request("--output collage.jpg --plan plan.json --inputs inputs.json")
+        let request = try work.request("--output draft.jpg --plan plan.json --inputs inputs.json --draft")
         #expect(request.photos == [CollagePhoto(file: work.file("a.jpg").standardizedFileURL.path, photoID: "A")])
         let result = try request.run()
         #expect(result.notExported == ["B", "C"])
@@ -216,11 +240,8 @@ private let exportList = #"[{"id":"A","path":"a.jpg"},{"id":"B","error":"timed_o
         let ids = ["A", "B", "C", "D", "E", "F"]
         try work.write("inputs.json", "[" + ids.map { #"{"id":"\#($0)","path":"a.jpg"}"# }.joined(separator: ",") + "]")
         try work.plan(ids, featured: ["A"])
-        let line = "--plan plan.json --inputs inputs.json"
-
-        let seeded = try work.request("--output seeded.jpg \(line) --seed 3")
-        #expect(seeded.seed == 3)
-        let first = try seeded.run()
+        #expect(try work.request("--output d.jpg --plan plan.json --inputs inputs.json --draft --seed 3").seed == 3)
+        let first = try work.final("seeded.jpg", seed: 3)
         #expect(try CollageManifest.read(from: #require(first.manifest)).seed == 3)
 
         let again = try work.request("--output again.jpg --manifest seeded.jpg.manifest.json")
@@ -229,13 +250,12 @@ private let exportList = #"[{"id":"A","path":"a.jpg"},{"id":"B","error":"timed_o
         #expect(try Data(contentsOf: work.file("again.jpg")) == Data(contentsOf: first.output))
 
         // Another seed scatters the smaller prints differently.
-        _ = try work.request("--output other.jpg \(line) --seed 4").run()
-        #expect(try Data(contentsOf: work.file("other.jpg")) != Data(contentsOf: first.output))
+        let other = try work.final("other.jpg", seed: 4)
+        #expect(try Data(contentsOf: other.output) != Data(contentsOf: first.output))
 
         // Without --seed the default seed is used, and recorded.
-        let unseeded = try work.request("--output plain.jpg \(line)")
-        #expect(unseeded.seed == Collage.defaultSeed)
-        #expect(try CollageManifest.read(from: #require(unseeded.run().manifest)).seed == Collage.defaultSeed)
+        let unseeded = try work.final("plain.jpg")
+        #expect(try CollageManifest.read(from: #require(unseeded.manifest)).seed == Collage.defaultSeed)
     }
 
     @Test func aDraftFromTheThumbnailsListIsASmallJPEGWithNoManifest() throws {
@@ -265,8 +285,8 @@ private let exportList = #"[{"id":"A","path":"a.jpg"},{"id":"B","error":"timed_o
         try JPEG.encode(context.makeImage()!).write(to: work.file("b.jpg"))
         try work.write("inputs.json", #"[{"id":"A","path":"a.jpg"},{"id":"B","path":"b.jpg"}]"#)
         try work.plan(["A", "B"], featured: ["A"])
-        let full = try work.request("--output full.jpg --plan plan.json --inputs inputs.json").run()
         let draft = try work.request("--output draft.jpg --plan plan.json --inputs inputs.json --draft").run()
+        let full = try work.request("--output full.jpg --layout-from draft.jpg.layout.json --inputs inputs.json").run()
         #expect(full.width == 1800 && draft.width == 1024)
 
         // Classifies each pixel of a 16x12 lattice, at the same fractions of the width and height.
@@ -355,10 +375,9 @@ private let exportList = #"[{"id":"A","path":"a.jpg"},{"id":"B","error":"timed_o
         #expect(manifest.photos.map(\.file) == ids.map { work.file("\($0).jpg").standardizedFileURL.path })
 
         // Laying the originals out afresh with the same plan and seed would not match the draft.
-        var fresh = try work.request("--output fresh.jpg --plan plan.json --inputs exported.json --seed 2")
-        fresh.detectSubjects = sizeSensitiveSubjects
-        let freshManifest = try CollageManifest.read(from: #require(fresh.run().manifest))
-        #expect(freshManifest.layout != drafted.layout)
+        let originals = ids.map { CollagePhoto(file: work.file("\($0).jpg").path, photoID: $0) }
+        let fresh = try Collage.render(originals, plan: drafted.plan, seed: 2, detectSubjects: sizeSensitiveSubjects)
+        #expect(fresh.manifest.layout != drafted.layout)
     }
 
     @Test func aLayoutFileWhosePhotosDoNotMatchTheInputsIsAUsageError() throws {
@@ -393,9 +412,9 @@ private let exportList = #"[{"id":"A","path":"a.jpg"},{"id":"B","error":"timed_o
     @Test func aPDFFromTheManifestReusesTheRecordedPlacementsWithoutDetection() throws {
         let work = try Work()
         _ = try previewsAndOriginals(work)
-        var jpegRequest = try work.request("--output collage.jpg --plan plan.json --inputs exported.json --seed 3")
-        jpegRequest.detectSubjects = sizeSensitiveSubjects
-        let jpeg = try CollageManifest.read(from: #require(jpegRequest.run().manifest))
+        let jpeg = try CollageManifest.read(from: #require(work.final(
+            "collage.jpg", previews: "previews.json", exported: "exported.json", seed: 3,
+            detectSubjects: sizeSensitiveSubjects).manifest))
         #expect(jpeg.layout.photos.count == 9)
 
         var pdfRequest = try work.request("--output collage.pdf --manifest collage.jpg.manifest.json")
@@ -412,7 +431,7 @@ private let exportList = #"[{"id":"A","path":"a.jpg"},{"id":"B","error":"timed_o
         let work = try Work()
         try work.write("inputs.json", json)
         try work.plan(["A"], featured: ["A"])
-        let line = "--output c.jpg --plan plan.json --inputs inputs.json"
+        let line = "--output c.jpg --plan plan.json --inputs inputs.json --draft"
         #expect(message { _ = try work.parse(line) } == "Invalid --inputs file inputs.json: it must be the JSON "
             + "printed by photos export or photos thumbnails, [{id, path} | {id, error, message}].")
         #expect(throws: UsageError.self) { _ = try work.parse(line) }
@@ -434,11 +453,15 @@ private let exportList = #"[{"id":"A","path":"a.jpg"},{"id":"B","error":"timed_o
         try work.write("inputs.json", #"[{"id":"A","path":"a.jpg"},{"id":"B","error":"timed_out","message":"..."},"#
                        + #"{"id":"C","path":"broken.jpg"},{"id":"D","path":"a.jpg"},{"id":"E","path":"a.jpg"},{"id":"F","path":"a.jpg"}]"#)
         try work.plan(ids, featured: ["B", "C", "D"])
-        let result = try work.request("--output collage.jpg --plan plan.json --inputs inputs.json").run()
-        #expect(result.featuredMissing == ["B", "C"])
-        #expect(try result.json().contains(#""featuredMissing":["B","C"]"#))
-        #expect(result.failure?.exitCode == 4)
-        #expect(try CollageManifest.read(from: #require(result.manifest)).plan.featured == ["D"])
+        let draft = try work.request("--output draft.jpg --plan plan.json --inputs inputs.json --draft").run()
+        #expect(draft.featuredMissing == ["B", "C"])
+        #expect(try draft.json().contains(#""featuredMissing":["B","C"]"#))
+        #expect(draft.failure?.exitCode == 4)
+        // The final is drawn from the photos the draft placed.
+        try work.write("exported.json", #"[{"id":"A","path":"a.jpg"},{"id":"D","path":"a.jpg"},"#
+                       + #"{"id":"E","path":"a.jpg"},{"id":"F","path":"a.jpg"}]"#)
+        let final = try work.request("--output collage.jpg --layout-from draft.jpg.layout.json --inputs exported.json").run()
+        #expect(try CollageManifest.read(from: #require(final.manifest)).plan.featured == ["D"])
     }
 
     @Test func whenNoFeaturedPhotoIsLeftTheManifestRecordsTheOneDrawnLarge() throws {
@@ -446,16 +469,17 @@ private let exportList = #"[{"id":"A","path":"a.jpg"},{"id":"B","error":"timed_o
         try work.write("inputs.json", #"[{"id":"A","path":"a.jpg"},{"id":"C","path":"a.jpg"},"#
                        + #"{"id":"D","path":"a.jpg"},{"id":"E","path":"a.jpg"},{"id":"F","path":"a.jpg"}]"#)
         try work.plan(["A", "B", "C", "D", "E", "F"], featured: ["B"])
-        let result = try work.request("--output collage.jpg --plan plan.json --inputs inputs.json").run()
-        #expect(result.featuredMissing == ["B"] && result.notExported == ["B"])
-        #expect(try CollageManifest.read(from: #require(result.manifest)).plan.featured == ["A"])
+        let draft = try work.request("--output draft.jpg --plan plan.json --inputs inputs.json --draft").run()
+        #expect(draft.featuredMissing == ["B"] && draft.notExported == ["B"])
+        let final = try work.request("--output collage.jpg --layout-from draft.jpg.layout.json --inputs inputs.json").run()
+        #expect(try CollageManifest.read(from: #require(final.manifest)).plan.featured == ["A"])
     }
 
     @Test func aCollageWithAllItsPhotosReportsNoFeaturedMissing() throws {
         let work = try Work()
         try work.write("inputs.json", exportList)
         try work.plan(["A"], featured: ["A"])
-        let result = try work.request("--output collage.jpg --plan plan.json --inputs inputs.json").run()
+        let result = try work.final("collage.jpg")
         #expect(result.featuredMissing.isEmpty)
         #expect(try result.json().contains(#""featuredMissing":[]"#))
     }
@@ -470,7 +494,7 @@ private let exportList = #"[{"id":"A","path":"a.jpg"},{"id":"B","error":"timed_o
         let used = try await withThrowingTaskGroup(of: Int.self) { group in
             for index in 0..<count {
                 guard case .compose(let request) = try work.parse(
-                    "--output async\(index).jpg --plan plan.json --inputs inputs.json") else { return [Int]() }
+                    "--output async\(index).jpg --plan plan.json --inputs inputs.json --draft") else { return [Int]() }
                 group.addTask { try await request.run().used }
             }
             return try await group.reduce(into: []) { $0.append($1) }
