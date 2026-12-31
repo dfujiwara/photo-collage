@@ -131,6 +131,16 @@ struct Options {
         resolve(path, in: workingDirectory, isDirectory: false)
     }
 
+    /// The contents of the file an option names, relative to `workingDirectory`, or nil when the
+    /// option is not given.
+    func contents(_ option: String, in workingDirectory: URL) throws -> Data? {
+        guard let path = values[option] else { return nil }
+        guard let data = FileManager.default.contents(atPath: Self.file(path, in: workingDirectory).path) else {
+            throw UsageError("Could not read the \(option) file \(path).")
+        }
+        return data
+    }
+
     private static func resolve(_ path: String, in workingDirectory: URL, isDirectory: Bool) -> URL {
         let expanded = NSString(string: path).expandingTildeInPath
         let url = expanded.hasPrefix("/") ? URL(fileURLWithPath: expanded, isDirectory: isDirectory)
