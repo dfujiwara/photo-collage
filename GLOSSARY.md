@@ -77,7 +77,7 @@ The short label showing a clip's date, or its month, briefly over that clip when
 _Avoid_: Date stamp, caption, timestamp
 
 **End fade**:
-The fade to black that ends every reel, over the last clip's final second (or final third, if that clip is under 3 s). It lies inside the last segment, so it adds no time, and it darkens the whole frame, lettering included.
+The fade to black that ends every reel, over the last clip's final second (or final third, if that clip is under 3 s). It lies inside the last segment, so it adds no time, and it darkens the whole frame, lettering included, while the clip's sound fades out over the same span.
 _Avoid_: Fade-out (on its own, where a title's or date label's fade could be meant), outro
 
 **Storyboard**:
