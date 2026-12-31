@@ -613,6 +613,75 @@ final class ReelWork {
         #expect(try await reel.color(at: 1.99).isAboutBlack)
     }
 
+    @Test func whenAnUnreadableLastClipIsLeftOutTheClipThatEndsTheReelFadesInPictureAndSound() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 3, bands: [.red])
+        try work.write("broken.mov", "not a video")
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"broken.mov"}]"#)
+        try work.edit([("A", 0, 3), ("B", 0, 1)])
+        let result = try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json").run()
+        #expect(result.notUsed.map(\.reason) == ["unreadable"])
+        let reel = ReelReader(result.output)
+
+        // A ends the reel: full until its final second, then black at its last frame...
+        #expect(try await reel.color(at: 1.9).matches(.red, tolerance: 20))
+        #expect(try await reel.color(at: try await reel.duration - 0.01).isAboutBlack)
+        // ...and its sound fades with it, over 2 s to 3 s, rather than dipping only at its very end.
+        let loudness = try await reel.loudness(window: 0.01)
+        #expect(loudness.count >= 295)
+        #expect(loudness[150] > 0.35 && loudness[195] > 0.35)
+        #expect(loudness[250] > 0.15 && loudness[250] < 0.35, "\(loudness[250])")
+        #expect(loudness[292] < 0.05, "\(loudness[292])")
+    }
+
+    @Test func aDateLabelOnAShortLastClipFadesWithTheFrame() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 1, bands: [.blue])
+        try await work.clip("b.mov", seconds: 1.75, bands: [.blue])
+        try await work.clip("c.mov", seconds: 1, bands: [.blue])
+        try work.write("two.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"}]"#)
+        try work.write("three.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"},{"id":"C","path":"c.mov"}]"#)
+        try work.edit([("A", 0, 1), ("B", 0, 1.75)], labels: ["B": "Dec 24"], version: 2, name: "ends.json")
+        try work.edit([("A", 0, 1), ("B", 0, 1.75), ("C", 0, 1)], labels: ["B": "Dec 24"], version: 2,
+                      name: "continues.json")
+        let ends = ReelReader(try await work.request("--output ends.mp4 --edit-from ends.json --inputs two.json")
+            .run().output)
+        let continues = ReelReader(try await work.request(
+            "--output continues.mp4 --edit-from continues.json --inputs three.json").run().output)
+        let corner = Self.labelCorner
+
+        // B's label holds, full, until 1.25 s into it, while B's end fade starts at 1.17 s. At 1.24 s into B
+        // the label is as light as ever where B doesn't end the reel...
+        let full = try await continues.lettering(at: 2.24, rows: corner.rows, columns: corner.columns).count
+        #expect(full > 40, "\(full)")
+        // ...and dimmed with the frame where it does: still there, but mostly no longer near white.
+        let dimmed = try await ends.lettering(at: 2.24, rows: corner.rows, columns: corner.columns).count
+        #expect(dimmed < full / 3, "\(dimmed) of \(full)")
+        #expect(try await ends.pixels(at: 2.24, rows: corner.rows, columns: corner.columns) {
+            $0 > 120 && $1 > 120 && $2 > 120
+        }.count > 40)
+        // At the reel's last frame the corner is as black as the rest.
+        let last = try await ends.duration - 0.01
+        #expect(try await ends.pixels(at: last, rows: corner.rows, columns: corner.columns) {
+            $0 > 16 || $1 > 16 || $2 > 16
+        }.count == 0)
+    }
+
+    @Test func aVersion1EditFileStillEndsWithTheFade() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 1, bands: [.blue])
+        try await work.clip("b.mov", seconds: 3, bands: [.red])
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"}]"#)
+        try work.edit([("A", 0, 1), ("B", 0, 3)], version: 1)
+        let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
+            .run().output)
+
+        #expect(try await reel.color(at: 2.9).matches(.red, tolerance: 20))
+        let partway = try await reel.color(at: 3.5).brightness
+        #expect(partway > 60 && partway < 190, "\(partway)")
+        #expect(try await reel.color(at: try await reel.duration - 0.01).isAboutBlack)
+    }
+
     @Test func aClipCloseToTheCanvasShapeIsCroppedToFillItAroundItsSubject() async throws {
         let work = try ReelWork()
         // A 3:4 clip, close to the portrait canvas, in quarters: red, green, green, blue.
