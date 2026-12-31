@@ -2,8 +2,6 @@ import CollageCore
 import Foundation
 import Testing
 
-private let utc = TimeZone(identifier: "UTC")!
-
 private func photo(_ id: String, _ iso: String, favorite: Bool = false) -> Candidate {
     Candidate(id: id, date: date(iso), favorite: favorite, width: 4032, height: 3024)
 }

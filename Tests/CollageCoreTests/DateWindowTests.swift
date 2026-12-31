@@ -2,8 +2,6 @@ import CollageCore
 import Foundation
 import Testing
 
-private let utc = TimeZone(identifier: "UTC")!
-
 func date(_ iso: String) -> Date { ISO8601DateFormatter().date(from: iso)! }
 
 func message(of body: () throws -> Void) -> String? {

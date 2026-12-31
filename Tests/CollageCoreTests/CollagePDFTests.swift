@@ -4,25 +4,9 @@ import Foundation
 import ImageIO
 import Testing
 
-/// Writes a 200x100 JPEG whose stored left half is red and right half is blue, tagged with the
-/// given EXIF orientation and identifying metadata.
-private func fixturePhoto(in folder: URL, orientation: Int = 1) throws -> CollagePhoto {
-    let context = CGContext(data: nil, width: 200, height: 100, bitsPerComponent: 8, bytesPerRow: 0,
-                            space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
-    context.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
-    context.fill(CGRect(x: 0, y: 0, width: 100, height: 100))
-    context.setFillColor(red: 0, green: 0, blue: 1, alpha: 1)
-    context.fill(CGRect(x: 100, y: 0, width: 100, height: 100))
-    let url = folder.appendingPathComponent("photo-\(UUID().uuidString).jpg")
-    let destination = try #require(CGImageDestinationCreateWithURL(url as CFURL, "public.jpeg" as CFString, 1, nil))
-    let properties: [CFString: Any] = [
-        kCGImagePropertyOrientation: orientation,
-        kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFMake: "FixtureCam"],
-        kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 35.6, kCGImagePropertyGPSLatitudeRef: "N"],
-    ]
-    CGImageDestinationAddImage(destination, context.makeImage()!, properties as CFDictionary)
-    #expect(CGImageDestinationFinalize(destination))
+/// A fixture photo (see `TemporaryFolder.photo`) in `folder`, under a unique name.
+private func fixturePhoto(in folder: TemporaryFolder, orientation: Int = 1) throws -> CollagePhoto {
+    let url = try folder.photo("photo-\(UUID().uuidString).jpg", orientation: orientation)
     return CollagePhoto(file: url.path, photoID: url.lastPathComponent)
 }
 
@@ -31,12 +15,6 @@ private func plan(_ photos: [CollagePhoto], canvas: CollageCanvas = .landscape, 
     let ids = photos.map { $0.photoID! }
     return LayoutPlan(title: "T", canvas: canvas, printSize: printSize, order: ids,
                       featured: Array(ids.prefix(featured)), titleCorner: .topLeft)
-}
-
-private func temporaryFolder() throws -> URL {
-    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("collage-pdf-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    return folder
 }
 
 private func onlyPage(of pdf: Data) throws -> CGPDFPage {
@@ -102,8 +80,7 @@ private func imageSizes(on page: CGPDFPage) -> [CGSize] {
         (CollageCanvas.square, PrintSize.size18x12, CGSize(width: 864, height: 864)),
     ])
     func pageSizeInPointsMatchesThePrintSize(canvas: CollageCanvas, printSize: PrintSize, points: CGSize) throws {
-        let folder = try temporaryFolder()
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try TemporaryFolder("collage-pdf")
         let photos = [try fixturePhoto(in: folder)]
 
         let render = try Collage.render(photos, plan: plan(photos, canvas: canvas, printSize: printSize), format: .pdf, detectSubjects: noSubjects)
@@ -113,8 +90,7 @@ private func imageSizes(on page: CGPDFPage) -> [CGSize] {
     }
 
     @Test func layoutAndOrientationMatchTheJPEG() throws {
-        let folder = try temporaryFolder()
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try TemporaryFolder("collage-pdf")
         let photos = try [6, 1, 3, 8, 1].map { try fixturePhoto(in: folder, orientation: $0) }
         let plan = plan(photos, featured: 2)
 
@@ -143,8 +119,7 @@ private func imageSizes(on page: CGPDFPage) -> [CGSize] {
     }
 
     @Test func pageHoldsTheCollageAtPrintResolution() throws {
-        let folder = try temporaryFolder()
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try TemporaryFolder("collage-pdf")
         let photos = [try fixturePhoto(in: folder)]
 
         let pdf = try Collage.render(photos, plan: plan(photos, canvas: .portrait), format: .pdf, detectSubjects: noSubjects).data
@@ -153,8 +128,7 @@ private func imageSizes(on page: CGPDFPage) -> [CGSize] {
     }
 
     @Test func pdfCarriesNoSourceMetadata() throws {
-        let folder = try temporaryFolder()
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try TemporaryFolder("collage-pdf")
         let photos = [try fixturePhoto(in: folder, orientation: 6)]
 
         let pdf = try Collage.render(photos, plan: plan(photos), format: .pdf, detectSubjects: noSubjects).data
@@ -162,16 +136,15 @@ private func imageSizes(on page: CGPDFPage) -> [CGSize] {
         let text = String(decoding: pdf, as: UTF8.self)
         #expect(!text.contains("FixtureCam"))
         #expect(!text.contains("GPS"))
-        #expect(!text.contains(folder.lastPathComponent))
+        #expect(!text.contains(folder.folder.lastPathComponent))
     }
 
     @Test func manifestRecordsThatAPDFWasProduced() throws {
-        let folder = try temporaryFolder()
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try TemporaryFolder("collage-pdf")
         let photos = [try fixturePhoto(in: folder)]
         let plan = plan(photos)
         let render = try Collage.render(photos, plan: plan, format: .pdf, detectSubjects: noSubjects)
-        let file = folder.appendingPathComponent("collage.manifest.json")
+        let file = folder.file("collage.manifest.json")
 
         try render.manifest.write(to: file)
 

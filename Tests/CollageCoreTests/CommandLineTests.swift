@@ -2,14 +2,8 @@ import CollageCore
 import Foundation
 import Testing
 
-private let utc = TimeZone(identifier: "UTC")!
-
-private func parse(_ line: String) throws -> PhotosInvocation {
-    try PhotosInvocation(line.split(separator: " ").map(String.init), timeZone: utc)
-}
-
 private func search(_ line: String) throws -> SearchRequest {
-    guard case .search(let request) = try parse(line) else {
+    guard case .search(let request) = try photos(line) else {
         Issue.record("expected a search command for \(line)")
         throw CancellationError()
     }
@@ -68,11 +62,11 @@ private func search(_ line: String) throws -> SearchRequest {
     ])
     func rejectsInvalidArguments(line: String, expected: String) {
         // A UsageError is what makes photos exit 2, so every invalid line must throw one.
-        #expect(throws: UsageError(expected)) { _ = try parse(line) }
+        #expect(throws: UsageError(expected)) { _ = try photos(line) }
     }
 
     @Test(arguments: ["--help", "help", "search --help"]) func help(line: String) throws {
-        guard case .help = try parse(line) else { Issue.record("expected help for \(line)"); return }
+        guard case .help = try photos(line) else { Issue.record("expected help for \(line)"); return }
     }
 
     @Test func usageDocumentsClips() {
@@ -89,7 +83,7 @@ private func search(_ line: String) throws -> SearchRequest {
     }
 
     @Test func version() throws {
-        guard case .version = try parse("--version") else { Issue.record("expected version"); return }
+        guard case .version = try photos("--version") else { Issue.record("expected version"); return }
     }
 
     @Test func noArgumentsPointsAtHelp() {
@@ -97,7 +91,7 @@ private func search(_ line: String) throws -> SearchRequest {
     }
 
     @Test func collageIsNotACommandTheAgentPicksAndComposeCollageRenders() {
-        #expect(message { _ = try parse("collage --from 2026-04-01 --through 2026-04-30") }
+        #expect(message { _ = try photos("collage --from 2026-04-01 --through 2026-04-30") }
             == "Unknown command collage. Run photos --help for usage.")
     }
 }

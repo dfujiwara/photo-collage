@@ -5,11 +5,8 @@ import Testing
 
 /// A small JPEG in the temporary folder, for a render whose layout a manifest records.
 private func fixture() throws -> String {
-    let context = CGContext(data: nil, width: 30, height: 20, bitsPerComponent: 8, bytesPerRow: 0,
-                            space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
     let file = FileManager.default.temporaryDirectory.appendingPathComponent("manifest-photo-\(UUID().uuidString).jpg")
-    try JPEG.encode(context.makeImage()!).write(to: file)
+    try JPEG.encode(solidImage(width: 30, height: 20, red: 0, green: 0, blue: 0)).write(to: file)
     return file.path
 }
 

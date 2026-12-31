@@ -5,24 +5,8 @@ import Foundation
 import Testing
 
 /// A temporary working folder for `compose-reel` runs.
-final class ReelWork {
-    let folder = FileManager.default.temporaryDirectory
-        .appendingPathComponent("compose-reel-\(UUID().uuidString)", isDirectory: true)
-
-    init() throws {
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    }
-
-    deinit { try? FileManager.default.removeItem(at: folder) }
-
-    func file(_ name: String) -> URL { folder.appendingPathComponent(name).standardizedFileURL }
-
-    @discardableResult
-    func write(_ name: String, _ text: String) throws -> URL {
-        let url = file(name)
-        try Data(text.utf8).write(to: url)
-        return url
-    }
+final class ReelWork: TemporaryFolder {
+    init() throws { try super.init("compose-reel") }
 
     /// Writes a synthetic clip into the folder.
     func clip(_ name: String, width: Int = 320, height: Int = 180, seconds: Double, bands: [RGB],

@@ -5,31 +5,11 @@ import ImageIO
 import Testing
 
 /// A temporary working folder holding a readable JPEG `a.jpg` and an unreadable `broken.jpg`.
-private final class Work {
-    let folder = FileManager.default.temporaryDirectory
-        .appendingPathComponent("compose-\(UUID().uuidString)", isDirectory: true)
-
+private final class Work: TemporaryFolder {
     init() throws {
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let context = CGContext(data: nil, width: 40, height: 20, bitsPerComponent: 8, bytesPerRow: 0,
-                                space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
-        context.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
-        context.fill(CGRect(x: 0, y: 0, width: 40, height: 20))
-        try JPEG.encode(context.makeImage()!).write(to: file("a.jpg"))
-        try Data("not an image".utf8).write(to: file("broken.jpg"))
-    }
-
-    deinit { try? FileManager.default.removeItem(at: folder) }
-
-    func file(_ name: String) -> URL { folder.appendingPathComponent(name) }
-
-    /// Writes `name` with the given text and returns its URL.
-    @discardableResult
-    func write(_ name: String, _ text: String) throws -> URL {
-        let url = file(name)
-        try Data(text.utf8).write(to: url)
-        return url
+        try super.init("compose")
+        try jpeg("a.jpg", width: 40, height: 20, red: 1)
+        try write("broken.jpg", "not an image")
     }
 
     /// A plan for the given IDs, featuring `featured`, in the top-left corner.
@@ -40,16 +20,6 @@ private final class Work {
             {"title": "Spring", "subtitle": "April 2026", "canvas": "landscape", "printSize": "6x4",
              "order": [\(quoted(order))], "featured": [\(quoted(featured))], "titleCorner": "top-left"}
             """)
-    }
-
-    /// Writes a solid-coloured JPEG of the given size.
-    func jpeg(_ name: String, width: Int, height: Int, red: CGFloat, green: CGFloat, blue: CGFloat) throws {
-        let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                                space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
-        context.setFillColor(red: red, green: green, blue: blue, alpha: 1)
-        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        try JPEG.encode(context.makeImage()!).write(to: file(name))
     }
 
     func parse(_ line: String) throws -> ComposeInvocation {
