@@ -218,9 +218,10 @@ enum ReelRender {
         var placedRanges: [ClosedRange<Double>] = []
         var notUsed: [ReelClipFailure] = []
         var hasAudio = false
-        // Each sounded clip's fade out at its cut, set once the loop is done: the clip that ends the reel
-        // isn't known until then, and its sound fades over the end fade instead (ramps mustn't overlap).
-        var endRamps: [(clip: Int, range: CMTimeRange)] = []
+        // The last used clip's short fade out at its cut, if it has sound, set only once the next clip is
+        // used: until then it may be the clip that ends the reel, whose sound fades over the end fade
+        // instead (ramps mustn't overlap).
+        var pendingEndRamp: CMTimeRange?
         var cursor = CMTime.zero
 
         for clip in clips {
@@ -237,8 +238,8 @@ enum ReelRender {
                 notUsed.append(.segmentOutOfRange(clip.id, end: clip.segment.end, length: length.seconds))
                 continue
             }
-            let range = CMTimeRange(start: CMTime(seconds: clip.segment.start, preferredTimescale: 600),
-                                    end: CMTimeMinimum(CMTime(seconds: clip.segment.end, preferredTimescale: 600), length))
+            let wanted = CMTimeRange(seconds: clip.segment.start...clip.segment.end)
+            let range = CMTimeRange(start: wanted.start, end: CMTimeMinimum(wanted.end, length))
             do {
                 try video.insertTimeRange(range, of: source, at: cursor)
             } catch {
@@ -246,13 +247,16 @@ enum ReelRender {
                 continue
             }
             let placed = CMTimeRange(start: cursor, duration: range.duration)
+            // This clip is used, so the one before it doesn't end the reel and keeps its short fade.
+            if let ramp = pendingEndRamp { fades.setVolumeRamp(fromStartVolume: 1, toEndVolume: 0, timeRange: ramp) }
+            pendingEndRamp = nil
             if let sound = try? await asset.loadTracks(withMediaType: .audio).first,
                (try? audio.insertTimeRange(range, of: sound, at: cursor)) != nil {
                 hasAudio = true
                 let fade = CMTime(seconds: min(audioFade, range.duration.seconds / 4), preferredTimescale: 600)
                 fades.setVolumeRamp(fromStartVolume: 0, toEndVolume: 1,
                                     timeRange: CMTimeRange(start: placed.start, duration: fade))
-                endRamps.append((clip: used.count, range: CMTimeRange(start: placed.end - fade, duration: fade)))
+                pendingEndRamp = CMTimeRange(start: placed.end - fade, duration: fade)
             }
             let upright = natural.applying(transform)
             var subject: CGRect?
@@ -271,12 +275,8 @@ enum ReelRender {
         // Only now is the clip that ends the reel known: clips after it may have been left out.
         let endFade = ReelEndFade(segment: lastPlaced)
         last.endFade = endFade
-        for ramp in endRamps {
-            let range = ramp.clip == used.count - 1
-                ? CMTimeRange(start: CMTime(seconds: endFade.span.lowerBound, preferredTimescale: 600),
-                              end: CMTime(seconds: endFade.span.upperBound, preferredTimescale: 600))
-                : ramp.range
-            fades.setVolumeRamp(fromStartVolume: 1, toEndVolume: 0, timeRange: range)
+        if pendingEndRamp != nil {
+            fades.setVolumeRamp(fromStartVolume: 1, toEndVolume: 0, timeRange: CMTimeRange(seconds: endFade.span))
         }
         if !hasAudio { composition.removeTrack(audio) }
 
@@ -343,6 +343,14 @@ enum ReelRender {
         guard session.status == .completed else {
             throw ReelError.exportFailed(session.error?.localizedDescription ?? "the export did not finish.")
         }
+    }
+}
+
+extension CMTimeRange {
+    /// A range of seconds as a time range at 600 ticks a second, the timescale the reel's times use.
+    fileprivate init(seconds: ClosedRange<Double>) {
+        self.init(start: CMTime(seconds: seconds.lowerBound, preferredTimescale: 600),
+                  end: CMTime(seconds: seconds.upperBound, preferredTimescale: 600))
     }
 }
 
