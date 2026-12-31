@@ -59,17 +59,7 @@ public struct LibraryFingerprint {
             let albums: Int
             let assets: Int
             let digest: String
-            let lastModified: String?
-
-            func encode(to encoder: Encoder) throws {
-                var container = encoder.container(keyedBy: CodingKeys.self)
-                try container.encode(albums, forKey: .albums)
-                try container.encode(assets, forKey: .assets)
-                try container.encode(digest, forKey: .digest)
-                try container.encode(lastModified, forKey: .lastModified)
-            }
-
-            enum CodingKeys: String, CodingKey { case albums, assets, digest, lastModified }
+            @Nullable var lastModified: String?
         }
         let latest = assets.compactMap(\.modified).max()
         return try JSONOutput.string(Summary(albums: albums.count, assets: assets.count, digest: digest,

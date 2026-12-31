@@ -299,35 +299,14 @@ public struct ComposeResult: Equatable {
             let status = "ok"
             let output: String
             let format: CollageFormat
-            let manifest: String?
-            let layout: String?
+            @Nullable var manifest: String?
+            @Nullable var layout: String?
             let width: Int
             let height: Int
             let used: Int
             let skipped: [String]
             let notExported: [String]
             let featuredMissing: [String]
-
-            enum CodingKeys: CodingKey {
-                case status, output, format, manifest, layout, width, height, used, skipped, notExported,
-                     featuredMissing
-            }
-
-            // Write "manifest": null and "layout": null rather than leaving the keys out.
-            func encode(to encoder: Encoder) throws {
-                var container = encoder.container(keyedBy: CodingKeys.self)
-                try container.encode(status, forKey: .status)
-                try container.encode(output, forKey: .output)
-                try container.encode(format, forKey: .format)
-                try container.encode(manifest, forKey: .manifest)
-                try container.encode(layout, forKey: .layout)
-                try container.encode(width, forKey: .width)
-                try container.encode(height, forKey: .height)
-                try container.encode(used, forKey: .used)
-                try container.encode(skipped, forKey: .skipped)
-                try container.encode(notExported, forKey: .notExported)
-                try container.encode(featuredMissing, forKey: .featuredMissing)
-            }
         }
         return try JSONOutput.string(Result(output: output.path, format: format, manifest: manifest?.path,
                                             layout: layout?.path, width: width, height: height, used: used,

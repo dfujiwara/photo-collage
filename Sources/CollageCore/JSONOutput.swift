@@ -23,3 +23,17 @@ enum JSONOutput {
         String(decoding: try data(value), as: UTF8.self)
     }
 }
+
+/// An optional that is written as an explicit `null` when nil, where synthesized `Encodable` would
+/// leave its key out, so a JSON shape never varies.
+@propertyWrapper
+struct Nullable<Value: Encodable>: Encodable {
+    var wrappedValue: Value?
+
+    init(wrappedValue: Value?) { self.wrappedValue = wrappedValue }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(wrappedValue)
+    }
+}
