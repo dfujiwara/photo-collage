@@ -1,5 +1,7 @@
 import CollageCore
+import CoreGraphics
 import Foundation
+import os
 import Testing
 
 /// A stub segment scorer: each clip, by file name, scores `score(t)` at every quarter second.
@@ -13,13 +15,15 @@ private func scorer(_ table: [String: @Sendable (Double) -> Double]) -> SegmentS
 private func everywhere(_ value: Double) -> @Sendable (Double) -> Double { { _ in value } }
 
 extension ReelWork {
-    /// A reel plan of clips `(id, start, end)` in order; a nil start and end leaves the segment to the draft.
+    /// A reel plan of clips `(id, start, end)` in order; a nil start and end leaves the segment to the
+    /// draft. The clips in `dates` have those dates.
     @discardableResult
-    func plan(_ clips: [(String, Double?, Double?)], canvas: String = "portrait", quality: Int = 1080,
-              name: String = "plan.json") throws -> URL {
+    func plan(_ clips: [(String, Double?, Double?)], dates: [String: String] = [:], canvas: String = "portrait",
+              quality: Int = 1080, name: String = "plan.json") throws -> URL {
         let entries = clips.map { clip in
-            guard let start = clip.1, let end = clip.2 else { return #"{"id": "\#(clip.0)"}"# }
-            return #"{"id": "\#(clip.0)", "start": \#(start), "end": \#(end)}"#
+            let date = dates[clip.0].map { #", "date": "\#($0)""# } ?? ""
+            guard let start = clip.1, let end = clip.2 else { return #"{"id": "\#(clip.0)"\#(date)}"# }
+            return #"{"id": "\#(clip.0)", "start": \#(start), "end": \#(end)\#(date)}"#
         }
         return try write(name, """
             {"title": "Spring", "subtitle": "April 2026", "canvas": "\(canvas)", "quality": \(quality),
@@ -36,6 +40,39 @@ extension ReelWork {
         request.detectSubjects = noSubjects
         return request
     }
+}
+
+extension ReelWork {
+    /// Drafts a plan of clips C1, C2, ... in order, each playing `seconds` of one 6 s clip, with
+    /// `dates` (nil leaves a clip's out), formatting in `locale` and `timeZone`. Returns the edit
+    /// file's date labels, a clip at a time.
+    func draftLabels(_ dates: [String?], seconds: Double = 4.5, locale: String = "en_US",
+                     timeZone: String = "America/Los_Angeles") async throws -> [String?] {
+        try readEdit(try await draftLabelled(dates, seconds: seconds, locale: locale, timeZone: timeZone).edit)
+            .clips.map(\.label)
+    }
+
+    /// Drafts the plan `draftLabels` describes and returns the draft.
+    func draftLabelled(_ dates: [String?], seconds: Double = 4.5, locale: String = "en_US",
+                       timeZone: String = "America/Los_Angeles") async throws -> ReelDraftResult {
+        try await clip("a.mov", seconds: 6, bands: [.red], tone: false)
+        let ids = dates.indices.map { "C\($0 + 1)" }
+        try write("clips.json", "[" + ids.map { #"{"id":"\#($0)","path":"a.mov"}"# }.joined(separator: ",") + "]")
+        var given: [String: String] = [:]
+        for (id, date) in zip(ids, dates) { given[id] = date }
+        try plan(ids.map { ($0, 0.5, 0.5 + seconds) }, dates: given)
+        var request = try draft("--draft --output d.mp4 --plan plan.json --inputs clips.json "
+                                + "--duration \(seconds * Double(dates.count))", scores: [:])
+        request.locale = Locale(identifier: locale)
+        request.timeZone = try #require(TimeZone(identifier: timeZone))
+        return try await request.run()
+    }
+}
+
+/// The usage error for a plan's clip A with a `date` that is not ISO 8601.
+private func notISO8601(_ date: String) -> String {
+    "Clip A in the plan has the date \"\(date)\", which is not ISO 8601. Copy it from photos search, "
+        + "such as 2026-12-24 or 2026-12-24T09:30:00-08:00."
 }
 
 private func readEdit(_ url: URL) throws -> ReelEdit {
@@ -56,8 +93,8 @@ private func readEdit(_ url: URL) throws -> ReelEdit {
 
         #expect(result.edit == work.file("draft.mp4.edit.json"))
         let edit = try readEdit(result.edit)
-        #expect(edit.title == "Spring" && edit.subtitle == "April 2026")
-        #expect(edit.canvas == .square && edit.quality == .uhd2160)
+        #expect(edit.settings.title == "Spring" && edit.settings.subtitle == "April 2026")
+        #expect(edit.settings.canvas == .square && edit.settings.quality == .uhd2160)
         #expect(edit.ids == ["B", "A", "C"])
         // Equal scores: equal shares, each from the middle of its clip.
         for clip in edit.clips {
@@ -187,6 +224,54 @@ private func readEdit(_ url: URL) throws -> ReelEdit {
         #expect(edit.ids == ["A"] && abs(edit.clips[0].duration - 4) < 0.01)
     }
 
+    @Test func aClipThePreviewMP4CannotRenderIsReportedAndLeftOutOfTheEditFile() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 6, bands: [.red], tone: false)
+        try await work.clip("b.mov", seconds: 6, bands: [.blue], tone: false)
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"}]"#)
+        try work.plan([("A", nil, nil), ("B", nil, nil)])
+        var request = try work.draft("--draft --output d.mp4 --plan plan.json --inputs clips.json --duration 6",
+                                     scores: [:])
+        // B passes the draft's checks and is scored, then its file stops being a video before the
+        // preview MP4 renders it.
+        let broken = work.file("b.mov")
+        request.scoreSegments = { clip, length in
+            if clip.lastPathComponent == "b.mov" { try? Data("not a video".utf8).write(to: broken) }
+            return stride(from: 0.0, through: length, by: 0.25).map { FrameScore(time: $0, score: 0.5) }
+        }
+        let result = try await request.run()
+
+        #expect(result.notUsed == [.init(id: "B", reason: "unreadable",
+            message: "The clip's file could not be read as a video. Export the clip again.")])
+        #expect(result.failure == PhotosFailure(
+            "1 of 2 clips were left out of the draft; see notUsed in the JSON output.", exitCode: 4))
+        #expect(try result.json().contains(#""notUsed":[{"id":"B","message":"#))
+        // The edit file, the result and the preview MP4 all play only what rendered.
+        let edit = try readEdit(result.edit)
+        #expect(edit.ids == ["A"])
+        #expect(result.used == 1 && abs(result.duration - edit.clips[0].duration) < 0.01)
+        #expect(abs(try await ReelReader(result.previewMP4).duration - result.duration) < 0.1)
+    }
+
+    @Test func aDraftWhosePreviewMP4CanRenderNoClipFailsWithTheReasonsAndWritesNoEditFile() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 6, bands: [.red], tone: false)
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"}]"#)
+        try work.plan([("A", nil, nil)])
+        var request = try work.draft("--draft --output d.mp4 --plan plan.json --inputs clips.json --duration 4",
+                                     scores: [:])
+        let broken = work.file("a.mov")
+        request.scoreSegments = { _, length in
+            try? Data("not a video".utf8).write(to: broken)
+            return stride(from: 0.0, through: length, by: 0.25).map { FrameScore(time: $0, score: 0.5) }
+        }
+        await #expect(throws: ReelError.noClipsUsable(.plan, [.init(id: "A", reason: "unreadable",
+            message: "The clip's file could not be read as a video. Export the clip again.")])) {
+            _ = try await request.run()
+        }
+        #expect(!FileManager.default.fileExists(atPath: work.file("d.mp4.edit.json").path))
+    }
+
     @Test func aDraftWithNoUsableClipFailsWithTheReasons() async throws {
         let work = try ReelWork()
         try work.write("d.mov", "not a video")
@@ -200,6 +285,29 @@ private func readEdit(_ url: URL) throws -> ReelEdit {
         #expect(ReelError.noClipsUsable(.plan, [.init(id: "D", reason: "unreadable", message: "")]).localizedDescription
             == "None of the plan's clips could be used: D (unreadable). Choose other clips and draft again.")
         #expect(!FileManager.default.fileExists(atPath: work.file("d.mp4.edit.json").path))
+    }
+
+    @Test func theDraftsOwnScorerLooksForFacesWithTheFaceFinderTheRequestIsGiven() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 3, bands: [.green, .red, .green], tone: false)
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"}]"#)
+        try work.plan([("A", nil, nil)])
+        guard case .draft(var request) = try work.parse("--draft --output d.mp4 --plan plan.json --inputs clips.json "
+                                                        + "--duration 2") else {
+            Issue.record("expected a draft request")
+            return
+        }
+        request.detectSubjects = noSubjects
+        // The scorer's own steadiness check makes synthetic clips' scores too uneven to tell a face's
+        // share apart, so the finder reports what it was shown instead: frames of the clip.
+        let shown = OSAllocatedUnfairLock<[RGB]>(initialState: [])
+        request.findFaces = { frame in
+            shown.withLock { $0.append(middleColor(of: frame)) }
+            return []
+        }
+        _ = try await request.run()
+        let middles = shown.withLock { $0 }
+        #expect(middles.count >= 6 && middles.allSatisfy { $0.matches(.red) }, "\(middles)")
     }
 
     @Test func theFinalReelRenderedFromTheDraftsEditFilePlaysItsSegmentsExactly() async throws {
@@ -218,9 +326,146 @@ private func readEdit(_ url: URL) throws -> ReelEdit {
         #expect(manifest.clips.map(\.id) == edit.ids)
         #expect(manifest.clips.map(\.start) == edit.clips.map(\.start))
         #expect(manifest.clips.map(\.end) == edit.clips.map(\.end))
-        #expect(manifest.canvas == .landscape && final.width == 1920)
+        #expect(manifest.settings.canvas == .landscape && final.width == 1920)
         #expect(abs(try await ReelReader(final.output).duration - draft.duration) < 0.1)
         #expect(try await ReelReader(final.output).color(at: 0.5).matches(.blue))
+    }
+
+    @Test func aMultiDayPlanInDateOrderLabelsTheClipsWhereTheDateMovesOnButNeverTheOpeningClip() async throws {
+        // Clips start every 4.5 s. The second shares the opening clip's day; the third moves on, at
+        // 9 s; the fifth moves on again, 9 s after the third's label.
+        let labels = try await ReelWork().draftLabels(["2026-12-24", "2026-12-24", "2026-12-25", "2026-12-25",
+                                                       "2026-12-27"])
+        #expect(labels == [nil, nil, "Dec 25", nil, "Dec 27"])
+    }
+
+    static let spans: [([String], [String?])] = [
+        // Up to a month, by day.
+        (["2026-03-01", "2026-03-01", "2026-03-15", "2026-03-20", "2026-04-01"], [nil, nil, "Mar 15", nil, "Apr 1"]),
+        // Longer, by month: the 15th is still the opening clip's month.
+        (["2026-03-01", "2026-03-01", "2026-03-15", "2026-03-20", "2026-04-02"], [nil, nil, nil, nil, "April"]),
+        (["2026-01-05", "2026-01-20", "2026-03-10", "2026-03-11", "2026-06-02"], [nil, nil, "March", nil, "June"]),
+        // Across New Year, with the year.
+        (["2025-12-30", "2025-12-30", "2025-12-31", "2026-01-01", "2026-01-02"],
+         [nil, nil, "Dec 31, 2025", nil, "Jan 2, 2026"]),
+        (["2025-11-02", "2025-11-20", "2025-12-24", "2026-01-15", "2026-02-01"],
+         [nil, nil, "Dec 2025", nil, "Feb 2026"]),
+]
+
+    static let locales: [(String, String, [String], [String?])] = [
+        ("en_US", "America/Los_Angeles", ["2026-12-23", "2026-12-23", "2026-12-24", "2026-12-24", "2026-12-27"],
+         [nil, nil, "Dec 24", nil, "Dec 27"]),
+        ("en_GB", "America/Los_Angeles", ["2026-12-23", "2026-12-23", "2026-12-24", "2026-12-24", "2026-12-27"],
+         [nil, nil, "24 Dec", nil, "27 Dec"]),
+        ("ja_JP", "America/Los_Angeles", ["2026-12-23", "2026-12-23", "2026-12-24", "2026-12-24", "2026-12-27"],
+         [nil, nil, "12月24日", nil, "12月27日"]),
+        // A date-time falls on its day in the request's time zone: 6 am and 5:30 pm in Los Angeles on
+        // the 24th are 11 pm on the 24th and 10:30 am on the 25th in Tokyo.
+        ("en_US", "America/Los_Angeles", ["2026-12-24T06:00:00-08:00", "2026-12-24T07:00:00-08:00",
+                                          "2026-12-24T17:30:00-08:00", "2026-12-25T18:00:00-08:00",
+                                          "2026-12-26T09:00:00-08:00"], [nil, nil, nil, "Dec 25", nil]),
+        ("en_US", "Asia/Tokyo", ["2026-12-24T06:00:00-08:00", "2026-12-24T07:00:00-08:00",
+                                 "2026-12-24T17:30:00-08:00", "2026-12-25T18:00:00-08:00",
+                                 "2026-12-26T09:00:00-08:00"], [nil, nil, "Dec 25", nil, "Dec 27"]),
+]
+
+    static let undatedOrUnordered: [[String?]] = [
+        // Out of order, as in a single-event reel.
+        ["2026-12-24", "2026-12-24", "2026-12-26", "2026-12-25", "2026-12-27"],
+        // All on one day.
+        ["2026-12-24", "2026-12-24T08:00:00-08:00", "2026-12-24", "2026-12-24T21:00:00-08:00", "2026-12-24"],
+        // One played clip without a date.
+        ["2026-12-24", "2026-12-24", "2026-12-25", nil, "2026-12-27"],
+]
+
+    @Test func aDateChangeWithinEightSecondsOfTheLastLabelIsHeldBackAndTheNextLabelShowsItsOwnDate() async throws {
+        // Clips start every 3 s. The 25th (3 s) and 26th (6 s) come too soon after the reel starts; the
+        // 26th shows at 9 s. The 27th and 28th come too soon after it; the 28th shows at 18 s.
+        let labels = try await ReelWork().draftLabels(["2026-12-24", "2026-12-25", "2026-12-26", "2026-12-26",
+                                                       "2026-12-27", "2026-12-28", "2026-12-28"], seconds: 3)
+        #expect(labels == [nil, nil, nil, "Dec 26", nil, nil, "Dec 28"])
+    }
+
+    @Test(arguments: ReelDraftTests.spans)
+    func theSpanOfThePlayedClipsDatesSetsTheLabelsUnit(dates: [String], expected: [String?]) async throws {
+        #expect(try await ReelWork().draftLabels(dates) == expected)
+    }
+
+    @Test(arguments: ReelDraftTests.locales)
+    func labelsAreWrittenInTheRequestsLocaleAndFollowItsTimeZonesDays(locale: String, timeZone: String,
+                                                                    dates: [String], expected: [String?]) async throws {
+        #expect(try await ReelWork().draftLabels(dates, locale: locale, timeZone: timeZone) == expected)
+    }
+
+    @Test(arguments: ReelDraftTests.undatedOrUnordered)
+    func noClipIsLabelledWhenTheDatesGoBackStayOnOneDayOrAreMissing(dates: [String?]) async throws {
+        #expect(try await ReelWork().draftLabels(dates) == [nil, nil, nil, nil, nil])
+    }
+
+    @Test func aPlanWithNoDatesDraftsAnEditFileWithNoLabels() async throws {
+        let work = try ReelWork()
+        #expect(try await work.draftLabels([nil, nil, nil]) == [nil, nil, nil])
+        let text = try String(contentsOf: work.file("d.mp4.edit.json"), encoding: .utf8)
+        #expect(!text.contains("label") && !text.contains("date"), "\(text)")
+    }
+
+    @Test func labelsAreChosenFromTheClipsLeftAfterNoRoomSoALeftOutClipsDateNeverShows() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 6, bands: [.red], tone: false)
+        try await work.clip("e.mov", seconds: 6, bands: [.blue], tone: false)
+        let ids = ["A", "B", "C", "D", "E", "F", "G"]
+        try work.write("clips.json", "[" + ids.map { #"{"id":"\#($0)","path":"\#($0 == "E" ? "e" : "a").mov"}"# }
+            .joined(separator: ",") + "]")
+        let dates = ["A": "2026-12-24", "B": "2026-12-24", "C": "2026-12-24", "D": "2026-12-24",
+                     "E": "2026-12-25", "F": "2026-12-26", "G": "2026-12-26"]
+        try work.plan(ids.map { ($0, nil, nil) }, dates: dates)
+        // 13 s holds six clips at 2 s or more: E, the lowest-scoring, is left out. Had it played, from
+        // 8.67 s, it would have shown the 25th; F plays from there instead.
+        var request = try work.draft("--draft --output d.mp4 --plan plan.json --inputs clips.json --duration 13",
+                                     scores: ["a.mov": everywhere(0.5), "e.mov": everywhere(0.1)])
+        request.locale = Locale(identifier: "en_US")
+        request.timeZone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        let result = try await request.run()
+        #expect(result.notUsed.map(\.reason) == ["no_room"])
+        let edit = try readEdit(result.edit)
+        #expect(edit.ids == ["A", "B", "C", "D", "F", "G"])
+        #expect(edit.clips.map(\.label) == [nil, nil, nil, nil, "Dec 26", nil])
+    }
+
+    @Test func labelsAreChosenAgainWhenThePreviewMP4LeavesOutAClipItCouldNotRender() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 6, bands: [.red], tone: false)
+        try await work.clip("b.mov", seconds: 6, bands: [.blue], tone: false)
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"},"#
+            + #"{"id":"C","path":"a.mov"},{"id":"D","path":"a.mov"}]"#)
+        try work.plan([("A", nil, nil), ("B", nil, nil), ("C", nil, nil), ("D", nil, nil)],
+                      dates: ["A": "2026-12-24", "B": "2026-12-24", "C": "2026-12-25", "D": "2026-12-25"])
+        var request = try work.draft("--draft --output d.mp4 --plan plan.json --inputs clips.json --duration 16",
+                                     scores: [:])
+        request.locale = Locale(identifier: "en_US")
+        request.timeZone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        // Four 4 s clips: C would show the 25th at 8 s. B stops being a video before the preview MP4
+        // renders it, so C plays from 4 s, too soon, and D, from 8 s, shows the 25th instead.
+        let broken = work.file("b.mov")
+        request.scoreSegments = { clip, length in
+            if clip.lastPathComponent == "b.mov" { try? Data("not a video".utf8).write(to: broken) }
+            return stride(from: 0.0, through: length, by: 0.25).map { FrameScore(time: $0, score: 0.5) }
+        }
+        let result = try await request.run()
+        #expect(result.notUsed.map(\.id) == ["B"])
+        let edit = try readEdit(result.edit)
+        #expect(edit.ids == ["A", "C", "D"])
+        #expect(edit.clips.map(\.label) == [nil, nil, "Dec 25"])
+        #expect(abs(try await ReelReader(result.previewMP4).duration - 12) < 0.1)
+    }
+
+    @Test func theFinalReelRenderedFromTheDraftsEditFileShowsTheSameLabels() async throws {
+        let work = try ReelWork()
+        let labels = try await work.draftLabels(["2026-12-24", "2026-12-24", "2026-12-25", "2026-12-25",
+                                                 "2026-12-27"])
+        let final = try await work.request("--output reel.mp4 --edit-from d.mp4.edit.json --inputs clips.json").run()
+        #expect(try ReelManifest.read(from: final.manifest).clips.map(\.label) == labels)
+        #expect(labels.compactMap { $0 } == ["Dec 25", "Dec 27"])
     }
 
     @Test func theTargetLengthIsFortyFiveSecondsUnlessGiven() throws {
@@ -280,6 +525,10 @@ private func readEdit(_ url: URL) throws -> ReelEdit {
          "Clip A in the plan must start at 0 s or later and end after it starts; it runs from 3.0 to 1.0."),
         (#"{"title": "T", "clips": [{"id": "A"}, {"id": "A"}]}"#,
          "The plan lists clip A more than once; a reel plays each clip once."),
+        (#"{"title": "T", "clips": [{"id": "A", "date": "Christmas"}]}"#, notISO8601("Christmas")),
+        (#"{"title": "T", "clips": [{"id": "A", "date": "2026-02-30"}]}"#, notISO8601("2026-02-30")),
+        // A date-time needs its offset.
+        (#"{"title": "T", "clips": [{"id": "A", "date": "2026-12-24T09:30:00"}]}"#, notISO8601("2026-12-24T09:30:00")),
     ])
     func invalidPlansAreUsageErrors(plan: String, expected: String) throws {
         let work = try ReelWork()
@@ -337,6 +586,98 @@ private func readEdit(_ url: URL) throws -> ReelEdit {
         #expect(try result.json().contains(#""storyboard":"\#(result.storyboard.path)""#))
     }
 
+    @Test func aDraftsPreviewMP4AndStoryboardShowAnHDRClipInTheSDRColoursOfTheFinal() async throws {
+        let work = try ReelWork()
+        let orange = RGB(red: 230, green: 140, blue: 20)
+        try await work.hdrClip("hdr.mov", seconds: 6, bands: [orange])
+        try await work.clip("sdr.mov", seconds: 6, bands: [.blue], tone: false)
+        try work.write("clips.json", #"[{"id":"H","path":"hdr.mov"},{"id":"S","path":"sdr.mov"}]"#)
+        try work.plan([("S", 0, 3), ("H", 1, 5)])
+
+        let result = try await work.draft("--draft --output draft.mp4 --plan plan.json --inputs clips.json --duration 7",
+                                          scores: [:]).run()
+        #expect(result.used == 2 && result.notUsed.isEmpty)
+
+        let preview = try await ReelReader(result.previewMP4).color(at: 5, y: 0.1)
+        #expect(preview.matches(orange, tolerance: 30), "\(preview)")
+        let rows = try StoryboardReader(result.storyboard).rows()
+        #expect(rows.count == 2 && rows[1].count == 3, "\(rows)")
+        for frame in rows.last ?? [] { #expect(frame.matches(orange, tolerance: 30), "\(rows)") }
+
+        let final = try await work.request("--output reel.mp4 --edit-from draft.mp4.edit.json --inputs clips.json").run()
+        let shown = try await ReelReader(final.output).color(at: 5, y: 0.1)
+        #expect(shown.matches(orange, tolerance: 30) && shown.matches(preview, tolerance: 20), "\(shown) \(preview)")
+    }
+
+    @Test func aDraftsPreviewMP4ShowsTheTitleOverTheOpeningClipAlone() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 3, bands: [.blue], tone: false)
+        try await work.clip("b.mov", seconds: 3, bands: [.blue], tone: false)
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"}]"#)
+        try work.plan([("A", 0, 3), ("B", 0, 3)])
+        let draft = try await work.draft("--draft --output d.mp4 --plan plan.json --inputs clips.json --duration 6",
+                                         scores: [:]).run()
+
+        let preview = ReelReader(draft.previewMP4)
+        let early = try await preview.lettering(at: 0.5)
+        #expect(early.count > 100 && early.top > 0.55 && early.bottom < 0.95, "\(early)")
+        for time in [3.2, 4.0] { #expect(try await preview.lettering(at: time).count == 0, "\(time)") }
+    }
+
+    @Test func aSidewaysClipPlaysUprightInTheDraftsPreviewMP4AndStoryboardAsInTheFinal() async throws {
+        let work = try ReelWork()
+        // Stored 320 by 240, green with a blue left quarter and a red top quarter, turned a quarter
+        // clockwise: upright 3:4, red at the right and blue along the top, cropped to the portrait canvas.
+        try await work.clip("a.mov", width: 320, height: 240, seconds: 3, bands: [.blue, .green, .green, .green],
+                            top: .red, rotation: .quarter, tone: false)
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"}]"#)
+        try work.plan([("A", 0, 3)])
+        let draft = try await work.draft("--draft --output d.mp4 --plan plan.json --inputs clips.json --duration 3",
+                                         scores: [:]).run()
+
+        let preview = ReelReader(draft.previewMP4)
+        let final = ReelReader(try await work.request("--output r.mp4 --edit-from d.mp4.edit.json --inputs clips.json")
+            .run().output)
+        let storyboard = try StoryboardReader(draft.storyboard)
+        for (x, y, expected) in [(0.95, 0.5, RGB.red), (0.5, 0.05, .blue), (0.05, 0.5, .green), (0.5, 0.95, .green)] {
+            #expect(try await preview.color(at: 1.5, x: x, y: y).matches(expected), "preview \(x), \(y)")
+            #expect(try await final.color(at: 1.5, x: x, y: y).matches(expected), "final \(x), \(y)")
+            for frame in 0..<3 {
+                #expect(storyboard.color(row: 0, frame: frame, x: x, y: y).matches(expected),
+                        "storyboard frame \(frame) at \(x), \(y)")
+            }
+        }
+    }
+
+    @Test func aStoryboardRowShowsItsClipsDateLabelOnTheSameLineAsItsNumberAndTimeRange() async throws {
+        // Labelled as in the multi-day test: the third clip "Dec 25" and the fifth "Dec 27".
+        let work = try ReelWork()
+        let draft = try await work.draftLabelled(["2026-12-24", "2026-12-24", "2026-12-25", "2026-12-25", "2026-12-27"])
+        let rows = try StoryboardReader(draft.storyboard).labelLines()
+        #expect(rows.count == 5, "\(rows)")
+        for (index, lines) in rows.enumerated() {
+            #expect(lines.count == 1, "\(rows)")
+            let line = lines.joined(separator: " ")
+            #expect(line.contains("\(index + 1)") && line.contains("0.50") && line.contains("5.00"), "\(rows)")
+        }
+        #expect(rows[2].first?.hasSuffix("Dec 25") == true && rows[4].first?.hasSuffix("Dec 27") == true, "\(rows)")
+        for row in [0, 1, 3] { #expect(!rows[row].joined().contains("Dec"), "\(rows)") }
+    }
+
+    @Test func aStoryboardRowPutsADateLabelTooLongForItsLineUnderItsNumberAndTimeRange() async throws {
+        // Labelled as in the New Year test: the third clip "Dec 31, 2025" and the fifth "Jan 2, 2026".
+        let work = try ReelWork()
+        let draft = try await work.draftLabelled(["2025-12-30", "2025-12-30", "2025-12-31", "2026-01-01", "2026-01-02"])
+        let rows = try StoryboardReader(draft.storyboard).labelLines()
+        #expect(rows.count == 5, "\(rows)")
+        for row in [2, 4] {
+            #expect(rows[row].count == 2, "\(rows)")
+            #expect(rows[row].first?.contains("0.50") == true && rows[row].first?.contains("Dec") == false
+                    && rows[row].first?.contains("Jan") == false, "\(rows)")
+        }
+        #expect(rows[2].last == "Dec 31, 2025" && rows[4].last == "Jan 2, 2026", "\(rows)")
+    }
+
     @Test func aStoryboardOfManyClipsStaysWithinTheCollageDraftSize() async throws {
         let work = try ReelWork()
         let ids = (1...12).map { "C\($0)" }
@@ -375,7 +716,8 @@ private func readEdit(_ url: URL) throws -> ReelEdit {
 
     @Test func helpDescribesTheDraft() {
         for text in ["--draft", "--plan <plan.json>", "--duration <seconds>", "edit.json", "too_short", "no_usable_segment", "no_room",
-                     "shortfall", "draft.mp4.storyboard.jpg", "preview MP4", "{status, edit, storyboard, previewMP4,"] {
+                     "shortfall", "draft.mp4.storyboard.jpg", "preview MP4", "{status, edit, storyboard, previewMP4,",
+                     "the preview MP4 could not render", "copied from photos search", "date labels"] {
             #expect(ReelInvocation.usage.contains(text), "\(text)")
         }
     }

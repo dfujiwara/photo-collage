@@ -46,17 +46,32 @@ private func parse(_ line: String) throws -> PhotosInvocation {
 
     @Test func aClipAlsoHasItsKindAndDuration() throws {
         let movie = PhotoMetadata(id: "V/L0/001", date: date("2026-01-02T03:04:05Z"), width: 1920, height: 1080,
-                                  favorite: false, kind: .video, duration: 12.5)
+                                  favorite: false, kind: .video, length: ClipLength(seconds: 12.5))
         #expect(try movie.json(timeZone: utc) == """
             {"date":"2026-01-02T03:04:05Z","duration":12.5,"favorite":false,"height":1080,"id":"V/L0/001",\
             "kind":"video","latitude":null,"longitude":null,"width":1920}
             """)
         let motion = PhotoMetadata(id: "LP/L0/001", date: date("2026-01-02T03:04:05Z"), width: 1440, height: 1920,
-                                   favorite: true, latitude: 35.5, longitude: 139.5, kind: .live, duration: 3)
+                                   favorite: true, latitude: 35.5, longitude: 139.5, kind: .live, length: ClipLength(seconds: 3))
         #expect(try motion.json(timeZone: utc) == """
-            {"date":"2026-01-02T03:04:05Z","duration":3,"favorite":true,"height":1920,"id":"LP/L0/001",\
-            "kind":"live","latitude":35.5,"longitude":139.5,"width":1440}
+            {"date":"2026-01-02T03:04:05Z","duration":3,"durationEstimated":false,"favorite":true,"height":1920,\
+            "id":"LP/L0/001","kind":"live","latitude":35.5,"longitude":139.5,"width":1440}
             """)
+    }
+
+    @Test func aLivePhotoReportsWhetherItsDurationWasMeasured() throws {
+        let measured = PhotoMetadata(id: "LP/L0/001", date: date("2026-01-02T03:04:05Z"), width: 1440, height: 1920,
+                                     favorite: false, kind: .live,
+                                     length: ClipLength(seconds: 2.85, estimated: false))
+        #expect(try measured.json(timeZone: utc) == """
+            {"date":"2026-01-02T03:04:05Z","duration":2.85,"durationEstimated":false,"favorite":false,\
+            "height":1920,"id":"LP/L0/001","kind":"live","latitude":null,"longitude":null,"width":1440}
+            """)
+        // When the motion can't be loaded, metadata falls back to the estimate and says so.
+        let estimated = PhotoMetadata(id: "LP/L0/001", date: date("2026-01-02T03:04:05Z"), width: 1440, height: 1920,
+                                      favorite: false, kind: .live,
+                                      length: ClipLength(seconds: 3, estimated: true))
+        #expect(try estimated.json(timeZone: utc).contains(#""duration":3,"durationEstimated":true,"#))
     }
 
     @Test func usageDocumentsMetadata() {

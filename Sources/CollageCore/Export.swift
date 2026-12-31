@@ -59,21 +59,25 @@ public enum ExportNaming {
     }
 }
 
+/// What was exported, as an export report's failure summary names it.
+enum ExportedItems: String {
+    case photos, clips
+}
+
 /// What `photos export` did for each requested ID, in request order.
 public struct ExportReport {
     public let results: [PhotoResult]
-    /// What was exported, as the failure summary names it: "photos" or "clips".
-    private let items: String
+    private let items: ExportedItems
 
     public init(_ results: [PhotoResult]) {
         self.results = results
-        items = "photos"
+        items = .photos
     }
 
     /// What `photos export-clips` did for each requested clip ID, in request order.
     public init(clips results: [PhotoResult]) {
         self.results = results
-        items = "clips"
+        items = .clips
     }
 
     /// `[{id, path} | {id, error, message}]`, one per requested ID.
@@ -83,7 +87,7 @@ public struct ExportReport {
     public var failureSummary: String? {
         let failed = results.filter { $0.failure != nil }.count
         guard failed > 0 else { return nil }
-        return "\(failed) of \(results.count) \(items) could not be exported; see the error for each in the JSON output."
+        return "\(failed) of \(results.count) \(items.rawValue) could not be exported; see the error for each in the JSON output."
     }
 
     /// The failure to exit with when any item failed, or nil when all were exported.

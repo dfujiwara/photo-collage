@@ -8,12 +8,11 @@ public struct ReelPlan: Equatable, Sendable {
         public var id: String
         /// The segment the plan asks for, kept as written; nil leaves it to the draft.
         public var segment: Segment?
+        /// When the clip was captured, copied from `photos search`; nil when the plan leaves it out.
+        public var date: ReelCaptureDate?
     }
 
-    public var title: String
-    public var subtitle: String
-    public var canvas: CollageCanvas
-    public var quality: ClipQuality
+    public var settings: ReelSettings
     public var clips: [Clip]
 
     public var ids: [String] { clips.map(\.id) }
@@ -23,12 +22,16 @@ public struct ReelPlan: Equatable, Sendable {
 
     /// Parses and checks a plan. Every problem is a `UsageError` saying what to fix.
     public init(json data: Data) throws {
-        let document = try ReelDocument(json: data, kind: .plan)
-        title = document.title
-        subtitle = document.subtitle
-        canvas = document.canvas
-        quality = document.quality
-        clips = document.clips.map { Clip(id: $0.id, segment: $0.segment) }
+        let document = try ReelDocument(json: data, kind: .plan) { entry, id, _ -> ReelCaptureDate? in
+            guard let text = entry.date else { return nil }
+            guard let date = ReelCaptureDate(iso: text) else {
+                throw UsageError("Clip \(id) in the plan has the date \"\(text)\", which is not ISO 8601. Copy it "
+                                 + "from photos search, such as 2026-12-24 or 2026-12-24T09:30:00-08:00.")
+            }
+            return date
+        }
+        settings = document.settings
+        clips = document.clips.map { Clip(id: $0.id, segment: $0.segment, date: $0.detail) }
     }
 }
 
@@ -48,14 +51,29 @@ public struct ReelDraftRequest: Sendable {
     public var files: [String: URL]
     /// The reel's target length in seconds.
     public var duration: Double
-    /// Scores the moments of each clip whose segment the plan leaves to the draft.
-    public var scoreSegments: SegmentScorer = { await VisionSegmentScorer.score($0, length: $1) }
+    /// Scores the moments of each clip whose segment the plan leaves to the draft:
+    /// `VisionSegmentScorer`, finding faces with `findFaces`, unless replaced.
+    public var scoreSegments: SegmentScorer {
+        get {
+            replacedScorer ?? { [findFaces] clip, length in
+                await VisionSegmentScorer.score(clip, length: length, findFaces: findFaces)
+            }
+        }
+        set { replacedScorer = newValue }
+    }
+    private var replacedScorer: SegmentScorer?
+    /// Finds the faces the draft's own scorer favours; on-device Vision unless replaced.
+    public var findFaces: FaceFinder = { VisionFaces.find(in: $0) }
     /// Finds the subject a clip's crop aims at in the preview MP4; on-device Vision unless replaced.
     public var detectSubjects: SubjectDetector = { VisionSubjects.detect(in: $0) }
+    /// The locale the date labels are written in; the Mac's unless replaced.
+    public var locale: Locale = .current
+    /// The time zone whose calendar days the date labels follow; the Mac's unless replaced.
+    public var timeZone: TimeZone = .current
 
     /// The preview MP4's dimensions: the canvas's shape, `previewMP4LongEdge` pixels on the long edge.
     public var previewMP4Size: PixelSize {
-        reelPixelSize(canvas: plan.canvas, quality: plan.quality).scaled(toLongEdge: Self.previewMP4LongEdge)
+        plan.settings.pixelSize.scaled(toLongEdge: Self.previewMP4LongEdge)
     }
 
     /// The edit file beside the output: draft.mp4 gets draft.mp4.edit.json.
@@ -77,8 +95,8 @@ public struct ReelDraftRequest: Sendable {
         } catch let error as UsageError {
             throw UsageError("Invalid --plan file \(planPath): \(error.message)")
         }
-        plan.canvas = try line.canvas(default: plan.canvas)
-        plan.quality = try line.quality(default: plan.quality)
+        plan.settings.canvas = try line.canvas(default: plan.settings.canvas)
+        plan.settings.quality = try line.quality(default: plan.settings.quality)
         if let value = line.options.values["--duration"] {
             guard let seconds = Double(value), seconds.isFinite, seconds > 0 else {
                 throw UsageError("--duration must be the reel's length in seconds, such as 45.")
@@ -118,23 +136,51 @@ public struct ReelDraftRequest: Sendable {
         }
         let choice = ReelSegmentChoice.choose(candidates, target: duration)
         notUsed += choice.notUsed
-        // Report in the plan's order.
-        notUsed.sort { plan.ids.firstIndex(of: $0.id)! < plan.ids.firstIndex(of: $1.id)! }
-        guard !choice.clips.isEmpty else { throw ReelError.noClipsUsable(.plan, notUsed) }
+        guard !choice.clips.isEmpty else { throw ReelError.noClipsUsable(.plan, inPlanOrder(notUsed)) }
 
-        let record = ReelEdit(title: plan.title, subtitle: plan.subtitle, canvas: plan.canvas, quality: plan.quality,
-                              clips: choice.clips)
+        // The preview MP4 renders the way the final reel will: the same fit, subjects, title and date
+        // labels. A clip it cannot render is left out with the render's reason, so the edit file, and
+        // the final reel, play what the user watched. The labels are chosen from the clips played, so
+        // when leaving one out changes them, the preview MP4 renders again with the new ones.
+        var dates: [String: ReelCaptureDate] = [:]
+        for clip in plan.clips { dates[clip.id] = clip.date }
+        /// The clips with the date labels chosen for them from the plan's dates.
+        func labelled(_ clips: [ReelEdit.Clip]) -> [ReelEdit.Clip] {
+            ReelDateLabelChoice.label(clips, dates: dates, locale: locale, timeZone: timeZone)
+        }
+        var played = labelled(choice.clips)
+        var outcome: ReelRender.Outcome
+        var labelsChanged: Bool
+        repeat {
+            do {
+                outcome = try await ReelRender.render(ReelEdit(settings: plan.settings, clips: played)
+                                                        .reelClips(files: files),
+                                                      to: output, size: previewMP4Size, detectSubjects: detectSubjects)
+            } catch ReelError.noClipsUsable(_, let dropped) {
+                throw ReelError.noClipsUsable(.plan, inPlanOrder(notUsed + dropped))
+            }
+            notUsed += outcome.notUsed
+            let rendered = Set(outcome.used.map(\.id))
+            let kept = played.filter { rendered.contains($0.id) }
+            played = labelled(kept)
+            // Render again only when leaving a clip out changed the labels.
+            labelsChanged = played != kept
+        } while labelsChanged
+        let record = ReelEdit(settings: plan.settings, clips: played)
         try record.write(to: edit)
-        // The preview MP4 renders the way the final reel will: the same fit, subjects and title.
-        let outcome = try await ReelRender.render(record.segments(files: files), to: output, size: previewMP4Size,
-                                                  detectSubjects: detectSubjects, overlay: record.titleOverlay)
         // The storyboard's frames come from the preview MP4, so the agent sees them as the reel shows them.
-        try await ReelStoryboard.write(from: output, rows: zip(outcome.used, outcome.placed).map {
-            ReelStoryboard.Row(start: $0.start, end: $0.end, placed: $1)
+        // The used clips are the record's clips, in order, so each row takes its clip's date label.
+        try await ReelStoryboard.write(from: output, rows: zip(zip(outcome.used, outcome.placed), record.clips).map {
+            ReelStoryboard.Row(start: $0.0.segment.start, end: $0.0.segment.end, placed: $0.1, label: $1.label)
         }, frameSize: previewMP4Size, to: storyboard)
-        let total = choice.clips.reduce(0) { $0 + $1.duration }
+        let total = record.clips.reduce(0) { $0 + $1.duration }
         return ReelDraftResult(edit: edit, storyboard: storyboard, previewMP4: output, duration: total,
-                               target: duration, used: choice.clips.count, notUsed: notUsed)
+                               target: duration, used: record.clips.count, notUsed: inPlanOrder(notUsed))
+    }
+
+    /// Clips left out, reported in the plan's order.
+    private func inPlanOrder(_ failures: [ReelClipFailure]) -> [ReelClipFailure] {
+        failures.sorted { plan.ids.firstIndex(of: $0.id)! < plan.ids.firstIndex(of: $1.id)! }
     }
 
     private static func length(of file: URL) async -> Double? {
@@ -221,8 +267,12 @@ enum ReelSegmentChoice {
     static let longestShare = 5.0
     /// Clips shorter than this, in seconds, are left out.
     static let shortestClip = 1.0
-    /// A clip whose best stretch scores below this, on average, has no usable segment.
-    static let lowestScore = 0.05
+    /// The unusable threshold, on the scorer's 0-to-1 scale: a clip whose best stretch scores below
+    /// this, on average, has nothing worth playing and is left out as `no_usable_segment`. 0.05 sits
+    /// just above what a blank or fully blurred frame scores (a flat grey frame comes out under it),
+    /// so only clips with next to no detail fall under it; dim or soft but watchable seconds stay in,
+    /// and lose to better ones on rank.
+    static let unusable = 0.05
     /// Segment starts are tried this far apart, in seconds.
     static let step = 0.05
 
@@ -245,7 +295,7 @@ enum ReelSegmentChoice {
         var bestScore: [String: Double] = [:]
         for candidate in candidates where candidate.fixed == nil {
             let best = bestStretch(of: candidate, seconds: min(candidate.length, shortestShare))
-            if best.score < lowestScore {
+            if best.score < unusable {
                 notUsed.append(.noUsableSegment(candidate.id))
             } else {
                 bestScore[candidate.id] = best.score

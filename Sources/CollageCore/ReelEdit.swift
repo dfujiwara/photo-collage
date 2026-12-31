@@ -19,71 +19,130 @@ public func reelPixelSize(canvas: CollageCanvas, quality: ClipQuality) -> PixelS
     }
 }
 
-/// An edit file: the reel's title, canvas and quality, and its clips in order by Photos ID, each with
-/// the segment to play. `compose-reel --edit-from` renders it exactly as written.
-public struct ReelEdit: Codable, Equatable, Sendable {
-    public static let currentVersion = 1
+/// What a reel plan, an edit file and a manifest all record about the reel as a whole: its title and
+/// subtitle, canvas and quality. In their JSON these are top-level fields beside the clips.
+public struct ReelSettings: Codable, Equatable, Sendable {
+    public var title: String
+    public var subtitle: String
+    public var canvas: CollageCanvas
+    public var quality: ClipQuality
 
-    /// One clip's segment: the seconds from `start` to `end` of the clip.
+    public init(title: String, subtitle: String = "", canvas: CollageCanvas = .portrait,
+                quality: ClipQuality = .hd1080) {
+        self.title = title
+        self.subtitle = subtitle
+        self.canvas = canvas
+        self.quality = quality
+    }
+
+    /// The reel's frame size in pixels at its canvas and quality.
+    public var pixelSize: PixelSize { reelPixelSize(canvas: canvas, quality: quality) }
+
+    /// The title drawn over the reel's opening clip, or nil when there is none.
+    var titleOverlay: ReelOverlay? { ReelTitle.overlay(title: title, subtitle: subtitle) }
+}
+
+/// An edit file: the reel's title, canvas and quality, and its clips in order by Photos ID, each with
+/// the segment to play and any date label. `compose-reel --edit-from` renders it exactly as written.
+/// Version 2 added the date labels; a version 1 edit file still reads, with none.
+public struct ReelEdit: ReelRecord, Equatable, Sendable {
+    public static let currentVersion = 2
+    /// The edit file versions this compose-reel reads.
+    static let readableVersions = 1...currentVersion
+
+    /// One clip's segment, the seconds from `start` to `end` of the clip, and the date label drawn
+    /// over it, exactly as written, if it has one.
     public struct Clip: Codable, Equatable, Sendable {
         public var id: String
         public var start: Double
         public var end: Double
+        public var label: String?
 
-        public init(id: String, start: Double, end: Double) {
+        public init(id: String, start: Double, end: Double, label: String? = nil) {
             self.id = id
             self.start = start
             self.end = end
+            self.label = label
         }
 
-        public init(id: String, segment: Segment) {
-            self.init(id: id, start: segment.start, end: segment.end)
+        public init(id: String, segment: Segment, label: String? = nil) {
+            self.init(id: id, start: segment.start, end: segment.end, label: label)
         }
 
         public var segment: Segment { Segment(start: start, end: end) }
         public var duration: Double { segment.duration }
     }
 
-    public var version = ReelEdit.currentVersion
-    public var title: String
-    public var subtitle: String
-    public var canvas: CollageCanvas
-    public var quality: ClipQuality
+    public var version: Int
+    public var settings: ReelSettings
     public var clips: [Clip]
 
-    public init(title: String, subtitle: String = "", canvas: CollageCanvas = .portrait,
-                quality: ClipQuality = .hd1080, clips: [Clip]) {
-        self.title = title
-        self.subtitle = subtitle
-        self.canvas = canvas
-        self.quality = quality
+    public init(version: Int = currentVersion, settings: ReelSettings, clips: [Clip]) {
+        self.version = version
+        self.settings = settings
         self.clips = clips
     }
 
     public var ids: [String] { clips.map(\.id) }
 
-    static let shape = #"{"title": "...", "subtitle": "...", "canvas": "portrait", "quality": 1080, "#
-        + #""clips": [{"id": "ID1", "start": 0.0, "end": 3.0}, ...]}"#
+    static let shape = #"{"version": 2, "title": "...", "subtitle": "...", "canvas": "portrait", "quality": 1080, "#
+        + #""clips": [{"id": "ID1", "start": 0.0, "end": 3.0, "label": "Dec 24"}, ...]}"#
 
     /// The clips in order, each with its file from `files` (which has every clip's), ready to render.
-    func segments(files: [String: URL]) -> [ReelSegment] {
-        clips.map { ReelSegment(id: $0.id, file: files[$0.id]!, start: $0.start, end: $0.end) }
+    /// The opening clip carries the title as its overlay, and each clip with a date label carries it.
+    func reelClips(files: [String: URL]) -> [ReelClip] {
+        let title = settings.titleOverlay
+        return clips.enumerated().map { index, clip in
+            let overlays = [index == 0 ? title : nil, clip.label.flatMap(ReelDateLabel.overlay)].compactMap { $0 }
+            let overlay: ReelOverlay? = overlays.count > 1
+                ? { frame, time, length in overlays.reduce(frame) { $1($0, time, length) } }
+                : overlays.first
+            return ReelClip(id: clip.id, file: files[clip.id]!, segment: clip.segment, overlay: overlay)
+        }
     }
-
-    /// The title drawn over the reel's opening clip, or nil when there is none.
-    var titleOverlay: ReelOverlay? { ReelTitle.overlay(title: title, subtitle: subtitle) }
 
     func write(to file: URL) throws {
         try JSONOutput.write(self, to: file)
     }
 
-    /// Parses and checks an edit file. Every problem is a `UsageError` saying what to fix. `subtitle`,
-    /// `canvas` (portrait) and `quality` (1080) may be left out.
+    /// Parses and checks an edit file. Every problem is a `UsageError` saying what to fix. `version`
+    /// (the current one), `subtitle`, `canvas` (portrait), `quality` (1080) and each clip's `label`
+    /// may be left out. A version 1 edit file reads with no labels.
     public init(json data: Data) throws {
-        let document = try ReelDocument(json: data, kind: .editFile)
-        self.init(title: document.title, subtitle: document.subtitle, canvas: document.canvas,
-                  quality: document.quality,
-                  clips: document.clips.map { Clip(id: $0.id, segment: $0.segment!) })
+        let document = try ReelDocument(json: data, kind: .editFile) { entry, _, version in
+            // Date labels came with version 2 of the edit file.
+            (version ?? Self.currentVersion) >= 2 ? entry.label.flatMap { $0.isEmpty ? nil : $0 } : nil
+        }
+        self.init(settings: document.settings,
+                  clips: document.clips.map { Clip(id: $0.id, segment: $0.segment!, label: $0.detail) })
+    }
+}
+
+/// An edit file or a manifest: a version, the reel's settings and its clips with their segments. In
+/// JSON the settings are top-level fields beside the version and the clips, not an object of their own.
+public protocol ReelRecord: Codable {
+    var version: Int { get }
+    var settings: ReelSettings { get }
+    var clips: [ReelEdit.Clip] { get }
+
+    init(version: Int, settings: ReelSettings, clips: [ReelEdit.Clip])
+}
+
+private enum ReelRecordKeys: String, CodingKey { case version, clips }
+
+extension ReelRecord {
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: ReelRecordKeys.self)
+        self.init(version: try container.decode(Int.self, forKey: .version),
+                  settings: try ReelSettings(from: decoder),
+                  clips: try container.decode([ReelEdit.Clip].self, forKey: .clips))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: ReelRecordKeys.self)
+        try container.encode(version, forKey: .version)
+        try settings.encode(to: encoder)
+        try container.encode(clips, forKey: .clips)
     }
 }
 
@@ -131,42 +190,54 @@ public enum ReelDocumentKind: Sendable {
     }
 }
 
+/// A clip's fields as written in an edit file or a plan, unchecked.
+struct ReelDocumentEntry: Decodable {
+    let id: String?
+    let start: Double?
+    let end: Double?
+    /// An edit file's date label.
+    let label: String?
+    /// A plan's capture date.
+    let date: String?
+}
+
+/// An edit file's or a plan's fields as written, unchecked.
+private struct ReelDocumentFields: Decodable {
+    let version: Int?
+    let title: String?
+    let subtitle: String?
+    let canvas: String?
+    let quality: Int?
+    let clips: [ReelDocumentEntry]?
+}
+
 /// The fields an edit file and a reel plan share, checked: title, subtitle, canvas, quality, and the
-/// clips in order, each once, with a segment that an edit file must give and a plan may.
-struct ReelDocument {
+/// clips in order, each once, with a segment that an edit file must give and a plan may. Each clip
+/// also carries a `Detail` that only one of them has, read by the closure the document is parsed with:
+/// an edit file's date label, or a plan's capture date.
+struct ReelDocument<Detail> {
     typealias Kind = ReelDocumentKind
 
     struct Clip {
         var id: String
         var segment: Segment?
+        var detail: Detail
     }
 
-    var title: String
-    var subtitle: String
-    var canvas: CollageCanvas
-    var quality: ClipQuality
+    var settings: ReelSettings
     var clips: [Clip]
 
-    init(json data: Data, kind: Kind) throws {
-        struct Fields: Decodable {
-            struct Clip: Decodable {
-                let id: String?
-                let start: Double?
-                let end: Double?
-            }
-            let version: Int?
-            let title: String?
-            let subtitle: String?
-            let canvas: String?
-            let quality: Int?
-            let clips: [Clip]?
-        }
-        guard let fields = try? JSONDecoder().decode(Fields.self, from: data) else {
+    /// `detail` reads a clip's own detail from its entry, given its checked id and the document's
+    /// version, if it gives one; it throws a `UsageError` when the detail is wrong.
+    init(json data: Data, kind: Kind,
+         detail: (_ entry: ReelDocumentEntry, _ id: String, _ version: Int?) throws -> Detail) throws {
+        guard let fields = try? JSONDecoder().decode(ReelDocumentFields.self, from: data) else {
             throw UsageError("\(kind.capitalName) must be a JSON object: \(kind.shape)")
         }
-        if kind == .editFile, let version = fields.version, version != ReelEdit.currentVersion {
-            throw UsageError("The edit file is version \(version); this compose-reel reads version "
-                             + "\(ReelEdit.currentVersion). Draft the reel again.")
+        let versions = ReelEdit.readableVersions
+        if kind == .editFile, let version = fields.version, !versions.contains(version) {
+            throw UsageError("The edit file is version \(version); this compose-reel reads versions "
+                             + "\(versions.lowerBound) to \(versions.upperBound). Draft the reel again.")
         }
         guard let title = fields.title else { throw UsageError("\(kind.capitalName) needs a title.") }
         guard let entries = fields.clips, !entries.isEmpty else {
@@ -193,12 +264,12 @@ struct ReelDocument {
             guard !clips.contains(where: { $0.id == id }) else {
                 throw UsageError("\(kind.capitalName) lists clip \(id) more than once; a reel plays each clip once.")
             }
-            clips.append(Clip(id: id, segment: segment))
+            clips.append(Clip(id: id, segment: segment, detail: try detail(entry, id, fields.version)))
         }
-        self.title = title
-        subtitle = fields.subtitle ?? ""
-        canvas = try LayoutPlan.choice(fields.canvas, default: .portrait, for: "canvas")
-        quality = try ClipQuality.parse(fields.quality.map(String.init), default: .hd1080, for: "quality")
+        settings = ReelSettings(
+            title: title, subtitle: fields.subtitle ?? "",
+            canvas: try CollageCanvas.parse(fields.canvas, default: .portrait, for: "canvas"),
+            quality: try ClipQuality.parse(fields.quality.map(String.init), default: .hd1080, for: "quality"))
         self.clips = clips
     }
 }
@@ -206,17 +277,20 @@ struct ReelDocument {
 /// The record written beside a reel, named after the whole output file name (reel.mp4 gets
 /// reel.mp4.manifest.json): the title, canvas and quality, and the clips played, in order, by Photos
 /// ID with their segments.
-public struct ReelManifest: Codable, Equatable, Sendable {
+public struct ReelManifest: ReelRecord, Equatable, Sendable {
     public static let currentVersion = 1
 
     public typealias Clip = ReelEdit.Clip
 
-    public var version = ReelManifest.currentVersion
-    public var title: String
-    public var subtitle: String
-    public var canvas: CollageCanvas
-    public var quality: ClipQuality
+    public var version: Int
+    public var settings: ReelSettings
     public var clips: [Clip]
+
+    public init(version: Int = currentVersion, settings: ReelSettings, clips: [Clip]) {
+        self.version = version
+        self.settings = settings
+        self.clips = clips
+    }
 
     public static func read(from file: URL) throws -> ReelManifest {
         guard let data = FileManager.default.contents(atPath: file.path),

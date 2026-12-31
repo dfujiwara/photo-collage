@@ -56,20 +56,28 @@ _Avoid_: Movie, montage, slideshow
 A piece of motion from the library that can go into a reel: a video, or the motion part of a Live Photo.
 _Avoid_: Video (when Live Photos are included), footage
 
+**Estimated length**:
+A live clip's `duration` when it is the fixed guess of about 3 seconds rather than its motion's measured length, flagged by `durationEstimated: true`. Search always gives the estimate, so it never loads every motion; metadata measures it.
+_Avoid_: Approximate duration, default length
+
 **Segment**:
 The stretch of a clip, from a start time to an end time, that plays in the reel.
 _Avoid_: Cut, trim, excerpt
 
 **Reel plan**:
-The agent's description of a reel for a draft: title, canvas, quality and the clips in playing order, each optionally with the segment to keep. The draft chooses the other segments.
+The agent's description of a reel for a draft: title, canvas, quality and the clips in playing order, each optionally with its capture date and the segment to keep. The draft chooses the other segments.
 _Avoid_: Plan (on its own, where the collage's layout plan could be meant)
 
 **Edit file**:
-The record of a reel's clips in playing order with each one's segment, plus the canvas, quality and title, from which the final reel is rendered.
+The record of a reel's clips in playing order with each one's segment and date label, if any, plus the canvas, quality and title, from which the final reel is rendered.
 _Avoid_: Timeline, edit list
 
+**Date label**:
+The short label showing a clip's date, or its month, briefly over that clip when the date moves on in a date-ordered reel that covers more than one day. The draft chooses it from the clips' capture dates; the agent never writes it.
+_Avoid_: Date stamp, caption, timestamp
+
 **Storyboard**:
-A single low-resolution image of a reel draft with one row per clip, showing the first, middle and last frame of its segment and its time range.
+A single low-resolution image of a reel draft with one row per clip, showing the first, middle and last frame of its segment, its time range and any date label.
 _Avoid_: Contact sheet
 
 **Preview MP4**:

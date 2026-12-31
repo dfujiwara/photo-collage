@@ -80,9 +80,12 @@ private func search(_ line: String) throws -> SearchRequest {
         #expect(usage.contains("[--media photo|video|live]"))
         #expect(usage.contains("{id, date, width, height, favorite, kind, duration}"))
         #expect(usage.contains("frame from the middle of each clip"))
+        #expect(usage.contains("Screen recordings are never listed as videos."))
         #expect(usage.contains("photos thumbnails --ids ID1,ID2 [--size 512] [--media photo|live] --output DIR"))
         #expect(usage.contains("an estimate"))
         #expect(usage.contains("A clip also has kind and duration"))
+        #expect(usage.contains("durationEstimated true"))
+        #expect(usage.contains("durationEstimated false"))
     }
 
     @Test func version() throws {
