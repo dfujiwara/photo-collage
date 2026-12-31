@@ -106,13 +106,7 @@ public struct ComposeRequest: Sendable {
     /// The layout file written beside a draft, named after the whole draft file name; none otherwise.
     public var layoutFile: URL? { draft ? output.appendingPathExtension("layout.json") : nil }
 
-    static let removedOptions = [
-        "--layout": "--layout was removed: compose-collage has one layout, arranged by the --plan file.",
-        "--background": "--background was removed: every collage is drawn on a warm off-white background.",
-    ]
-
     init(_ tokens: [String], workingDirectory: URL) throws {
-        if let removed = tokens.compactMap({ Self.removedOptions[$0] }).first { throw UsageError(removed) }
         let options = try Options(tokens, command: nil, tool: "compose-collage", flags: ["--draft"],
                                   values: ["--output", "--plan", "--inputs", "--manifest", "--layout-from",
                                            "--canvas", "--print-size", "--seed"],

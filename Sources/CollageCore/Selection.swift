@@ -4,9 +4,7 @@ public struct DateWindow {
     public let start: Date
     public let endExclusive: Date
 
-    /// `fields` names the two options in error messages.
-    public init(from: String, through: String, timeZone: TimeZone = .current,
-                fields: (from: String, through: String) = ("--from", "--to")) throws {
+    public init(from: String, through: String, timeZone: TimeZone = .current) throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
         let formatter = DateFormatter()
@@ -24,11 +22,11 @@ public struct DateWindow {
             return date
         }
 
-        start = try parse(from, field: fields.from)
-        let end = try parse(through, field: fields.through)
+        start = try parse(from, field: "--from")
+        let end = try parse(through, field: "--to")
         guard start <= end else { throw UsageError("The end date must not precede the start date.") }
         guard let lastDay = calendar.dateInterval(of: .day, for: end) else {
-            throw UsageError("Use a valid YYYY-MM-DD date for \(fields.through).")
+            throw UsageError("Use a valid YYYY-MM-DD date for --to.")
         }
         endExclusive = lastDay.end
     }
@@ -56,7 +54,7 @@ public enum MediaKind: String, CaseIterable, Encodable, Sendable {
     var order: Int { Self.allCases.firstIndex(of: self)! }
 }
 
-public struct Candidate: Encodable {
+public struct Candidate {
     public let id: String
     public let date: Date
     public let favorite: Bool

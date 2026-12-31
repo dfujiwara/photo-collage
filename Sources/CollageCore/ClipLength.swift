@@ -1,6 +1,6 @@
 /// A clip's length in seconds, and whether it is an estimated length: a Live Photo's motion given
 /// the fixed guess of about 3 seconds rather than its measured length.
-public struct ClipLength: Equatable, Encodable, Sendable {
+public struct ClipLength: Equatable, Sendable {
     public var seconds: Double
     public var estimated: Bool
 
