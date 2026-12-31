@@ -45,7 +45,7 @@ public struct ReelDraftRequest: Sendable {
     /// The draft's output path: the preview MP4. The edit file is written beside it, named after the
     /// whole file name.
     public var output: URL
-    /// The plan as read, with any --canvas and --quality applied.
+    /// The plan as read.
     public var plan: ReelPlan
     /// Each of the plan's clips' files, by Photos ID.
     public var files: [String: URL]
@@ -95,8 +95,6 @@ public struct ReelDraftRequest: Sendable {
         } catch let error as UsageError {
             throw UsageError("Invalid --plan file \(planPath): \(error.message)")
         }
-        plan.settings.canvas = try line.canvas(default: plan.settings.canvas)
-        plan.settings.quality = try line.quality(default: plan.settings.quality)
         if let value = line.options.values["--duration"] {
             guard let seconds = Double(value), seconds.isFinite, seconds > 0 else {
                 throw UsageError("--duration must be the reel's length in seconds, such as 45.")

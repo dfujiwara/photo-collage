@@ -905,9 +905,9 @@ final class ReelWork: TemporaryFolder {
         ("--output reel.mp4 --edit-from edit.json --inputs collage.json",
          "Invalid --inputs file collage.json: it must be the JSON printed by photos export-clips, [{id, path} | {id, error, message}]."),
         ("--output reel.mp4 --edit-from edit.json --inputs clips.json --canvas square",
-         "--canvas is for a --draft; the final reel is rendered exactly as the edit file says. Set the canvas in the plan and draft again."),
+         "Unknown option --canvas for compose-reel. Run compose-reel --help for usage."),
         ("--output reel.mp4 --edit-from edit.json --inputs clips.json --quality 2160",
-         "--quality is for a --draft; the final reel is rendered exactly as the edit file says. Set the quality in the plan and draft again."),
+         "Unknown option --quality for compose-reel. Run compose-reel --help for usage."),
     ])
     func rejectsInvalidCommandLines(line: String, expected: String) throws {
         let work = try ReelWork()
@@ -925,7 +925,7 @@ final class ReelWork: TemporaryFolder {
         guard case .help = try work.parse("-h") else { Issue.record("expected help"); return }
         guard case .version = try work.parse("--version") else { Issue.record("expected version"); return }
         #expect(ReelInvocation.versionText == "compose-reel \(PhotoCollage.version)")
-        for option in ["--output", "--edit-from <edit.json>", "--inputs <clips.json>", "--canvas", "--quality 1080|2160",
+        for option in ["--output", "--edit-from <edit.json>", "--inputs <clips.json>", "quality   1080|2160",
                        "Exit status", "date label", #""label": "Dec 24""#, "version 1", "fades to black",
                        "its sound fades out with it"] {
             #expect(ReelInvocation.usage.contains(option), "\(option)")

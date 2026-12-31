@@ -40,8 +40,8 @@ public enum ReelInvocation {
         fades to black over its last clip's final second, or final third if that clip is under 3 s,
         lettering and all, and its sound fades out with it, in place of that clip's short fade at the
         end; the fade adds no time. A draft's preview MP4 fades the same way. It scores nothing: it
-        plays the edit file's segments as written, at its canvas and quality, so it takes no --canvas
-        or --quality; to change them, set them in the plan and draft again. Writes a manifest
+        plays the edit file's segments as written, at its canvas and quality; to change them, set them
+        in the plan and draft again. Writes a manifest
         beside it, named after the whole output file: reel.mp4 gets reel.mp4.manifest.json, recording
         the clips by Photos ID with their segments and date labels, the order, canvas, quality and title.
 
@@ -74,8 +74,6 @@ public enum ReelInvocation {
           --inputs <clips.json>               the JSON printed by `photos export-clips`
                                               ([{id, path} | {id, error, message}]). Its files must be
                                               for exactly the plan's or edit file's clip IDs
-          --canvas portrait|landscape|square  a --draft's canvas, overriding the plan's
-          --quality 1080|2160                 a --draft's quality, overriding the plan's
 
         Prints a JSON result once the reel is written: {status, output, manifest, width, height,
         duration, used, notUsed}. duration is in seconds; notUsed lists the clips left out, each as
@@ -117,8 +115,7 @@ struct ReelCommandLine {
 
     init(_ tokens: [String], workingDirectory: URL) throws {
         options = try Options(tokens, command: nil, tool: "compose-reel", flags: ["--draft"],
-                              values: ["--output", "--edit-from", "--plan", "--inputs", "--duration", "--canvas",
-                                       "--quality"],
+                              values: ["--output", "--edit-from", "--plan", "--inputs", "--duration"],
                               acceptsArguments: true)
         self.workingDirectory = workingDirectory
         guard let output = options.values["--output"] else {
@@ -136,14 +133,6 @@ struct ReelCommandLine {
 
     /// The contents of the file an option names, or nil when the option is not given.
     func contents(_ option: String) throws -> Data? { try options.contents(option, in: workingDirectory) }
-
-    func canvas(default fallback: CollageCanvas) throws -> CollageCanvas {
-        try CollageCanvas.parse(options.values["--canvas"], default: fallback, for: "--canvas")
-    }
-
-    func quality(default fallback: ClipQuality) throws -> ClipQuality {
-        try ClipQuality.parse(options.values["--quality"], default: fallback, for: "--quality")
-    }
 
     /// The --inputs list's files by Photos ID, which must be for exactly `ids`, the clips of the edit
     /// file or plan.
@@ -179,10 +168,6 @@ public struct ReelRequest: Sendable {
         for option in ["--plan", "--duration"] where line.options.values[option] != nil {
             throw UsageError("\(option) is for a --draft. Render the final reel from the draft's edit file "
                              + "with --edit-from.")
-        }
-        for (option, field) in [("--canvas", "canvas"), ("--quality", "quality")] where line.options.values[option] != nil {
-            throw UsageError("\(option) is for a --draft; the final reel is rendered exactly as the edit file says. "
-                             + "Set the \(field) in the plan and draft again.")
         }
         guard let editPath = line.options.values["--edit-from"], let editData = try line.contents("--edit-from") else {
             throw UsageError(ReelDocumentKind.editFile.missing)
