@@ -133,7 +133,8 @@ public enum ReelError: LocalizedError, Equatable {
 
 /// The fade to black that ends every reel: over the final `min(1 s, segment length / 3)` of the last
 /// clip that is used, the whole finished frame, lettering and all, darkens evenly from full brightness
-/// to black at the reel's last frame. It lies inside the last segment, so it adds no time (ADR 0006).
+/// to black at the reel's last frame, and the clip's sound fades to silence over the same span. It lies
+/// inside the last segment, so it adds no time (ADR 0006).
 public struct ReelEndFade: Equatable, Sendable {
     /// The longest the fade lasts, in seconds.
     public static let longest = 1.0
@@ -160,7 +161,8 @@ public struct ReelEndFade: Equatable, Sendable {
 }
 
 /// Renders clips' segments, in order with hard cuts, into an SDR H.264 MP4 at 30 fps, keeping each clip's
-/// own sound with short fades at every cut, and fades the last clip used to black (`ReelEndFade`).
+/// own sound with short fades at every cut, and fades the last clip used to black (`ReelEndFade`), its
+/// sound fading out over the same span in place of its short fade at the end.
 enum ReelRender {
     static let frameRate: Int32 = 30
     /// The fade in and out of each clip's sound at a cut, in seconds.

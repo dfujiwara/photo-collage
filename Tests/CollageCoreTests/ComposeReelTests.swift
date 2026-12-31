@@ -862,7 +862,8 @@ final class ReelWork {
         guard case .version = try work.parse("--version") else { Issue.record("expected version"); return }
         #expect(ReelInvocation.versionText == "compose-reel \(PhotoCollage.version)")
         for option in ["--output", "--edit-from <edit.json>", "--inputs <clips.json>", "--canvas", "--quality 1080|2160",
-                       "Exit status", "date label", #""label": "Dec 24""#, "version 1", "fades to black"] {
+                       "Exit status", "date label", #""label": "Dec 24""#, "version 1", "fades to black",
+                       "its sound fades out with it"] {
             #expect(ReelInvocation.usage.contains(option), "\(option)")
         }
     }
