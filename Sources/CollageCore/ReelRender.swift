@@ -135,20 +135,18 @@ public enum ReelError: LocalizedError, Equatable {
 /// clip that is used, the whole finished frame, lettering and all, darkens evenly from full brightness
 /// to black at the reel's last frame, and the clip's sound fades to silence over the same span. It lies
 /// inside the last segment, so it adds no time (ADR 0006).
-public struct ReelEndFade: Equatable, Sendable {
+struct ReelEndFade: Sendable {
     /// The longest the fade lasts, in seconds.
-    public static let longest = 1.0
+    static let longest = 1.0
 
     /// Where the last used segment plays in the reel, in seconds from its start.
-    public var segment: ClosedRange<Double>
-
-    public init(segment: ClosedRange<Double>) { self.segment = segment }
+    var segment: ClosedRange<Double>
 
     /// How long the fade lasts: a second, or a third of a segment shorter than three.
-    public var length: Double { min(Self.longest, (segment.upperBound - segment.lowerBound) / 3) }
+    var length: Double { min(Self.longest, (segment.upperBound - segment.lowerBound) / 3) }
 
     /// Where the fade plays in the reel, ending as the reel ends.
-    public var span: ClosedRange<Double> { (segment.upperBound - length)...segment.upperBound }
+    var span: ClosedRange<Double> { (segment.upperBound - length)...segment.upperBound }
 
     /// How bright the frame at `time` seconds into a reel of `frameRate` frames a second is drawn, from 1
     /// before the fade to 0 at the reel's last frame: the last that starts before the reel ends, wherever
@@ -161,6 +159,22 @@ public struct ReelEndFade: Equatable, Sendable {
         guard time > start else { return 1 }
         guard time < last - 1e-6, last > start else { return 0 }
         return min(1, (last - time) / (last - start))
+    }
+
+    /// `image`, a finished frame of the reel at `time` seconds, darkened to `brightness(at:)`: scaled toward
+    /// black in sRGB's gamma-encoded values, not Core Image's linear ones, so the picture darkens evenly to
+    /// the eye rather than holding and then dropping (ADR 0006). Frames before the fade come back as they are.
+    func apply(to image: CIImage, at time: Double) -> CIImage {
+        let brightness = brightness(at: time)
+        guard brightness < 1 else { return image }
+        let scale = CGFloat(brightness)
+        return image.applyingFilter("CILinearToSRGBToneCurve")
+            .applyingFilter("CIColorMatrix", parameters: [
+                "inputRVector": CIVector(x: scale, y: 0, z: 0, w: 0),
+                "inputGVector": CIVector(x: 0, y: scale, z: 0, w: 0),
+                "inputBVector": CIVector(x: 0, y: 0, z: scale, w: 0),
+            ])
+            .applyingFilter("CISRGBToneCurveToLinear")
     }
 }
 
@@ -380,21 +394,7 @@ final class ReelInstruction: NSObject, AVVideoCompositionInstructionProtocol, @u
         if let overlay = clip.overlay {
             image = overlay(image, time - timeRange.start.seconds, timeRange.duration.seconds)
         }
-        if let endFade {
-            let brightness = endFade.brightness(at: time)
-            if brightness < 1 {
-                // Scaled toward the canvas's black in sRGB's gamma-encoded values, not Core Image's linear
-                // ones, so the picture darkens evenly to the eye rather than holding and then dropping.
-                let scale = CGFloat(brightness)
-                image = image.applyingFilter("CILinearToSRGBToneCurve")
-                    .applyingFilter("CIColorMatrix", parameters: [
-                        "inputRVector": CIVector(x: scale, y: 0, z: 0, w: 0),
-                        "inputGVector": CIVector(x: 0, y: scale, z: 0, w: 0),
-                        "inputBVector": CIVector(x: 0, y: 0, z: scale, w: 0),
-                    ])
-                    .applyingFilter("CISRGBToneCurveToLinear")
-            }
-        }
+        if let endFade { image = endFade.apply(to: image, at: time) }
         return image.cropped(to: CGRect(origin: .zero, size: canvas))
     }
 }
