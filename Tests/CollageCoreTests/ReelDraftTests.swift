@@ -726,7 +726,7 @@ private func readEdit(_ url: URL) throws -> ReelEdit {
         let preview = ReelReader(result.previewMP4)
         let end = try await preview.duration
         let last = try await preview.color(at: end - 0.01)
-        #expect(max(last.red, last.green, last.blue) < 16, "\(last)")
+        #expect(last.isAboutBlack, "\(last)")
 
         let storyboard = try StoryboardReader(result.storyboard)
         let rows = storyboard.rows()

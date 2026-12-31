@@ -473,9 +473,6 @@ final class ReelWork {
         #expect(alone.count < both.count)
     }
 
-    /// The brightest of a colour's channels, how bright a frame of one clip's colour is drawn.
-    private func brightness(_ color: RGB) -> Int { max(color.red, color.green, color.blue) }
-
     @Test func theLastClipFadesToBlackOverItsFinalSecondAndEarlierClipsAreUntouched() async throws {
         let work = try ReelWork()
         try await work.clip("a.mov", seconds: 1, bands: [.red])
@@ -494,11 +491,11 @@ final class ReelWork {
         // Across the final second the frame darkens step by step, to about black at the last frame.
         var previous = 256
         for time in [3.2, 3.4, 3.6, 3.8] {
-            let seen = brightness(try await reel.color(at: time))
+            let seen = try await reel.color(at: time).brightness
             #expect(seen < previous - 20, "\(time): \(seen) after \(previous)")
             previous = seen
         }
-        #expect(brightness(try await reel.color(at: duration - 0.01)) < 16)
+        #expect(try await reel.color(at: duration - 0.01).isAboutBlack)
     }
 
     @Test func theLastClipsSoundFadesOutWithThePictureWhileOtherCutsKeepTheirShortDips() async throws {
@@ -558,9 +555,9 @@ final class ReelWork {
 
         // B plays from 1 s to 3 s and fades over its final 0.67 s, from about 2.33 s.
         #expect(try await reel.color(at: 2.25).matches(.blue, tolerance: 20))
-        let partway = brightness(try await reel.color(at: 2.65))
+        let partway = try await reel.color(at: 2.65).brightness
         #expect(partway > 60 && partway < 190, "\(partway)")
-        #expect(brightness(try await reel.color(at: 2.99)) < 16)
+        #expect(try await reel.color(at: 2.99).isAboutBlack)
     }
 
     @Test(arguments: [1.0, 1.01]) func aVeryShortLastClipStillEndsOnABlackFrame(first: Double) async throws {
@@ -576,7 +573,7 @@ final class ReelWork {
         // the reel's end falls on a frame (1.3 s) or between two (1.31 s).
         let end = try await reel.duration
         let last = try await reel.color(at: end - 0.001)
-        #expect(brightness(last) < 16, "\(first): \(last) at \(end)")
+        #expect(last.isAboutBlack, "\(first): \(last) at \(end)")
     }
 
     @Test func letteringOverTheLastClipFadesWithTheFrame() async throws {
@@ -586,21 +583,19 @@ final class ReelWork {
         try work.edit([("A", 0, 2.75)])
         let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
             .run().output)
-        func white(at time: Double) async throws -> Int {
-            try await reel.pixels(at: time, rows: 0...1, columns: 0...1) { $0 > 248 && $1 > 248 && $2 > 248 }.count
-        }
-        func light(at time: Double) async throws -> Int {
-            try await reel.pixels(at: time, rows: 0...1, columns: 0...1) { $0 > 120 && $1 > 120 && $2 > 120 }.count
+        /// How many pixels of the frame at `time` have every channel above `floor`.
+        func pixels(at time: Double, above floor: UInt8) async throws -> Int {
+            try await reel.pixels(at: time, rows: 0...1, columns: 0...1) { $0 > floor && $1 > floor && $2 > floor }.count
         }
 
         // In a 2.75 s one-clip reel the title holds, full, until 2 s, while the fade starts at 1.75 s:
         // white strokes before the fade...
-        let before = try await white(at: 1.6)
+        let before = try await pixels(at: 1.6, above: 248)
         #expect(before > 500)
         // ...and, while the title still holds but the frame is darkening, the title dimmed with it: still
         // there, lighter than the clip, but its white gone (bar a few pixels of compression noise).
-        #expect(try await light(at: 1.95) > 500)
-        #expect(try await white(at: 1.95) < before / 100)
+        #expect(try await pixels(at: 1.95, above: 120) > 500)
+        #expect(try await pixels(at: 1.95, above: 248) < before / 100)
     }
 
     @Test func whenTheLastClipIsLeftOutTheClipThatEndsTheReelFades() async throws {
@@ -615,7 +610,7 @@ final class ReelWork {
 
         // A, 2 s long, ends the reel and fades over its final 0.67 s.
         #expect(try await reel.color(at: 1.25).matches(.red, tolerance: 20))
-        #expect(brightness(try await reel.color(at: 1.99)) < 16)
+        #expect(try await reel.color(at: 1.99).isAboutBlack)
     }
 
     @Test func aClipCloseToTheCanvasShapeIsCroppedToFillItAroundItsSubject() async throws {
