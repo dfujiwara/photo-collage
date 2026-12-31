@@ -22,12 +22,6 @@ public struct ReelClip: Sendable {
     }
 }
 
-/// Draws one clip's upright frame onto a canvas of the given size, returning an image whose extent
-/// is the canvas (origin at zero). `subject` is the box, in unit coordinates of the upright frame
-/// (origin bottom-left), that a crop should aim at; nil when nothing was found or none was looked for.
-public typealias ReelFit = @Sendable (_ clip: ReelClip, _ frame: CIImage, _ canvas: CGSize,
-                                      _ subject: CGRect?) -> CIImage
-
 /// Draws over a composed canvas-sized frame of one clip, `time` seconds into that clip's segment, when
 /// the segment plays for `length` seconds: the opening title (`ReelTitle`) over the opening clip, and a
 /// date label (`ReelDateLabel`) over a clip that has one.
@@ -48,9 +42,12 @@ public enum ReelFitting {
         return max(clip, frame) / min(clip, frame) <= cropToFillLimit
     }
 
-    /// Crops a clip close to the canvas's shape to fill it, centred on its subject; draws any other
-    /// whole, centred, over a blurred, enlarged copy of itself, so the canvas never shows bars.
-    public static let canvasFit: ReelFit = { _, frame, canvas, subject in
+    /// Draws one clip's upright frame onto a canvas of the given size, returning an image whose
+    /// extent is the canvas (origin at zero). Crops a clip close to the canvas's shape to fill it,
+    /// centred on `subject` (unit coordinates of the upright frame, origin bottom-left; nil when
+    /// nothing was found or none was looked for); draws any other whole, centred, over a blurred,
+    /// enlarged copy of itself, so the canvas never shows bars.
+    public static func canvasFit(_ frame: CIImage, canvas: CGSize, subject: CGRect?) -> CIImage {
         cropsToFill(frame.extent.size, canvas: canvas)
             ? cropToFill(frame, canvas: canvas, subject: subject)
             : wholeOverBlur(frame, canvas: canvas)
@@ -201,7 +198,6 @@ enum ReelRender {
     /// long edge; its crop aims at that subject for the whole segment, so the framing holds steady.
     /// Drafts and finals both render here, so they fit clips alike.
     static func render(_ clips: [ReelClip], to output: URL, size: PixelSize,
-                       fit: @escaping ReelFit = ReelFitting.canvasFit,
                        detectSubjects: @escaping SubjectDetector = { VisionSubjects.detect(in: $0) }
     ) async throws -> Outcome {
         let composition = AVMutableComposition()
@@ -264,7 +260,7 @@ enum ReelRender {
                 subject = await self.subject(of: asset, at: (range.start + range.end).seconds / 2, detect: detectSubjects)
             }
             instructions.append(ReelInstruction(timeRange: placed, trackID: video.trackID, clip: clip,
-                                                transform: transform, canvas: canvas, subject: subject, fit: fit))
+                                                transform: transform, canvas: canvas, subject: subject))
             used.append(clip)
             placedRanges.append(placed.start.seconds...placed.end.seconds)
             cursor = placed.end
@@ -368,13 +364,12 @@ final class ReelInstruction: NSObject, AVVideoCompositionInstructionProtocol, @u
     let canvas: CGSize
     /// Where the crop aims, in unit coordinates of the upright frame.
     let subject: CGRect?
-    let fit: ReelFit
     /// The reel's fade to black, on the instruction of the segment that ends the reel; nil on every
     /// other. Set once, before the composition is rendered.
     var endFade: ReelEndFade?
 
     init(timeRange: CMTimeRange, trackID: CMPersistentTrackID, clip: ReelClip, transform: CGAffineTransform,
-         canvas: CGSize, subject: CGRect?, fit: @escaping ReelFit) {
+         canvas: CGSize, subject: CGRect?) {
         self.timeRange = timeRange
         self.trackID = trackID
         requiredSourceTrackIDs = [NSNumber(value: trackID)]
@@ -382,7 +377,6 @@ final class ReelInstruction: NSObject, AVVideoCompositionInstructionProtocol, @u
         self.transform = transform
         self.canvas = canvas
         self.subject = subject
-        self.fit = fit
     }
 
     /// The clip's frame turned upright by its track's preferred transform, which is in top-left
@@ -398,7 +392,7 @@ final class ReelInstruction: NSObject, AVVideoCompositionInstructionProtocol, @u
     /// overlay, and then, over the reel's end, the fade to black over both.
     func draw(_ frame: CIImage, at time: Double) -> CIImage {
         let black = CIImage(color: .black).cropped(to: CGRect(origin: .zero, size: canvas))
-        var image = fit(clip, upright(frame), canvas, subject).composited(over: black)
+        var image = ReelFitting.canvasFit(upright(frame), canvas: canvas, subject: subject).composited(over: black)
         if let overlay = clip.overlay {
             image = overlay(image, time - timeRange.start.seconds, timeRange.duration.seconds)
         }

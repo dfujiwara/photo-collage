@@ -201,8 +201,6 @@ public struct ReelRequest: Sendable {
     /// opening clip, unless replaced. The draft's preview MP4 renders its clips the same way, so it
     /// shows the title too.
     public var clips: [ReelClip]
-    /// Draws each clip's frame onto the canvas; `ReelFitting.canvasFit` unless replaced.
-    public var fit: ReelFit = ReelFitting.canvasFit
     /// Finds the subject a clip's crop aims at; on-device Vision unless replaced.
     public var detectSubjects: SubjectDetector = { VisionSubjects.detect(in: $0) }
 
@@ -235,7 +233,7 @@ public struct ReelRequest: Sendable {
     /// Renders the reel and writes it with its manifest.
     public func run() async throws -> ReelResult {
         let size = pixelSize
-        let outcome = try await ReelRender.render(clips, to: output, size: size, fit: fit,
+        let outcome = try await ReelRender.render(clips, to: output, size: size,
                                                   detectSubjects: detectSubjects)
         // The edit file's clips that played, as written: segments and date labels.
         let played = Set(outcome.used.map(\.id))
