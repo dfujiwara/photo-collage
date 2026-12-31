@@ -9,7 +9,7 @@ public struct UsageError: LocalizedError, Equatable {
 
 /// The Photo Collage tools' version, printed by `photos --version` and `compose-collage --version`.
 public enum PhotoCollage {
-    public static let version = "0.4.0"
+    public static let version = "0.5.0"
 }
 
 /// A parsed `photos` command line.
