@@ -5,41 +5,6 @@ import ImageIO
 import Testing
 import UniformTypeIdentifiers
 
-/// A temporary folder of image fixtures, removed when the test ends.
-private final class Fixtures {
-    let folder = FileManager.default.temporaryDirectory
-        .appendingPathComponent("collage-fixtures-\(UUID().uuidString)", isDirectory: true)
-
-    init() throws { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
-    deinit { try? FileManager.default.removeItem(at: folder) }
-
-    /// Writes a 200x100 stored raster whose left half is red and right half is blue, tagged with
-    /// the given EXIF orientation and identifying metadata (camera, capture time, GPS, comment).
-    func photo(_ name: String, orientation: Int = 1, type: UTType = .jpeg) throws -> URL {
-        let width = 200, height = 100
-        let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                                space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
-        context.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
-        context.fill(CGRect(x: 0, y: 0, width: width / 2, height: height))
-        context.setFillColor(red: 0, green: 0, blue: 1, alpha: 1)
-        context.fill(CGRect(x: width / 2, y: 0, width: width / 2, height: height))
-        let url = folder.appendingPathComponent(name)
-        let destination = CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil)!
-        let properties: [CFString: Any] = [
-            kCGImagePropertyOrientation: orientation,
-            kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFMake: "FixtureCam", kCGImagePropertyTIFFModel: "X1"],
-            kCGImagePropertyExifDictionary: [kCGImagePropertyExifDateTimeOriginal: "2026:04:05 12:00:00",
-                                             kCGImagePropertyExifUserComment: "secret comment"],
-            kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 35.6, kCGImagePropertyGPSLatitudeRef: "N",
-                                            kCGImagePropertyGPSLongitude: 139.7, kCGImagePropertyGPSLongitudeRef: "E"],
-        ]
-        CGImageDestinationAddImage(destination, context.makeImage()!, properties as CFDictionary)
-        #expect(CGImageDestinationFinalize(destination))
-        return url
-    }
-}
-
 /// Decoded output pixels, addressed top-down as the image is viewed.
 private struct Pixels {
     let width: Int, height: Int
@@ -103,7 +68,7 @@ private func inkBounds(_ pixels: Pixels, in area: CGRect? = nil) -> CGRect? {
 
 /// Five 2:1 and 1:2 photos, the first two featured, on a plan with the given title card text.
 private func titled(_ title: String, subtitle: String, printSize: PrintSize = .size6x4,
-                    in fixtures: Fixtures) throws -> (photos: [CollagePhoto], plan: LayoutPlan) {
+                    in fixtures: TemporaryFolder) throws -> (photos: [CollagePhoto], plan: LayoutPlan) {
     let photos = try (0..<5).map {
         CollagePhoto(file: try fixtures.photo("t\($0).jpg", orientation: $0 % 2 == 0 ? 1 : 6).path, photoID: "P\($0)")
     }
@@ -162,7 +127,7 @@ private func visibleSamples(of index: Int, in layout: CollageLayout, pixels: Pix
 
 @Suite struct CollageRenderTests {
     @Test func rotatedInputRendersUpright() throws {
-        let fixtures = try Fixtures()
+        let fixtures = try TemporaryFolder("collage-fixtures")
         // Orientation 6 means "rotate 90° clockwise to view": the stored left (red) half is the top.
         let photo = CollagePhoto(file: try fixtures.photo("rotated.jpg", orientation: 6).path, photoID: "A")
 
@@ -177,7 +142,7 @@ private func visibleSamples(of index: Int, in layout: CollageLayout, pixels: Pix
     }
 
     @Test func photosFillTheirFramesWithNoLetterboxOnOffWhitePaper() throws {
-        let fixtures = try Fixtures()
+        let fixtures = try TemporaryFolder("collage-fixtures")
         // Wide 2:1 photos and tall 1:2 ones (orientation 6), featured and not.
         let photos = try (0..<5).map {
             CollagePhoto(file: try fixtures.photo("p\($0).jpg", orientation: $0 % 2 == 0 ? 1 : 6).path, photoID: "P\($0)")
@@ -228,7 +193,7 @@ private func visibleSamples(of index: Int, in layout: CollageLayout, pixels: Pix
     @Test(arguments: [CGRect(x: 0.1, y: 0.3, width: 0.2, height: 0.4), CGRect(x: 0.7, y: 0.3, width: 0.2, height: 0.4)])
     func theCropIsCentredOnTheSubjectBoxDetectionSupplies(subject: CGRect) throws {
         let (expected, other): (Pixels.Color, Pixels.Color) = subject.midX < 0.5 ? (.red, .blue) : (.blue, .red)
-        let fixtures = try Fixtures()
+        let fixtures = try TemporaryFolder("collage-fixtures")
         // A 2:1 photo, red left and blue right, alone on a portrait page: its frame keeps close to its
         // shape but a little narrower, so the crop leaves out a strip of its width on the side away
         // from the subject, and more of the subject's colour shows.
@@ -248,7 +213,7 @@ private func visibleSamples(of index: Int, in layout: CollageLayout, pixels: Pix
     }
 
     @Test func anAnimalDetectionFindsIsKeptWholeLikeAFace() throws {
-        let fixtures = try Fixtures()
+        let fixtures = try TemporaryFolder("collage-fixtures")
         // A dog at the left end of a 2:1 photo, alone on a portrait page, whose frame is a little
         // narrower than the photo: the crop keeps the dog, as it would a face there.
         let photo = CollagePhoto(file: try fixtures.photo("wide.jpg").path, photoID: "A")
@@ -267,7 +232,7 @@ private func visibleSamples(of index: Int, in layout: CollageLayout, pixels: Pix
     }
 
     @Test func titleAndSubtitleAreDrawnInsideTheTitleCard() throws {
-        let fixtures = try Fixtures()
+        let fixtures = try TemporaryFolder("collage-fixtures")
         let (photos, plan) = try titled("Paint, Pumpkins & Christmas", subtitle: "October – December 2026", in: fixtures)
 
         let pixels = try Pixels(jpeg: Collage.render(photos, plan: plan, detectSubjects: noSubjects).data)
@@ -280,7 +245,7 @@ private func visibleSamples(of index: Int, in layout: CollageLayout, pixels: Pix
     }
 
     @Test func textScalesWithPrintSize() throws {
-        let fixtures = try Fixtures()
+        let fixtures = try TemporaryFolder("collage-fixtures")
         // The text's position and size as fractions of the card, at each print size.
         let relative = try [PrintSize.size6x4, .size12x8, .size18x12].map { size in
             let (photos, plan) = try titled("Paint, Pumpkins & Christmas", subtitle: "October – December 2026",
@@ -300,7 +265,7 @@ private func visibleSamples(of index: Int, in layout: CollageLayout, pixels: Pix
     }
 
     @Test func longTitleStaysWithinTheCard() throws {
-        let fixtures = try Fixtures()
+        let fixtures = try TemporaryFolder("collage-fixtures")
         let (photos, plan) = try titled(
             "Paint, Pumpkins, Christmas Lights, Snow Days, Birthday Cake, Sandcastles, Fireworks & Autumn Leaves",
             subtitle: "January – December 2026", in: fixtures)
@@ -313,7 +278,7 @@ private func visibleSamples(of index: Int, in layout: CollageLayout, pixels: Pix
     }
 
     @Test func titleAloneIsCentredOnTheCard() throws {
-        let fixtures = try Fixtures()
+        let fixtures = try TemporaryFolder("collage-fixtures")
         let (photos, plan) = try titled("Spring", subtitle: "", in: fixtures)
 
         let pixels = try Pixels(jpeg: Collage.render(photos, plan: plan, detectSubjects: noSubjects).data)
@@ -327,7 +292,7 @@ private func visibleSamples(of index: Int, in layout: CollageLayout, pixels: Pix
     }
 
     @Test func outputCarriesNoSourceMetadata() throws {
-        let fixtures = try Fixtures()
+        let fixtures = try TemporaryFolder("collage-fixtures")
         let photo = CollagePhoto(file: try fixtures.photo("tagged.jpg", orientation: 6).path, photoID: "A")
         let input = try #require(CGImageSourceCreateWithURL(URL(fileURLWithPath: photo.file) as CFURL, nil))
         let tagged = CGImageSourceCopyPropertiesAtIndex(input, 0, nil) as? [CFString: Any]
@@ -355,7 +320,7 @@ private func visibleSamples(of index: Int, in layout: CollageLayout, pixels: Pix
     }
 
     @Test func readsHEICAndSkipsUnreadableFiles() throws {
-        let fixtures = try Fixtures()
+        let fixtures = try TemporaryFolder("collage-fixtures")
         let heic = CollagePhoto(file: try fixtures.photo("a.heic", orientation: 6, type: .heic).path, photoID: "A/L0/001")
         let broken = fixtures.folder.appendingPathComponent("broken.jpg")
         try Data("not an image".utf8).write(to: broken)
@@ -376,7 +341,7 @@ private func visibleSamples(of index: Int, in layout: CollageLayout, pixels: Pix
     }
 
     @Test func failsWhenNoPhotoCanBeRead() throws {
-        let fixtures = try Fixtures()
+        let fixtures = try TemporaryFolder("collage-fixtures")
         let missing = CollagePhoto(file: fixtures.folder.appendingPathComponent("missing.jpg").path)
         #expect(message { _ = try Collage.render([missing], plan: portrait6x4, detectSubjects: noSubjects) }
             == "None of the input photos could be read as an image. Check that the files still exist and are "

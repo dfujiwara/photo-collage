@@ -3,9 +3,7 @@ import Foundation
 import Testing
 
 private func exportClips(_ line: String, in directory: String = "/Users/me/work") throws -> ClipExportRequest {
-    let tokens = line.split(separator: " ").map(String.init)
-    guard case .exportClips(let request) = try PhotosInvocation(tokens, workingDirectory: URL(fileURLWithPath: directory))
-    else {
+    guard case .exportClips(let request) = try photos(line, in: directory) else {
         Issue.record("expected an export-clips command for \(line)")
         throw CancellationError()
     }

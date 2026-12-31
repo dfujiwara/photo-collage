@@ -2,8 +2,6 @@ import CollageCore
 import Foundation
 import Testing
 
-private let utc = TimeZone(identifier: "UTC")!
-
 /// Photos at noon UTC on the given April 2026 days, ids "dNN".
 private func april(_ days: some Sequence<Int>, favorite: Bool = false) -> [Candidate] {
     days.map { day in

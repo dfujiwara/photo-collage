@@ -2,15 +2,9 @@ import CollageCore
 import Foundation
 import Testing
 
-private let utc = TimeZone(identifier: "UTC")!
-
-private func parse(_ line: String) throws -> PhotosInvocation {
-    try PhotosInvocation(line.split(separator: " ").map(String.init), timeZone: utc)
-}
-
 @Suite struct MetadataTests {
     @Test func metadataTakesOnePhotoID() throws {
-        guard case .metadata(let id) = try parse("metadata --id ABC-123/L0/001")
+        guard case .metadata(let id) = try photos("metadata --id ABC-123/L0/001")
         else { Issue.record("expected a metadata command"); return }
         #expect(id == "ABC-123/L0/001")
     }
@@ -22,7 +16,7 @@ private func parse(_ line: String) throws -> PhotosInvocation {
         ("metadata --ids A,B", "Unknown option --ids for photos metadata. Run photos --help for usage."),
     ])
     func rejectsInvalidArguments(line: String, expected: String) {
-        #expect(message { _ = try parse(line) } == expected)
+        #expect(message { _ = try photos(line) } == expected)
     }
 
     @Test func jsonIncludesCoordinatesWhenThePhotoHasThem() throws {

@@ -2,16 +2,10 @@ import CollageCore
 import Foundation
 import Testing
 
-private let utc = TimeZone(identifier: "UTC")!
-
-private func parse(_ line: String) throws -> PhotosInvocation {
-    try PhotosInvocation(line.split(separator: " ").map(String.init), timeZone: utc)
-}
-
 @Suite struct AlbumTests {
     @Test func albumsTakesNoOptions() throws {
-        guard case .albums = try parse("albums") else { Issue.record("expected an albums command"); return }
-        #expect(message { _ = try parse("albums --year 2026") }
+        guard case .albums = try photos("albums") else { Issue.record("expected an albums command"); return }
+        #expect(message { _ = try photos("albums --year 2026") }
             == "Unknown option --year for photos albums. Run photos --help for usage.")
     }
 
@@ -27,14 +21,14 @@ private func parse(_ line: String) throws -> PhotosInvocation {
     }
 
     @Test func searchTakesAnAlbumAlongsideTheOtherFilters() throws {
-        guard case .search(let request) = try parse("search --album 6A3F-11/L0/040 --favorites --from 2026-04-01 --to 2026-04-30")
+        guard case .search(let request) = try photos("search --album 6A3F-11/L0/040 --favorites --from 2026-04-01 --to 2026-04-30")
         else { Issue.record("expected a search command"); return }
         #expect(request.album == "6A3F-11/L0/040")
         #expect(request.favoritesOnly)
         #expect(request.window.start == date("2026-04-01T00:00:00Z"))
-        guard case .search(let byYear) = try parse("search --year 2026 --album B7") else { Issue.record("expected search"); return }
+        guard case .search(let byYear) = try photos("search --year 2026 --album B7") else { Issue.record("expected search"); return }
         #expect(byYear.album == "B7")
-        guard case .search(let plain) = try parse("search --year 2026") else { Issue.record("expected search"); return }
+        guard case .search(let plain) = try photos("search --year 2026") else { Issue.record("expected search"); return }
         #expect(plain.album == nil)
     }
 
@@ -44,7 +38,7 @@ private func parse(_ line: String) throws -> PhotosInvocation {
         ("search --album B7", "Give a date range with --from and --to, or with --year."),
     ])
     func rejectsInvalidAlbumArguments(line: String, expected: String) {
-        #expect(message { _ = try parse(line) } == expected)
+        #expect(message { _ = try photos(line) } == expected)
     }
 
     @Test func albumMembersCombineWithTheDateAndFavoritesFilters() throws {
