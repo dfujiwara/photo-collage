@@ -150,13 +150,17 @@ public struct ReelEndFade: Equatable, Sendable {
     /// Where the fade plays in the reel, ending as the reel ends.
     public var span: ClosedRange<Double> { (segment.upperBound - length)...segment.upperBound }
 
-    /// How bright the frame at `time` seconds into the reel is drawn, from 1 before the fade to 0 at
-    /// the reel's last frame, which starts `frameDuration` seconds before its end.
-    func brightness(at time: Double, frameDuration: Double) -> Double {
-        let start = span.lowerBound, last = span.upperBound - frameDuration
+    /// How bright the frame at `time` seconds into a reel of `frameRate` frames a second is drawn, from 1
+    /// before the fade to 0 at the reel's last frame: the last that starts before the reel ends, wherever
+    /// the end falls between frames. Any time from that frame's start on is black.
+    func brightness(at time: Double, frameRate: Int32 = ReelRender.frameRate) -> Double {
+        let rate = Double(frameRate)
+        // The tolerance keeps an end that is a whole frame from being read as just past one.
+        let last = ((span.upperBound * rate - 1e-6).rounded(.up) - 1) / rate
+        let start = span.lowerBound
         guard time > start else { return 1 }
-        guard last > start else { return 0 }
-        return min(1, max(0, (last - time) / (last - start)))
+        guard time < last - 1e-6, last > start else { return 0 }
+        return min(1, (last - time) / (last - start))
     }
 }
 
@@ -377,7 +381,7 @@ final class ReelInstruction: NSObject, AVVideoCompositionInstructionProtocol, @u
             image = overlay(image, time - timeRange.start.seconds, timeRange.duration.seconds)
         }
         if let endFade {
-            let brightness = endFade.brightness(at: time, frameDuration: 1 / Double(ReelRender.frameRate))
+            let brightness = endFade.brightness(at: time)
             if brightness < 1 {
                 // Scaled toward the canvas's black in sRGB's gamma-encoded values, not Core Image's linear
                 // ones, so the picture darkens evenly to the eye rather than holding and then dropping.

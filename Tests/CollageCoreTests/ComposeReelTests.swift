@@ -563,6 +563,22 @@ final class ReelWork {
         #expect(brightness(try await reel.color(at: 2.99)) < 16)
     }
 
+    @Test(arguments: [1.0, 1.01]) func aVeryShortLastClipStillEndsOnABlackFrame(first: Double) async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 1.5, bands: [.red])
+        try await work.clip("b.mov", seconds: 1, bands: [.blue])
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"}]"#)
+        try work.edit([("A", 0, first), ("B", 0, 0.3)])
+        let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
+            .run().output)
+
+        // B fades over its final 0.1 s, about three frames; whichever frame the reel ends on is black, whether
+        // the reel's end falls on a frame (1.3 s) or between two (1.31 s).
+        let end = try await reel.duration
+        let last = try await reel.color(at: end - 0.001)
+        #expect(brightness(last) < 16, "\(first): \(last) at \(end)")
+    }
+
     @Test func letteringOverTheLastClipFadesWithTheFrame() async throws {
         let work = try ReelWork()
         try await work.clip("a.mov", seconds: 2.75, bands: [.blue])
