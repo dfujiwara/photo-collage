@@ -322,7 +322,7 @@ private func readEdit(_ url: URL) throws -> ReelEdit {
 
         // The final run takes no scorer: it plays the edit file as written.
         let final = try await work.request("--output reel.mp4 --edit-from d.mp4.edit.json --inputs clips.json").run()
-        let manifest = try ReelManifest.read(from: final.manifest)
+        let manifest = try ReelEdit.readManifest(from: final.manifest)
         #expect(manifest.clips.map(\.id) == edit.ids)
         #expect(manifest.clips.map(\.start) == edit.clips.map(\.start))
         #expect(manifest.clips.map(\.end) == edit.clips.map(\.end))
@@ -464,7 +464,7 @@ private func readEdit(_ url: URL) throws -> ReelEdit {
         let labels = try await work.draftLabels(["2026-12-24", "2026-12-24", "2026-12-25", "2026-12-25",
                                                  "2026-12-27"])
         let final = try await work.request("--output reel.mp4 --edit-from d.mp4.edit.json --inputs clips.json").run()
-        #expect(try ReelManifest.read(from: final.manifest).clips.map(\.label) == labels)
+        #expect(try ReelEdit.readManifest(from: final.manifest).clips.map(\.label) == labels)
         #expect(labels.compactMap { $0 } == ["Dec 25", "Dec 27"])
     }
 
