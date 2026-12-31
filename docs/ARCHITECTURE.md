@@ -56,13 +56,13 @@ Each step leaves a file the next one reads. The last column is the privacy bound
 
 | Group | What it does | Start with |
 |---|---|---|
-| Command lines | Parse each tool's arguments into a request | `Invocation.swift`, `Compose.swift`, `ComposeReel.swift` |
-| Library access | Requests and results for the `photos` commands | `Selection.swift`, `Thumbnails.swift`, `Export.swift`, `ClipExport.swift`, `Metadata.swift` |
-| Collage layout | Arrange photos, score candidate layouts, protect faces and pets | `CollageLayout.swift`, `LayoutScore.swift`, `SubjectDetection.swift`, `TurnedFrame.swift` |
+| Command lines | Parse each tool's arguments into a request, read `--inputs` lists, run the compose tools | `Invocation.swift`, `Compose.swift`, `ComposeReel.swift`, `InputList.swift`, `ToolRunner.swift` |
+| Library access | Requests and results for the `photos` commands | `Search.swift`, `Thumbnails.swift`, `Export.swift`, `ClipExport.swift`, `Metadata.swift` |
+| Collage layout | Arrange photos, score candidate layouts, protect faces and pets | `CollageLayout.swift` (then `FeaturedCluster.swift`, `LayoutRing.swift`, `LayoutScatter.swift`), `LayoutScore.swift`, `SubjectDetection.swift`, `TurnedFrame.swift` |
 | Collage files | Plan in, layout file and manifest out | `LayoutPlan.swift`, `RecordedLayout.swift`, `CollageManifest.swift` |
 | Collage render | Draw the page as JPEG or PDF | `CollageRender.swift`, `TitleLettering.swift`, `TitleLines.swift` |
-| Reel draft | Choose segments and date labels, write the storyboard | `ReelDraft.swift`, `SegmentScoring.swift`, `ReelDateLabelChoice.swift`, `ReelStoryboard.swift` |
-| Reel render | Edit file in, video out, with lettering | `ReelEdit.swift`, `ReelRender.swift`, `ReelTitle.swift`, `ReelDateLabel.swift`, `ReelLettering.swift` |
+| Reel draft | Choose segments and date labels, write the storyboard | `ReelDraft.swift`, `ReelSegmentChoice.swift`, `SegmentScoring.swift`, `ReelDateLabelChoice.swift`, `ReelStoryboard.swift` |
+| Reel render | Edit file in, video out, with lettering | `ReelEdit.swift`, `ReelRender.swift`, `ReelLettering.swift` |
 | Shared | JSON output, failures and exit statuses, timeouts, fingerprint | `JSONOutput.swift`, `PhotosFailure.swift`, `PhotoResult.swift`, `Watchdog.swift`, `LibraryFingerprint.swift` |
 
 ## Platform, build and tests
