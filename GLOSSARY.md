@@ -49,7 +49,7 @@ The record a collage draft writes of every photo's placement, from which the fin
 ## Reel
 
 **Reel**:
-A 30–90 second highlight video built from the clips of a time period, an album or favorites, joined with hard cuts.
+A 30–90 second highlight video built from the clips of a time period, an album or favorites, joined with hard cuts and ending in an end fade.
 _Avoid_: Movie, montage, slideshow
 
 **Clip**:
@@ -75,6 +75,10 @@ _Avoid_: Timeline, edit list
 **Date label**:
 The short label showing a clip's date, or its month, briefly over that clip when the date moves on in a date-ordered reel that covers more than one day. The draft chooses it from the clips' capture dates; the agent never writes it.
 _Avoid_: Date stamp, caption, timestamp
+
+**End fade**:
+The fade to black that ends every reel, over the last clip's final second (or final third, if that clip is under 3 s). It lies inside the last segment, so it adds no time, and it darkens the whole frame, lettering included, while the clip's sound fades out over the same span.
+_Avoid_: Fade-out (on its own, where a title's or date label's fade could be meant), outro
 
 **Storyboard**:
 A single low-resolution image of a reel draft with one row per clip, showing the first, middle and last frame of its segment, its time range and any date label.

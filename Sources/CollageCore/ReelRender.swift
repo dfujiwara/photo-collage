@@ -131,8 +131,56 @@ public enum ReelError: LocalizedError, Equatable {
     }
 }
 
+/// The fade to black that ends every reel: over the final `min(1 s, segment length / 3)` of the last
+/// clip that is used, the whole finished frame, lettering and all, darkens evenly from full brightness
+/// to black at the reel's last frame, and the clip's sound fades to silence over the same span. It lies
+/// inside the last segment, so it adds no time (ADR 0006).
+struct ReelEndFade: Sendable {
+    /// The longest the fade lasts, in seconds.
+    static let longest = 1.0
+
+    /// Where the last used segment plays in the reel, in seconds from its start.
+    var segment: ClosedRange<Double>
+
+    /// How long the fade lasts: a second, or a third of a segment shorter than three.
+    var length: Double { min(Self.longest, (segment.upperBound - segment.lowerBound) / 3) }
+
+    /// Where the fade plays in the reel, ending as the reel ends.
+    var span: ClosedRange<Double> { (segment.upperBound - length)...segment.upperBound }
+
+    /// How bright the frame at `time` seconds into a reel of `frameRate` frames a second is drawn, from 1
+    /// before the fade to 0 at the reel's last frame: the last that starts before the reel ends, wherever
+    /// the end falls between frames. Any time from that frame's start on is black.
+    func brightness(at time: Double, frameRate: Int32 = ReelRender.frameRate) -> Double {
+        let rate = Double(frameRate)
+        // The tolerance keeps an end that is a whole frame from being read as just past one.
+        let last = ((span.upperBound * rate - 1e-6).rounded(.up) - 1) / rate
+        let start = span.lowerBound
+        guard time > start else { return 1 }
+        guard time < last - 1e-6, last > start else { return 0 }
+        return min(1, (last - time) / (last - start))
+    }
+
+    /// `image`, a finished frame of the reel at `time` seconds, darkened to `brightness(at:)`: scaled toward
+    /// black in sRGB's gamma-encoded values, not Core Image's linear ones, so the picture darkens evenly to
+    /// the eye rather than holding and then dropping (ADR 0006). Frames before the fade come back as they are.
+    func apply(to image: CIImage, at time: Double) -> CIImage {
+        let brightness = brightness(at: time)
+        guard brightness < 1 else { return image }
+        let scale = CGFloat(brightness)
+        return image.applyingFilter("CILinearToSRGBToneCurve")
+            .applyingFilter("CIColorMatrix", parameters: [
+                "inputRVector": CIVector(x: scale, y: 0, z: 0, w: 0),
+                "inputGVector": CIVector(x: 0, y: scale, z: 0, w: 0),
+                "inputBVector": CIVector(x: 0, y: 0, z: scale, w: 0),
+            ])
+            .applyingFilter("CISRGBToneCurveToLinear")
+    }
+}
+
 /// Renders clips' segments, in order with hard cuts, into an SDR H.264 MP4 at 30 fps, keeping each clip's
-/// own sound with short fades at every cut.
+/// own sound with short fades at every cut, and fades the last clip used to black (`ReelEndFade`), its
+/// sound fading out over the same span in place of its short fade at the end.
 enum ReelRender {
     static let frameRate: Int32 = 30
     /// The fade in and out of each clip's sound at a cut, in seconds.
@@ -144,6 +192,8 @@ enum ReelRender {
         var placed: [ClosedRange<Double>]
         var notUsed: [ReelClipFailure]
         var duration: Double
+        /// The fade to black over the last used segment, `placed.last`.
+        var endFade: ReelEndFade
     }
 
     /// Every clip that `ReelFitting.cropsToFill` the canvas has one frame, from the middle of its
@@ -168,6 +218,10 @@ enum ReelRender {
         var placedRanges: [ClosedRange<Double>] = []
         var notUsed: [ReelClipFailure] = []
         var hasAudio = false
+        // The last used clip's short fade out at its cut, if it has sound, set only once the next clip is
+        // used: until then it may be the clip that ends the reel, whose sound fades over the end fade
+        // instead (ramps mustn't overlap).
+        var pendingEndRamp: CMTimeRange?
         var cursor = CMTime.zero
 
         for clip in clips {
@@ -184,8 +238,8 @@ enum ReelRender {
                 notUsed.append(.segmentOutOfRange(clip.id, end: clip.segment.end, length: length.seconds))
                 continue
             }
-            let range = CMTimeRange(start: CMTime(seconds: clip.segment.start, preferredTimescale: 600),
-                                    end: CMTimeMinimum(CMTime(seconds: clip.segment.end, preferredTimescale: 600), length))
+            let wanted = CMTimeRange(seconds: clip.segment.start...clip.segment.end)
+            let range = CMTimeRange(start: wanted.start, end: CMTimeMinimum(wanted.end, length))
             do {
                 try video.insertTimeRange(range, of: source, at: cursor)
             } catch {
@@ -193,14 +247,16 @@ enum ReelRender {
                 continue
             }
             let placed = CMTimeRange(start: cursor, duration: range.duration)
+            // This clip is used, so the one before it doesn't end the reel and keeps its short fade.
+            if let ramp = pendingEndRamp { fades.setVolumeRamp(fromStartVolume: 1, toEndVolume: 0, timeRange: ramp) }
+            pendingEndRamp = nil
             if let sound = try? await asset.loadTracks(withMediaType: .audio).first,
                (try? audio.insertTimeRange(range, of: sound, at: cursor)) != nil {
                 hasAudio = true
                 let fade = CMTime(seconds: min(audioFade, range.duration.seconds / 4), preferredTimescale: 600)
                 fades.setVolumeRamp(fromStartVolume: 0, toEndVolume: 1,
                                     timeRange: CMTimeRange(start: placed.start, duration: fade))
-                fades.setVolumeRamp(fromStartVolume: 1, toEndVolume: 0,
-                                    timeRange: CMTimeRange(start: placed.end - fade, duration: fade))
+                pendingEndRamp = CMTimeRange(start: placed.end - fade, duration: fade)
             }
             let upright = natural.applying(transform)
             var subject: CGRect?
@@ -213,7 +269,15 @@ enum ReelRender {
             placedRanges.append(placed.start.seconds...placed.end.seconds)
             cursor = placed.end
         }
-        guard !used.isEmpty else { throw ReelError.noClipsUsable(.editFile, notUsed) }
+        guard let last = instructions.last, let lastPlaced = placedRanges.last else {
+            throw ReelError.noClipsUsable(.editFile, notUsed)
+        }
+        // Only now is the clip that ends the reel known: clips after it may have been left out.
+        let endFade = ReelEndFade(segment: lastPlaced)
+        last.endFade = endFade
+        if pendingEndRamp != nil {
+            fades.setVolumeRamp(fromStartVolume: 1, toEndVolume: 0, timeRange: CMTimeRange(seconds: endFade.span))
+        }
         if !hasAudio { composition.removeTrack(audio) }
 
         let videoComposition = AVMutableVideoComposition()
@@ -239,7 +303,8 @@ enum ReelRender {
             throw CollageError.cannotWrite(output.path)
         }
         try await export(session, to: output)
-        return Outcome(used: used, placed: placedRanges, notUsed: notUsed, duration: cursor.seconds)
+        return Outcome(used: used, placed: placedRanges, notUsed: notUsed, duration: cursor.seconds,
+                       endFade: endFade)
     }
 
     /// The subject box of the clip's upright frame at `seconds`, or nil when the frame cannot be read
@@ -281,6 +346,14 @@ enum ReelRender {
     }
 }
 
+extension CMTimeRange {
+    /// A range of seconds as a time range at 600 ticks a second, the timescale the reel's times use.
+    fileprivate init(seconds: ClosedRange<Double>) {
+        self.init(start: CMTime(seconds: seconds.lowerBound, preferredTimescale: 600),
+                  end: CMTime(seconds: seconds.upperBound, preferredTimescale: 600))
+    }
+}
+
 /// What the compositor draws for one segment of the reel.
 final class ReelInstruction: NSObject, AVVideoCompositionInstructionProtocol, @unchecked Sendable {
     let timeRange: CMTimeRange
@@ -296,6 +369,9 @@ final class ReelInstruction: NSObject, AVVideoCompositionInstructionProtocol, @u
     /// Where the crop aims, in unit coordinates of the upright frame.
     let subject: CGRect?
     let fit: ReelFit
+    /// The reel's fade to black, on the instruction of the segment that ends the reel; nil on every
+    /// other. Set once, before the composition is rendered.
+    var endFade: ReelEndFade?
 
     init(timeRange: CMTimeRange, trackID: CMPersistentTrackID, clip: ReelClip, transform: CGAffineTransform,
          canvas: CGSize, subject: CGRect?, fit: @escaping ReelFit) {
@@ -318,19 +394,21 @@ final class ReelInstruction: NSObject, AVVideoCompositionInstructionProtocol, @u
         return turned.transformed(by: CGAffineTransform(translationX: -turned.extent.minX, y: -turned.extent.minY))
     }
 
-    /// The finished canvas for one source frame at `time` seconds into the reel.
+    /// The finished canvas for one source frame at `time` seconds into the reel: the fitted clip, any
+    /// overlay, and then, over the reel's end, the fade to black over both.
     func draw(_ frame: CIImage, at time: Double) -> CIImage {
         let black = CIImage(color: .black).cropped(to: CGRect(origin: .zero, size: canvas))
         var image = fit(clip, upright(frame), canvas, subject).composited(over: black)
         if let overlay = clip.overlay {
             image = overlay(image, time - timeRange.start.seconds, timeRange.duration.seconds)
         }
+        if let endFade { image = endFade.apply(to: image, at: time) }
         return image.cropped(to: CGRect(origin: .zero, size: canvas))
     }
 }
 
-/// Draws each frame of the reel with Core Image: the clip fitted to the canvas, then any overlay, as
-/// SDR Rec. 709.
+/// Draws each frame of the reel with Core Image: the clip fitted to the canvas, then any overlay, then,
+/// over the last clip's final second, the fade to black, as SDR Rec. 709.
 ///
 /// HDR (HLG and PQ) clips reach it unconverted, in the formats their decoders give, and are tone-mapped
 /// to SDR as each frame is read: Core Image puts their reference white at SDR white, and from macOS 15

@@ -714,6 +714,31 @@ private func readEdit(_ url: URL) throws -> ReelEdit {
         }
     }
 
+    @Test func aDraftsPreviewMP4FadesToBlackButItsStoryboardShowsTheLastClipBeforeTheFade() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 4, bands: [.red], tone: false)
+        try await work.clip("b.mov", seconds: 6, bands: [.blue], tone: false)
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"}]"#)
+        try work.plan([("A", 0, 3), ("B", 1.25, 4.75)])
+
+        let result = try await work.draft("--draft --output d.mp4 --plan plan.json --inputs clips.json --duration 6.5",
+                                          scores: [:]).run()
+        let preview = ReelReader(result.previewMP4)
+        let end = try await preview.duration
+        let last = try await preview.color(at: end - 0.01)
+        #expect(last.isAboutBlack, "\(last)")
+
+        let storyboard = try StoryboardReader(result.storyboard)
+        let rows = storyboard.rows()
+        #expect(rows.count == 2, "\(rows)")
+        #expect(rows.first.map { $0.count == 3 && $0.allSatisfy { $0.matches(.red) } } == true, "\(rows)")
+        #expect(rows.last.map { $0.count == 3 && $0.allSatisfy { $0.matches(.blue) } } == true, "\(rows)")
+        // The last row's label is still its segment's real range, fade and all.
+        let labels = try storyboard.labels()
+        #expect(labels.count == 2 && labels[1].contains("1.25") && labels[1].contains("4.75"), "\(labels)")
+        #expect(labels.first.map { $0.contains("0.00") && $0.contains("3.00") } == true, "\(labels)")
+    }
+
     @Test func helpDescribesTheDraft() {
         for text in ["--draft", "--plan <plan.json>", "--duration <seconds>", "edit.json", "too_short", "no_usable_segment", "no_room",
                      "shortfall", "draft.mp4.storyboard.jpg", "preview MP4", "{status, edit, storyboard, previewMP4,",
