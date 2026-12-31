@@ -61,11 +61,11 @@ private func exportClips(_ line: String, in directory: String = "/Users/me/work"
     }
 
     @Test func reportMapsEveryClipToAFileOrAReasonInRequestOrder() throws {
-        let report = ExportReport(clips: [
+        let report = PhotoReport.export([
             PhotoResult(id: "V/L0/001", outcome: .saved(URL(fileURLWithPath: "/tmp/clips/IMG_0002.mov"))),
             PhotoResult(id: "P/L0/001", outcome: .failed(.notAClip)),
             PhotoResult(id: "L/L0/001", outcome: .failed(.timedOut(.clip))),
-        ])
+        ], items: "clips")
         #expect(try report.json() == """
             [{"id":"V/L0/001","path":"/tmp/clips/IMG_0002.mov"},\
             {"error":"not_a_clip","id":"P/L0/001","message":"This item is a still photo with no motion to export. \
@@ -78,8 +78,8 @@ private func exportClips(_ line: String, in directory: String = "/Users/me/work"
     @Test func someClipsFailingExitsWithFourAndCountsClips() {
         let ok = PhotoResult(id: "V", outcome: .saved(URL(fileURLWithPath: "/tmp/V.mov")))
         let bad = PhotoResult(id: "P", outcome: .failed(.notAClip))
-        #expect(ExportReport(clips: [ok, ok]).failure == nil)
-        #expect(ExportReport(clips: [ok, bad, bad]).failure == PhotosFailure(
+        #expect(PhotoReport.export([ok, ok], items: "clips").failure == nil)
+        #expect(PhotoReport.export([ok, bad, bad], items: "clips").failure == PhotosFailure(
             "2 of 3 clips could not be exported; see the error for each in the JSON output.", exitCode: 4))
     }
 

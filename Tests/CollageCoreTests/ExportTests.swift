@@ -67,7 +67,7 @@ private func export(_ line: String, in directory: String = "/Users/me/work") thr
     }
 
     @Test func jsonMapsEveryIDToAFileOrAReasonInRequestOrder() throws {
-        let report = ExportReport([
+        let report = PhotoReport.export([
             PhotoResult(id: "B/L0/001", outcome: .saved(URL(fileURLWithPath: "/tmp/out/IMG_0001.HEIC"))),
             PhotoResult(id: "A/L0/001", outcome: .failed(.timedOut(.original))),
             PhotoResult(id: "C/L0/001", outcome: .failed(.unavailable(detail: "The network is offline."))),
@@ -81,14 +81,14 @@ private func export(_ line: String, in directory: String = "/Users/me/work") thr
             """)
     }
 
-    @Test func failureSummaryCountsFailedPhotos() {
+    @Test func failureMessageCountsFailedPhotos() {
         let ok = PhotoResult(id: "A", outcome: .saved(URL(fileURLWithPath: "/tmp/a.jpg")))
         let bad = PhotoResult(id: "B", outcome: .failed(.noOriginal))
-        #expect(ExportReport([ok, ok]).failureSummary == nil)
-        #expect(ExportReport([ok, bad, bad]).failureSummary
+        #expect(PhotoReport.export([ok, ok]).failureMessage == nil)
+        #expect(PhotoReport.export([ok, bad, bad]).failureMessage
             == "2 of 3 photos could not be exported; see the error for each in the JSON output.")
-        #expect(ExportReport([bad]).failureSummary
+        #expect(PhotoReport.export([bad]).failureMessage
             == "1 of 1 photos could not be exported; see the error for each in the JSON output.")
-        #expect(ExportReport([ok, bad]).failure?.exitCode == 4)
+        #expect(PhotoReport.export([ok, bad]).failure?.exitCode == 4)
     }
 }

@@ -92,29 +92,3 @@ public struct ThumbnailsRequest: Equatable {
         self.init(ids: ids, size: size, output: Options.folder(output, in: workingDirectory), media: media)
     }
 }
-
-/// What `photos thumbnails` did for each requested ID, in request order.
-public struct ThumbnailReport {
-    public let results: [PhotoResult]
-
-    public init(_ results: [PhotoResult]) { self.results = results }
-
-    /// `[{id, path} | {id, error, message}]`, one per requested ID.
-    public func json() throws -> String { try PhotoResult.json(results) }
-
-    /// When no preview was written, what to tell the user; nil if at least one was.
-    public var failureMessage: String? {
-        var failures: [PhotoFailure] = []
-        for result in results {
-            guard let failure = result.failure else { return nil }
-            if !failures.contains(failure) { failures.append(failure) }
-        }
-        let reason = failures.count == 1 ? failures[0].message : "See the JSON output for each ID's reason."
-        return "No preview was written. \(reason)"
-    }
-
-    /// The failure to exit with when no preview was written, or nil if at least one was.
-    public var failure: PhotosFailure? {
-        failureMessage.map(PhotosFailure.partial)
-    }
-}

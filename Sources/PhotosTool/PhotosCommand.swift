@@ -61,6 +61,21 @@ struct PhotosCommand {
         fail(PhotosFailure(message))
     }
 
+    /// Prints the JSON `json` makes on stdout, or fails saying the `what` could not be formatted.
+    private static func printJSON(_ what: String, _ json: () throws -> String) {
+        do {
+            print(try json())
+        } catch {
+            fail("Could not format the \(what) as JSON.")
+        }
+    }
+
+    /// Prints a batch's report, then fails if the batch fell short.
+    private static func finish(_ report: PhotoReport, as what: String) {
+        printJSON(what, report.json)
+        if let failure = report.failure { fail(failure) }
+    }
+
     /// Exit with the access failure unless the library can be read.
     private static func requireAccess() async {
         if let failure = PhotosFailure(access: await PhotosSource.authorize()) { fail(failure) }
@@ -76,11 +91,7 @@ struct PhotosCommand {
         }
         let results = request.results(photos.fetch(in: request.window, media: request.media),
                                       albumMembers: albumMembers)
-        do {
-            print(try SearchRequest.json(results, media: request.media))
-        } catch {
-            fail("Could not format the search results as JSON.")
-        }
+        printJSON("search results") { try SearchRequest.json(results, media: request.media) }
     }
 
     private static func thumbnails(_ request: ThumbnailsRequest) async {
@@ -99,13 +110,7 @@ struct PhotosCommand {
         } catch {
             results = request.ids.map { PhotoResult(id: $0, outcome: .failed(.outputFailed)) }
         }
-        let report = ThumbnailReport(results)
-        do {
-            print(try report.json())
-        } catch {
-            fail("Could not format the thumbnail results as JSON.")
-        }
-        if let failure = report.failure { fail(failure) }
+        finish(.thumbnails(results), as: "thumbnail results")
     }
 
     private static func thumbnail(of asset: PHAsset?, to file: URL, _ request: ThumbnailsRequest,
@@ -152,57 +157,37 @@ struct PhotosCommand {
 
     private static func albums() async {
         await requireAccess()
-        do {
-            print(try Album.json(PhotosSource().albums()))
-        } catch {
-            fail("Could not format the album list as JSON.")
-        }
+        printJSON("album list") { try Album.json(PhotosSource().albums()) }
     }
 
     private static func export(_ request: ExportRequest) async {
-        await requireAccess()
-        // Exported originals and any newly created folders are private to this macOS user.
-        umask(0o077)
-        do {
-            try FileManager.default.createDirectory(at: request.output, withIntermediateDirectories: true)
-        } catch {
-            fail("Could not create the output folder \(request.output.path). Choose a folder you can write to.")
-        }
-        let report = ExportReport(await PhotosSource().exportOriginals(ids: request.ids, to: request.output))
-        do {
-            print(try report.json())
-        } catch {
-            fail("Could not format the export results as JSON.")
-        }
-        if let failure = report.failure { fail(failure) }
+        await createFolder(request.output)
+        finish(.export(await PhotosSource().exportOriginals(ids: request.ids, to: request.output)),
+               as: "export results")
     }
 
     private static func exportClips(_ request: ClipExportRequest) async {
+        await createFolder(request.output)
+        finish(.export(await PhotosSource().exportClips(ids: request.ids, quality: request.quality, to: request.output),
+                       items: "clips"),
+               as: "export results")
+    }
+
+    /// Checks access, then creates the folder an export writes to. Exported files and any newly
+    /// created folders are private to this macOS user.
+    private static func createFolder(_ output: URL) async {
         await requireAccess()
-        // Exported clips and any newly created folders are private to this macOS user.
         umask(0o077)
         do {
-            try FileManager.default.createDirectory(at: request.output, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         } catch {
-            fail("Could not create the output folder \(request.output.path). Choose a folder you can write to.")
+            fail("Could not create the output folder \(output.path). Choose a folder you can write to.")
         }
-        let report = ExportReport(clips: await PhotosSource().exportClips(ids: request.ids, quality: request.quality,
-                                                                          to: request.output))
-        do {
-            print(try report.json())
-        } catch {
-            fail("Could not format the export results as JSON.")
-        }
-        if let failure = report.failure { fail(failure) }
     }
 
     private static func fingerprint() async {
         await requireAccess()
-        do {
-            print(try PhotosSource().fingerprint().json())
-        } catch {
-            fail("Could not format the library fingerprint as JSON.")
-        }
+        printJSON("library fingerprint") { try PhotosSource().fingerprint().json() }
     }
 
     private static func metadata(_ id: String) async {
@@ -210,10 +195,6 @@ struct PhotosCommand {
         guard let photo = await PhotosSource().metadata(id: id) else {
             fail("No photo has ID \(id). Use an ID printed by photos search.")
         }
-        do {
-            print(try photo.json())
-        } catch {
-            fail("Could not format the photo metadata as JSON.")
-        }
+        printJSON("photo metadata") { try photo.json() }
     }
 }
