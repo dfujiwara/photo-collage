@@ -109,7 +109,7 @@ extension Collage {
     /// `draft` instead renders a small JPEG with no print resolution,
     /// `CollageSettings.draftPixelSize`, of the same arrangement. Each photo is passed to
     /// `detectSubjects` (on-device Vision by default) once, at most `detectionLongEdge` pixels on its
-    /// long edge; crops aim at its subject, and no photo above it nor the title card covers its faces.
+    /// long edge; crops aim at its subject, and no photo above it nor the title card covers its faces or animals.
     /// Vision blocks its thread while it works, so call this from a thread outside Swift's
     /// concurrency pool, such as compose-collage's main thread.
     @available(*, noasync, message: "Vision blocks its thread; call ComposeRequest.run() with await instead.")
@@ -134,7 +134,8 @@ extension Collage {
         let arranged = sources.map { source in
             let boxes = detectSubjects(source.sample!)
             return LayoutPhoto(aspectRatio: source.size.width / source.size.height,
-                               featured: requested.contains(source.id), faces: boxes.faces, subject: boxes.subject)
+                               featured: requested.contains(source.id), faces: boxes.faces, animals: boxes.animals,
+                               subject: boxes.subject)
         }
         let layout = Collage.layout(arranged, canvas: canvas, titleCorner: plan.titleCorner, seed: seed)
         let featured = Set(featuredIndices(arranged).map { sources[$0].id })

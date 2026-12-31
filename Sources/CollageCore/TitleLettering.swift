@@ -22,8 +22,9 @@ struct TitleLettering {
     var subtitleInk: RGBColor
 
     /// Draws the block centred in `box`. Sizes are proportional to the box, so the text looks the same
-    /// at every size; a long title wraps between words and shrinks until the block fits inside the
-    /// box's padding. An empty subtitle leaves the title alone, centred.
+    /// at every size; a long title breaks into balanced lines between phrases (`TitleLines`), and the
+    /// text shrinks only when no break fits in three lines or the block is taller than the box's
+    /// padding. An empty subtitle leaves the title alone, centred.
     func draw(in box: CGRect, context: CGContext) {
         guard box.width > 0, box.height > 0, !(title.isEmpty && subtitle.isEmpty) else { return }
         // Lay the text out in a box of fixed size and scale it onto the real one, so point sizes,
@@ -39,13 +40,19 @@ struct TitleLettering {
         var titleSize = inner.height * 0.4
         var block: (title: TextBlock?, subtitle: TextBlock?, gap: CGFloat, height: CGFloat)
         repeat {
-            let titleBlock = title.isEmpty ? nil : TextBlock(title, font: Self.serif(size: titleSize),
-                                                             color: titleInk, width: inner.width)
+            let titleFont = Self.serif(size: titleSize)
+            let titleLines = TitleLines.balanced(title, width: Double(inner.width) - 1) { // 1 pt spare, so wrapping never splits a line
+                TextBlock.width(of: $0, font: titleFont)
+            }
+            let titleBlock = title.isEmpty ? nil : titleLines.map {
+                TextBlock($0.joined(separator: "\n"), font: titleFont, color: titleInk, width: inner.width)
+            }
             let subtitleBlock = subtitle.isEmpty ? nil : TextBlock(subtitle, font: Self.sans(size: titleSize * 0.42),
                                                                    color: subtitleInk, width: inner.width)
             let gap = titleBlock != nil && subtitleBlock != nil ? titleSize * 0.3 : 0
             block = (titleBlock, subtitleBlock, gap, (titleBlock?.height ?? 0) + (subtitleBlock?.height ?? 0) + gap)
-            let fits = block.height <= inner.height && [titleBlock, subtitleBlock].allSatisfy { $0?.fitsWidth ?? true }
+            let fits = (title.isEmpty || titleBlock != nil) && block.height <= inner.height
+                && subtitleBlock?.fitsWidth ?? true
             if fits || titleSize < 1 { break }
             titleSize *= 0.92
         } while true
@@ -72,7 +79,7 @@ struct TitleLettering {
     static func sans(size: CGFloat) -> CTFont { NSFont.systemFont(ofSize: size, weight: .medium) }
 }
 
-/// Centred text wrapped between words to a width.
+/// Centred text wrapped between words to a width, and at every newline.
 private struct TextBlock {
     let framesetter: CTFramesetter
     let height: CGFloat
@@ -90,19 +97,26 @@ private struct TextBlock {
                 ], 2)
             }
         }
-        let attributes: [NSAttributedString.Key: Any] = [
-            .init(kCTFontAttributeName as String): font,
-            .init(kCTForegroundColorAttributeName as String): color.cgColor,
-            .init(kCTParagraphStyleAttributeName as String): style,
-        ]
+        var attributes = Self.attributes(font: font)
+        attributes[.init(kCTForegroundColorAttributeName as String)] = color.cgColor
+        attributes[.init(kCTParagraphStyleAttributeName as String)] = style
         framesetter = CTFramesetterCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
         let size = CTFramesetterSuggestFrameSizeWithConstraints(framesetter, CFRange(), nil,
                                                                  CGSize(width: width, height: .greatestFiniteMagnitude), nil)
         height = size.height.rounded(.up) + 1
-        fitsWidth = text.split(whereSeparator: \.isWhitespace).allSatisfy { word in
-            let line = CTLineCreateWithAttributedString(NSAttributedString(string: String(word), attributes: attributes))
-            return CTLineGetTypographicBounds(line, nil, nil, nil) <= Double(width)
+        fitsWidth = text.split(whereSeparator: \.isWhitespace).allSatisfy {
+            Self.width(of: String($0), font: font) <= Double(width)
         }
+    }
+
+    /// How wide `text` is set on one line in `font`.
+    static func width(of text: String, font: CTFont) -> Double {
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes(font: font)))
+        return CTLineGetTypographicBounds(line, nil, nil, nil)
+    }
+
+    private static func attributes(font: CTFont) -> [NSAttributedString.Key: Any] {
+        [.init(kCTFontAttributeName as String): font]
     }
 
     func draw(in rect: CGRect, context: CGContext) {
