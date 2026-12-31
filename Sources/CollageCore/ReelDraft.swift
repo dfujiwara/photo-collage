@@ -170,9 +170,12 @@ public struct ReelDraftRequest: Sendable {
         try record.write(to: edit)
         // The storyboard's frames come from the preview MP4, so the agent sees them as the reel shows them.
         // The used clips are the record's clips, in order, so each row takes its clip's date label.
-        try await ReelStoryboard.write(from: output, rows: zip(zip(outcome.used, outcome.placed), record.clips).map {
+        // The last row's last frame comes from before the end fade, so it shows what the reel ends on.
+        var rows = zip(zip(outcome.used, outcome.placed), record.clips).map {
             ReelStoryboard.Row(start: $0.0.segment.start, end: $0.0.segment.end, placed: $0.1, label: $1.label)
-        }, frameSize: previewMP4Size, to: storyboard)
+        }
+        rows[rows.count - 1].fadesFrom = outcome.endFade.span.lowerBound
+        try await ReelStoryboard.write(from: output, rows: rows, frameSize: previewMP4Size, to: storyboard)
         let total = record.clips.reduce(0) { $0 + $1.duration }
         return ReelDraftResult(edit: edit, storyboard: storyboard, previewMP4: output, duration: total,
                                target: duration, used: record.clips.count, notUsed: inPlanOrder(notUsed))

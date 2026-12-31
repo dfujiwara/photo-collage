@@ -16,6 +16,8 @@ enum ReelStoryboard {
         var placed: ClosedRange<Double>
         /// The clip's date label, if it has one.
         var label: String? = nil
+        /// Where the reel's end fade starts, in seconds of the preview MP4, if it plays over this row.
+        var fadesFrom: Double? = nil
     }
 
     /// The space around and between frames, in pixels.
@@ -55,13 +57,15 @@ enum ReelStoryboard {
 
     /// The times to show for a segment placed at `placed` in a video of `frameRate` frames a second:
     /// the middle of its first whole frame, its middle, and the middle of its last frame. A cut can fall
-    /// partway through a frame, and that frame shows the clip before it.
-    static func sampleTimes(_ placed: ClosedRange<Double>, frameRate: Int32) -> [Double] {
+    /// partway through a frame, and that frame shows the clip before it. When the reel's end fade starts
+    /// at `fadesFrom`, the last frame is the one before the fade, so it shows what the clip ends on, not black.
+    static func sampleTimes(_ placed: ClosedRange<Double>, fadesFrom: Double? = nil, frameRate: Int32) -> [Double] {
         let rate = Double(frameRate)
-        // The first frame that starts at or after the cut, and the last that starts before the end. The
-        // tolerance keeps a cut that is a whole frame from being read as just past one.
+        let shown = min(placed.upperBound, fadesFrom ?? placed.upperBound)
+        // The first frame that starts at or after the cut, and the last that starts before the end (or the
+        // fade). The tolerance keeps a cut that is a whole frame from being read as just past one.
         let first = (placed.lowerBound * rate - 1e-6).rounded(.up)
-        let last = max(first, (placed.upperBound * rate - 1e-6).rounded(.up) - 1)
+        let last = max(first, (shown * rate - 1e-6).rounded(.up) - 1)
         return [(first + 0.5) / rate, (placed.lowerBound + placed.upperBound) / 2, (last + 0.5) / rate]
     }
 
@@ -90,7 +94,7 @@ enum ReelStoryboard {
             let left = gap + column * columnWidth(layout)
             // Core Graphics counts from the bottom; rows run down from the top.
             let bottom = height - (index % layout.rowsPerColumn + 1) * (cell.height + gap)
-            for (position, time) in sampleTimes(row.placed, frameRate: ReelRender.frameRate).enumerated() {
+            for (position, time) in sampleTimes(row.placed, fadesFrom: row.fadesFrom, frameRate: ReelRender.frameRate).enumerated() {
                 guard let frame = try? await generator.image(at: CMTime(seconds: time, preferredTimescale: 600)).image
                 else { throw ReelError.exportFailed("the preview MP4's frames could not be read for the storyboard.") }
                 let x = left + labelWidth + gap + position * (cell.width + gap)

@@ -3,6 +3,7 @@ import CoreGraphics
 import CoreVideo
 import Foundation
 import ImageIO
+import Testing
 import Vision
 import VideoToolbox
 
@@ -472,9 +473,18 @@ struct StoryboardReader {
     }
 
     /// The colour at a fraction of a frame's width and height (from its top left), for the frame at
-    /// `frame` (0, 1 or 2) in row `row` (from 0, in playing order).
-    func color(row: Int, frame: Int, x: Double, y: Double) -> RGB {
-        color(in: frames()[row][frame], x: x, y: y)
+    /// `frame` (0, 1 or 2) in row `row` (from 0, in playing order). A frame too dark or grey to be found
+    /// fails the test and reads as black.
+    func color(row: Int, frame: Int, x: Double, y: Double,
+               sourceLocation: SourceLocation = #_sourceLocation) -> RGB {
+        let frames = frames()
+        guard frames.indices.contains(row), frames[row].indices.contains(frame) else {
+            let counts = frames.map(\.count)
+            Issue.record("The storyboard has no colourful frame \(frame) in row \(row); its rows' frames: \(counts)",
+                         sourceLocation: sourceLocation)
+            return RGB(red: 0, green: 0, blue: 0)
+        }
+        return color(in: frames[row][frame], x: x, y: y)
     }
 
     /// The height in pixels of the first line of frames.
