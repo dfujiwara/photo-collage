@@ -113,9 +113,10 @@ final class ReelWork {
         #expect(color.primaries == AVVideoColorPrimaries_ITU_R_709_2)
         #expect(color.transfer == AVVideoTransferFunction_ITU_R_709_2)
         #expect(color.matrix == AVVideoYCbCrMatrix_ITU_R_709_2)
-        // After the title has faded: each band's SDR colour, as the clip was made from.
+        // After the title has faded, and before the reel fades out: each band's SDR colour, as the clip
+        // was made from.
         for (index, expected) in [RGB.red, .green, .blue, grey, .white].enumerated() {
-            let seen = try await reel.color(at: 3.5, x: (Double(index) + 0.5) / 5, y: 0.5)
+            let seen = try await reel.color(at: 2.9, x: (Double(index) + 0.5) / 5, y: 0.5)
             #expect(seen.matches(expected, tolerance: 30), "band \(index): \(seen), expected \(expected)")
         }
     }
@@ -303,9 +304,9 @@ final class ReelWork {
         // Away from the band the clip is untouched.
         for y in [0.1, 0.3, 0.5] { #expect(try await reel.color(at: 0.5, x: 0.5, y: y).matches(.white, tolerance: 6)) }
 
-        // After the fade the band is gone with the lettering.
+        // After the title's fade, and before the reel's own, the band is gone with the lettering.
         for y in [0.5, 0.78, 0.95] {
-            #expect(try await reel.color(at: 3.2, x: 0.03, y: y).matches(.white, tolerance: 6), "\(y)")
+            #expect(try await reel.color(at: 2.9, x: 0.03, y: y).matches(.white, tolerance: 6), "\(y)")
         }
     }
 
@@ -414,9 +415,9 @@ final class ReelWork {
     @Test func overABrightClipADateLabelReadsOnItsShadowWithNoBand() async throws {
         let work = try ReelWork()
         try await work.clip("a.mov", seconds: 1, bands: [.blue])
-        try await work.clip("snow.mov", width: 180, height: 320, seconds: 2, bands: [.white])
+        try await work.clip("snow.mov", width: 180, height: 320, seconds: 3, bands: [.white])
         try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"snow.mov"}]"#)
-        try work.edit([("A", 0, 1), ("B", 0, 2)], labels: ["B": "Dec 24"], version: 2)
+        try work.edit([("A", 0, 1), ("B", 0, 3)], labels: ["B": "Dec 24"], version: 2)
         let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
             .run().output)
         let corner = Self.labelCorner
@@ -429,7 +430,7 @@ final class ReelWork {
         for (x, y) in [(0.03, 0.97), (0.45, 0.97), (0.03, 0.9), (0.5, 0.78)] {
             #expect(try await reel.color(at: 1.6, x: x, y: y).matches(.white, tolerance: 6), "\(x), \(y)")
         }
-        // Once the label is gone the corner is white again.
+        // Once the label is gone, and before the reel fades out, the corner is white again.
         #expect(try await reel.shade(at: 2.9, rows: corner.rows, columns: corner.columns).count == 0)
     }
 
@@ -470,6 +471,89 @@ final class ReelWork {
         // One line of lettering instead of two: shorter, and fewer lit pixels.
         #expect(alone.bottom - alone.top < (both.bottom - both.top) * 0.75)
         #expect(alone.count < both.count)
+    }
+
+    /// The brightest of a colour's channels, how bright a frame of one clip's colour is drawn.
+    private func brightness(_ color: RGB) -> Int { max(color.red, color.green, color.blue) }
+
+    @Test func theLastClipFadesToBlackOverItsFinalSecondAndEarlierClipsAreUntouched() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 1, bands: [.red])
+        try await work.clip("b.mov", seconds: 3, bands: [.blue])
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"}]"#)
+        try work.edit([("A", 0, 1), ("B", 0, 3)])
+        let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
+            .run().output)
+
+        // The length is still what the segments add up to.
+        let duration = try await reel.duration
+        #expect(abs(duration - 4) < 0.05, "\(duration)")
+        // The opening clip, to its last frame, and the last clip before its final second: their own colours.
+        #expect(try await reel.color(at: 0.95).matches(.red, tolerance: 20))
+        #expect(try await reel.color(at: 2.9).matches(.blue, tolerance: 20))
+        // Across the final second the frame darkens step by step, to about black at the last frame.
+        var previous = 256
+        for time in [3.2, 3.4, 3.6, 3.8] {
+            let seen = brightness(try await reel.color(at: time))
+            #expect(seen < previous - 20, "\(time): \(seen) after \(previous)")
+            previous = seen
+        }
+        #expect(brightness(try await reel.color(at: duration - 0.01)) < 16)
+    }
+
+    @Test func aShortLastClipFadesOnlyOverItsFinalThird() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 1, bands: [.red])
+        try await work.clip("b.mov", seconds: 2, bands: [.blue])
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"}]"#)
+        try work.edit([("A", 0, 1), ("B", 0, 2)])
+        let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
+            .run().output)
+
+        // B plays from 1 s to 3 s and fades over its final 0.67 s, from about 2.33 s.
+        #expect(try await reel.color(at: 2.25).matches(.blue, tolerance: 20))
+        let partway = brightness(try await reel.color(at: 2.65))
+        #expect(partway > 60 && partway < 190, "\(partway)")
+        #expect(brightness(try await reel.color(at: 2.99)) < 16)
+    }
+
+    @Test func letteringOverTheLastClipFadesWithTheFrame() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 2.75, bands: [.blue])
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"}]"#)
+        try work.edit([("A", 0, 2.75)])
+        let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
+            .run().output)
+        func white(at time: Double) async throws -> Int {
+            try await reel.pixels(at: time, rows: 0...1, columns: 0...1) { $0 > 248 && $1 > 248 && $2 > 248 }.count
+        }
+        func light(at time: Double) async throws -> Int {
+            try await reel.pixels(at: time, rows: 0...1, columns: 0...1) { $0 > 120 && $1 > 120 && $2 > 120 }.count
+        }
+
+        // In a 2.75 s one-clip reel the title holds, full, until 2 s, while the fade starts at 1.75 s:
+        // white strokes before the fade...
+        let before = try await white(at: 1.6)
+        #expect(before > 500)
+        // ...and, while the title still holds but the frame is darkening, the title dimmed with it: still
+        // there, lighter than the clip, but its white gone (bar a few pixels of compression noise).
+        #expect(try await light(at: 1.95) > 500)
+        #expect(try await white(at: 1.95) < before / 100)
+    }
+
+    @Test func whenTheLastClipIsLeftOutTheClipThatEndsTheReelFades() async throws {
+        let work = try ReelWork()
+        try await work.clip("a.mov", seconds: 2, bands: [.red])
+        try await work.clip("b.mov", seconds: 1, bands: [.blue])
+        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"}]"#)
+        try work.edit([("A", 0, 2), ("B", 0, 3)])
+        let result = try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json").run()
+        #expect(result.notUsed.map(\.id) == ["B"])
+        let reel = ReelReader(result.output)
+
+        // A, 2 s long, ends the reel and fades over its final 0.67 s.
+        #expect(try await reel.color(at: 1.25).matches(.red, tolerance: 20))
+        #expect(brightness(try await reel.color(at: 1.99)) < 16)
     }
 
     @Test func aClipCloseToTheCanvasShapeIsCroppedToFillItAroundItsSubject() async throws {
