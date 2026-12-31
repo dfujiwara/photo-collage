@@ -17,7 +17,7 @@ Clips are different:
 
 **The reel uses the edited version of each clip**, with the user's Photos edits (trims, slo-mo) applied, **requested at about the output resolution**, never the full original. Live Photos contribute their motion part. The collage is unchanged: it still exports unedited originals.
 
-One **`--quality 1080|2160`** setting (default 1080) sets both the size requested from Photos and the reel's output resolution: portrait 1080×1920, landscape 1920×1080 or square 1080×1080 at 1080, doubled at 2160. The same value is passed to clip export and to `compose-reel`, so the source is never much smaller than the output (soft) or much larger (wasted download). The user can try 2160 if 1080 doesn't look good enough.
+One **`--quality 1080|2160`** setting (default 1080) sets both the size requested from Photos and the reel's output resolution: portrait 1080×1920, landscape 1920×1080 or square 1080×1080 at 1080, doubled at 2160. The same value is passed to clip export and written as the reel plan's `quality`, so the source is never much smaller than the output (soft) or much larger (wasted download). The user can try 2160 if 1080 doesn't look good enough.
 
 The final reel is SDR H.264 at 30 fps, so HDR sources (HLG, as iPhones record, and PQ) are converted to SDR: their reference white becomes SDR white, so colours up to it keep their SDR look. From macOS 15 the highlights above reference white are rolled off into the top of the SDR range. Before macOS 15 (the tools run from macOS 13) they are not: highlights above reference white clip to white, such as a bright sky losing its detail, while everything up to reference white stays correct. We accept that rather than write our own tone-mapping for older systems.
 
