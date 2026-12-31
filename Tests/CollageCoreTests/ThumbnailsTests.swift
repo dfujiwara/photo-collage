@@ -159,7 +159,7 @@ private func sidewaysClip() async throws -> URL {
     }
 
     @Test func reportListsEveryIdInRequestOrderWithItsFileOrReason() throws {
-        let report = ThumbnailReport([
+        let report = PhotoReport.thumbnails([
             PhotoResult(id: "B/L0/001", outcome: .saved(URL(fileURLWithPath: "/tmp/previews/B%2FL0%2F001.jpg"))),
             PhotoResult(id: "gone", outcome: .failed(.notFound)),
             PhotoResult(id: "cloud", outcome: .failed(.unavailable())),
@@ -178,14 +178,14 @@ private func sidewaysClip() async throws -> URL {
     }
 
     @Test func nothingWrittenIsAFailureWithAnActionableMessage() {
-        let unknown = ThumbnailReport([PhotoResult(id: "x", outcome: .failed(.notFound)),
+        let unknown = PhotoReport.thumbnails([PhotoResult(id: "x", outcome: .failed(.notFound)),
                                        PhotoResult(id: "y", outcome: .failed(.notFound))])
         #expect(unknown.failureMessage == "No preview was written. No photo has this ID, or Photo Collage has "
             + "only limited access to it. Use an ID printed by photos search.")
-        let unwritable = ThumbnailReport([PhotoResult(id: "x", outcome: .failed(.outputFailed))])
+        let unwritable = PhotoReport.thumbnails([PhotoResult(id: "x", outcome: .failed(.outputFailed))])
         #expect(unwritable.failureMessage
                 == "No preview was written. Could not write to the --output folder. Check that it is writable.")
-        let mixed = ThumbnailReport([PhotoResult(id: "x", outcome: .failed(.notFound)),
+        let mixed = PhotoReport.thumbnails([PhotoResult(id: "x", outcome: .failed(.notFound)),
                                      PhotoResult(id: "y", outcome: .failed(.unavailable()))])
         #expect(mixed.failureMessage == "No preview was written. See the JSON output for each ID's reason.")
     }

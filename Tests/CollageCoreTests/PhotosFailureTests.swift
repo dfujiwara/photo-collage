@@ -38,16 +38,16 @@ import Testing
     @Test func partialExportsExitWithFourAndPointToTheJSON() {
         let ok = PhotoResult(id: "A", outcome: .saved(URL(fileURLWithPath: "/tmp/a.jpg")))
         let bad = PhotoResult(id: "B", outcome: .failed(.unavailable()))
-        #expect(ExportReport([ok, ok]).failure == nil)
-        #expect(ExportReport([ok, bad, bad]).failure == PhotosFailure(
+        #expect(PhotoReport.export([ok, ok]).failure == nil)
+        #expect(PhotoReport.export([ok, bad, bad]).failure == PhotosFailure(
             "2 of 3 photos could not be exported; see the error for each in the JSON output.", exitCode: 4))
     }
 
     @Test func thumbnailBatchesWithNoPreviewExitWithFour() {
         let slow = PhotoResult(id: "B", outcome: .failed(.timedOut(.preview)))
-        #expect(ThumbnailReport([PhotoResult(id: "A", outcome: .failed(.timedOut(.preview))), slow])
+        #expect(PhotoReport.thumbnails([PhotoResult(id: "A", outcome: .failed(.timedOut(.preview))), slow])
             .failure?.exitCode == 4)
-        #expect(ThumbnailReport([PhotoResult(id: "A", outcome: .saved(URL(fileURLWithPath: "/tmp/A.jpg"))), slow])
+        #expect(PhotoReport.thumbnails([PhotoResult(id: "A", outcome: .saved(URL(fileURLWithPath: "/tmp/A.jpg"))), slow])
             .failure == nil)
     }
 

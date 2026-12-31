@@ -98,3 +98,35 @@ public struct PhotoResult: Equatable, Sendable {
         })
     }
 }
+
+/// What `photos thumbnails`, `photos export` or `photos export-clips` did for each requested ID, in
+/// request order, and whether the command as a whole fell short.
+public struct PhotoReport {
+    public let results: [PhotoResult]
+    /// What to tell the user on stderr when the command fell short, or nil when it did not.
+    public let failureMessage: String?
+
+    /// An export, which falls short when any item failed. `items` names what was exported.
+    public static func export(_ results: [PhotoResult], items: String = "photos") -> PhotoReport {
+        let failed = results.filter { $0.failure != nil }.count
+        return PhotoReport(results: results, failureMessage: failed == 0 ? nil
+            : "\(failed) of \(results.count) \(items) could not be exported; see the error for each in the JSON output.")
+    }
+
+    /// Previews, which fall short only when none was written.
+    public static func thumbnails(_ results: [PhotoResult]) -> PhotoReport {
+        var failures: [PhotoFailure] = []
+        for result in results {
+            guard let failure = result.failure else { return PhotoReport(results: results, failureMessage: nil) }
+            if !failures.contains(failure) { failures.append(failure) }
+        }
+        let reason = failures.count == 1 ? failures[0].message : "See the JSON output for each ID's reason."
+        return PhotoReport(results: results, failureMessage: "No preview was written. \(reason)")
+    }
+
+    /// `[{id, path} | {id, error, message}]`, one per requested ID.
+    public func json() throws -> String { try PhotoResult.json(results) }
+
+    /// The failure to exit with when the command fell short, or nil when it did not.
+    public var failure: PhotosFailure? { failureMessage.map(PhotosFailure.partial) }
+}
