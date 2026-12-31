@@ -155,6 +155,24 @@ private func visibleShare(_ placement: PhotoPlacement, under photos: [PhotoPlace
     return CGFloat(shown) / CGFloat(n * n)
 }
 
+/// The side of the largest square of bare paper on the canvas, which no photo nor the title card
+/// covers, measured on a lattice of points `step` apart: an independent oracle, not the score's measure.
+private func largestBareSquare(in layout: CollageLayout, canvas: CGSize, step: CGFloat) -> CGFloat {
+    let (columns, rows) = (Int(canvas.width / step), Int(canvas.height / step))
+    var (largest, below) = (0, Array(repeating: 0, count: columns))
+    for j in 0..<rows {
+        var row = Array(repeating: 0, count: columns)
+        for i in 0..<columns {
+            let point = CGPoint(x: (CGFloat(i) + 0.5) * step, y: (CGFloat(j) + 0.5) * step)
+            guard !layout.titleCard.contains(point), !layout.photos.contains(where: { inside(point, $0) }) else { continue }
+            row[i] = 1 + (i > 0 ? min(row[i - 1], below[i], below[i - 1]) : 0)
+            largest = max(largest, row[i])
+        }
+        below = row
+    }
+    return CGFloat(largest) * step
+}
+
 /// The box round a face (unit coordinates of the upright photo) as drawn on the canvas, turned with
 /// its placement: the whole face, even where the crop leaves part of it out.
 private func faceBox(_ face: CGRect, in placement: PhotoPlacement) -> CGRect {
@@ -671,6 +689,23 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
                 #expect(straight.isEmpty,
                         "straight runs of \(straight.map(\.count)), count \(count), featured \(featured), seed \(seed), \(corner)")
             }
+        }
+    }
+
+    @Test(arguments: canvases, 9...20)
+    func everyDraftCoversThePageWithNoLargeBarePatch(canvas: CGSize, count: Int) {
+        // Three featured photos shaped like phone photos, as most collages have: whichever way the
+        // seed wraps the ring, the cluster and the ring together leave no part of the page bare that is
+        // wider than a third of its short edge. That is more than the thickest band (a quarter of the
+        // short edge) and its gaps, so a patch that size is a missing stretch of ring or cluster, not
+        // paper between them, and a page with one leans away from it.
+        let shortEdge = min(canvas.width, canvas.height)
+        let input = (0..<count).map { LayoutPhoto(aspectRatio: $0 % 4 == 3 ? 4.0 / 3 : 0.75, featured: $0 < 3) }
+        let corner = TitleCorner.allCases[(count + Int(canvas.height) / 1200) % 4]
+        for seed in 1...3 {
+            let layout = Collage.layout(input, canvas: canvas, titleCorner: corner, seed: seed)
+            let bare = largestBareSquare(in: layout, canvas: canvas, step: shortEdge / 120)
+            #expect(bare <= shortEdge / 3, "bare square \(bare / shortEdge) of the short edge, count \(count), seed \(seed), \(corner)")
         }
     }
 

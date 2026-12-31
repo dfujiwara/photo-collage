@@ -17,6 +17,11 @@ extension Collage {
         /// The least share of every photo's area, featured photos and prints alike, that the photos and
         /// title card above it leave visible.
         public static let visibleShare: CGFloat = 0.6
+        /// The share of the first featured photo's side that each of two others tucked at its two corners
+        /// takes: a little over half, so they meet over each other in the middle. Shared that way, three
+        /// featured photos leave two half corners of their box bare, on one side, where an L leaves a
+        /// whole corner, which the prints beside it cannot fill.
+        public static let sharedSideSpan: CGFloat = 0.55
         /// How many candidate layouts each seed tries, keeping the best-scoring one.
         public static let candidates = 4
         /// How much each part of a candidate's `LayoutScore` weighs: its empty paper and how far off
