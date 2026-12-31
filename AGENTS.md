@@ -13,3 +13,7 @@ Default vocabulary: needs-triage, needs-info, ready-for-agent, ready-for-human, 
 ### Domain docs
 
 Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+
+### Architecture
+
+How the tools, hand-off files and cross-cutting rules fit together: `docs/ARCHITECTURE.md`. Read it before changing a tool's boundary or a file passed between steps.

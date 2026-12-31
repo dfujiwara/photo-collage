@@ -18,11 +18,7 @@ You ──▶ agent (skill) ──▶ scripts/photos ──▶ PhotoKit ──�
         scripts/compose-reel    ──▶ reel.mp4 + manifest
 ```
 
-| Tool | What it does |
-|---|---|
-| `photos` | A thin PhotoKit command line wrapped in a small Mac app (`Photo Collage.app`), so macOS can grant it Photos access. It searches, lists albums, writes previews, exports originals or clips and fingerprints the library. Every command prints JSON. |
-| `compose-collage` | Renders a collage from a layout plan: first cheap drafts from the previews, then the final 300 dpi collage drawn exactly like the chosen draft. It reads only the files you give it. |
-| `compose-reel` | Picks each clip's segment, fits the clips to the canvas, and renders a draft (a storyboard plus a preview MP4) and then the final reel. It reads only the files you give it. |
+The three tools, the files they pass between steps and the rules that hold everywhere are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 The agent workflows are in [`.agents/skills/photo-collage/SKILL.md`](.agents/skills/photo-collage/SKILL.md) and [`.agents/skills/photo-reel/SKILL.md`](.agents/skills/photo-reel/SKILL.md). They are symlinked into `.claude/skills/` for Claude Code.
 
