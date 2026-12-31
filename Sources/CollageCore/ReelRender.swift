@@ -384,8 +384,8 @@ final class ReelInstruction: NSObject, AVVideoCompositionInstructionProtocol, @u
     }
 }
 
-/// Draws each frame of the reel with Core Image: the clip fitted to the canvas, then any overlay, as
-/// SDR Rec. 709.
+/// Draws each frame of the reel with Core Image: the clip fitted to the canvas, then any overlay, then,
+/// over the last clip's final second, the fade to black, as SDR Rec. 709.
 ///
 /// HDR (HLG and PQ) clips reach it unconverted, in the formats their decoders give, and are tone-mapped
 /// to SDR as each frame is read: Core Image puts their reference white at SDR white, and from macOS 15

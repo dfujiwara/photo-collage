@@ -36,7 +36,9 @@ public enum ReelInvocation {
         the year when the dates cross one, in this Mac's language.
 
         The final run renders the clips an edit file names, in its order, into one reel: hard cuts at
-        30 fps, as an SDR H.264 MP4, with each clip's own sound fading in and out at every cut. It scores
+        30 fps, as an SDR H.264 MP4, with each clip's own sound fading in and out at every cut. The reel
+        fades to black over its last clip's final second, or final third if that clip is under 3 s,
+        lettering and all; the fade adds no time. A draft's preview MP4 fades the same way. It scores
         nothing: it plays the edit file's segments as written, at its canvas and quality, so it takes no
         --canvas or --quality; to change them, set them in the plan and draft again. Writes a manifest
         beside it, named after the whole output file: reel.mp4 gets reel.mp4.manifest.json, recording
