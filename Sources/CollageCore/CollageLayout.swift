@@ -169,7 +169,7 @@ extension Collage {
         // canvas and off the title card.
         let tilts = featured.map { _ in featuredTilt(random: &random) }
         var placements = photos.indices.map { placement($0, frame: .zero, rotation: 0) }
-        let arrangements = featuredCluster.arrangements(in: ring.room, gap: gap, firstCorner: ring.tuckCorner)
+        let arrangements = featuredCluster.arrangements(in: ring.room, gap: gap, firstCorner: ring.tuckCorner, open: ring.open)
         for centred in arrangements {
             // The arrangement moved from the middle of its room to the seed's spot in the cluster area.
             let box = centred.reduce(CGRect.null) { $0.union($1) }
@@ -357,8 +357,8 @@ extension Collage {
 /// Arrangements of the featured photos in the cluster area, the preferred first. Each frame has its
 /// photo's shape, stretched along one axis by at most `maxStretch` to fill the area, and less when that
 /// would crop out a face. The photos tuck slightly over each other's corners: the second beside the
-/// first, and the third at the first's other corner on the same side, beyond the second, or at another
-/// side of the first. The
+/// first, and the third at the first's other corner on the same side (the two of them sharing that
+/// side, tucked over each other where they meet), beyond the second, or at another side of the first. The
 /// arrangement that fills the area best is tried at each of its corners, then with smaller tucks, and
 /// last with the photos a gap apart, which is always usable.
 private struct FeaturedCluster {
@@ -375,6 +375,8 @@ private struct FeaturedCluster {
     private struct Tuck {
         let photo: Int, to: Int
         let horizontal: Bool, after: Bool, high: Bool
+        /// The share of the shorter side across the axis that the two share, at full tuck size.
+        var span = tuckSpan
     }
 
     private let photos: [LayoutPhoto]
@@ -397,7 +399,7 @@ private struct FeaturedCluster {
         taller = zip(photos, safe).map { $0.aspectRatio / $1.lowerBound }.min() ?? 1
     }
 
-    func arrangements(in area: CGRect, gap: CGFloat, firstCorner: Int) -> [[CGRect]] {
+    func arrangements(in area: CGRect, gap: CGFloat, firstCorner: Int, open: CGVector) -> [[CGRect]] {
         guard !photos.isEmpty else { return [[]] }
         func fitted(_ tucks: [Tuck], overlap: (CGFloat) -> CGFloat,
                     span: CGFloat = Self.tuckSpan) -> (frames: [CGRect], scale: CGFloat) {
@@ -405,10 +407,24 @@ private struct FeaturedCluster {
         }
         let ranked = families(in: area)
         guard let best = ranked.first else { return [fitted([], overlap: { _ in 0 }).frames] }
-        // Each shape's corners, best shape first, from `firstCorner` on. Smaller tucks reach half as far
-        // and cover half as much of the side.
+        // How far a shape's photos, filling the area, weigh toward the ring's open sides: in shares of the
+        // area, rounded, so a draft and the full-size collage order the corners the same.
+        func towardOpen(_ tucks: [Tuck]) -> CGFloat {
+            let frames = fitted(tucks, overlap: { Self.tuckDepth * $0 }).frames
+            let total = frames.reduce(0) { $0 + $1.width * $1.height }
+            let x = frames.reduce(0) { $0 + $1.width * $1.height * ($1.midX - area.midX) } / total / area.width
+            let y = frames.reduce(0) { $0 + $1.width * $1.height * ($1.midY - area.midY) } / total / area.height
+            return ((x * open.dx + y * open.dy) * 100).rounded()
+        }
+        // Each shape's corners, best shape first, those weighing least toward the open sides first, and
+        // from `firstCorner` on. A shape leaves part of its box bare, on the side it weighs least: so the
+        // bare part faces the open sides, where the band ends on either side reach into it, and the
+        // photos' weight lies against the bands, balancing the prints on the far side. Smaller tucks reach
+        // half as far and cover half as much of the side.
         let tucked = ranked.flatMap { family -> [[CGRect]] in
             let start = firstCorner % family.count
+            let weights = family.map(towardOpen)
+            let family = family.indices.sorted { (weights[$0], $0) < (weights[$1], $1) }.map { family[$0] }
             let corners = Array(family[start...] + family[..<start])
             return [1, 0.5].flatMap { size in
                 corners.map { fitted($0, overlap: { size * Self.tuckDepth * $0 }, span: size * Self.tuckSpan).frames }
@@ -460,7 +476,10 @@ private struct FeaturedCluster {
         }
         func valid(_ tucks: [Tuck]) -> Bool {
             let rects = build(tucks, sizes: sizes, overlap: { tuckDepth * $0 })
-            let meant = Set(tucks.map { [min($0.photo, $0.to), max($0.photo, $0.to)] })
+            var meant = Set(tucks.map { [min($0.photo, $0.to), max($0.photo, $0.to)] })
+            // Two photos at the two corners of one side tuck over each other where they meet.
+            for a in tucks { for b in tucks where a.photo < b.photo && a.to == b.to && a.horizontal == b.horizontal
+                && a.after == b.after { meant.insert([a.photo, b.photo]) } }
             for i in rects.indices { for j in rects.indices where i < j && !meant.contains([i, j]) {
                 if rects[i].intersects(rects[j]) { return false }
             } }
@@ -475,9 +494,13 @@ private struct FeaturedCluster {
             return [{ h, after, high in [Tuck(photo: 1, to: 0, horizontal: h, after: after, high: high)] }]
         }
         return [
-            // Both others at the first's two corners on one side.
-            { h, after, high in [Tuck(photo: 1, to: 0, horizontal: h, after: after, high: high),
-                                 Tuck(photo: 2, to: 0, horizontal: h, after: after, high: !high)] },
+            // Both others at the first's two corners on one side, sharing it: each takes a little more
+            // than half, so they tuck over each other in the middle. At the full tuck span they would
+            // overlap by most of a side, and the shape would never be used.
+            { h, after, high in
+                let span = Collage.Tuning.sharedSideSpan
+                return [Tuck(photo: 1, to: 0, horizontal: h, after: after, high: high, span: span),
+                        Tuck(photo: 2, to: 0, horizontal: h, after: after, high: !high, span: span)] },
             // A zigzag: the third beyond the second, at its other corner.
             { h, after, high in [Tuck(photo: 1, to: 0, horizontal: h, after: after, high: high),
                                  Tuck(photo: 2, to: 1, horizontal: h, after: after, high: !high)] },
@@ -500,7 +523,7 @@ private struct FeaturedCluster {
             let (length, across) = tuck.horizontal ? (size.width, size.height) : (size.height, size.width)
             let into = overlap(min(baseLength, length))
             let along = tuck.after ? baseStart + baseLength - into : baseStart - length + into
-            let span = span * min(acrossLength, across)
+            let span = span / tuckSpan * tuck.span * min(acrossLength, across)
             let side = tuck.high ? acrossStart + acrossLength - span : acrossStart - across + span
             rects[tuck.photo] = tuck.horizontal
                 ? CGRect(x: along, y: side, width: length, height: across)
@@ -790,6 +813,8 @@ private struct Ring {
     /// How many times the seeds have been through the list of wraps before this one: seeds sharing a
     /// wrap differ in it, and so in which prints reach deep and the corner the featured photos tuck at.
     let round: Int
+    /// Toward the sides the ring leaves open, one unit across for each: (1, 0) with only the right open.
+    let open: CGVector
     /// Whether the first print reaches deep, and so every other one from it; otherwise from the second.
     var deepFirst: Bool { round.isMultiple(of: 2) }
     /// Which of a featured shape's corners is tried first: every round but the first two moves it on,
@@ -846,6 +871,9 @@ private struct Ring {
     /// `random`.
     init(_ structure: Structure, random: inout SeededRandom) {
         (cluster, room, spot, round) = (structure.cluster, structure.room, structure.spot, structure.round)
+        let unwrapped = Side.allCases.filter { structure.bands[$0] == nil }
+        open = CGVector(dx: unwrapped.reduce(0) { $0 + ($1 == .right ? 1 : $1 == .left ? -1 : 0) },
+                        dy: unwrapped.reduce(0) { $0 + ($1 == .top ? 1 : $1 == .bottom ? -1 : 0) })
         let nudge = CGVector(dx: random.unit(), dy: random.unit())
         titleCard = Self.titleCard(structure.cardSize, in: structure.bands[structure.cardSide]!, side: structure.cardSide,
                                    corner: structure.corners, gap: structure.gap, nudge: nudge)
