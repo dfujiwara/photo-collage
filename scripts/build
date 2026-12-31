@@ -2,9 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-swift build --product photos
-swift build --product compose-collage
-swift build --product compose-reel
+swift build
 bin_dir=$(swift build --show-bin-path)
 # compose-collage and compose-reel read only files they are given, so they run directly rather than
 # inside the app.
