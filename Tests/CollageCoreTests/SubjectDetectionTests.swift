@@ -14,9 +14,11 @@ import Testing
 
     @Test func whenVisionFindsNothingTheCropIsCentred() async throws {
         // A plain grey 400x200 image: no faces and nothing that stands out.
-        let context = try #require(CGContext(data: nil, width: 400, height: 200, bitsPerComponent: 8, bytesPerRow: 0,
-                                             space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                             bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        let context = try #require(
+            CGContext(
+                data: nil, width: 400, height: 200, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
         context.setFillColor(red: 0.5, green: 0.5, blue: 0.5, alpha: 1)
         context.fill(CGRect(x: 0, y: 0, width: 400, height: 200))
         let image = try #require(context.makeImage())
@@ -25,15 +27,18 @@ import Testing
 
         #expect(boxes.faces.isEmpty)
         let crop = Collage.fillCrop(aspectRatio: 2, frame: CGSize(width: 300, height: 300), subject: boxes.subject)
-        #expect(abs(crop.minX - 0.25) < 1e-6 && crop.minY == 0 && abs(crop.width - 0.5) < 1e-6 && crop.height == 1,
-                "crop \(crop) for subject \(String(describing: boxes.subject))")
+        #expect(
+            abs(crop.minX - 0.25) < 1e-6 && crop.minY == 0 && abs(crop.width - 0.5) < 1e-6 && crop.height == 1,
+            "crop \(crop) for subject \(String(describing: boxes.subject))")
     }
 
     @Test func theAnimalRequestRunsOnASyntheticImageAndReturnsUnitBoxes() async throws {
         // A pale image with a dark blob: no cat or dog, so no animal box, but the request must run.
-        let context = try #require(CGContext(data: nil, width: 512, height: 384, bitsPerComponent: 8, bytesPerRow: 0,
-                                             space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                             bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        let context = try #require(
+            CGContext(
+                data: nil, width: 512, height: 384, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
         context.setFillColor(red: 0.9, green: 0.85, blue: 0.8, alpha: 1)
         context.fill(CGRect(x: 0, y: 0, width: 512, height: 384))
         context.setFillColor(red: 0.3, green: 0.2, blue: 0.1, alpha: 1)

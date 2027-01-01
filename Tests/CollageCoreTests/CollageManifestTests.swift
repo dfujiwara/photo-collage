@@ -12,18 +12,22 @@ private func fixture() throws -> String {
 
 @Suite struct CollageManifestTests {
     @Test func writingAndReadingBackReproducesThePlan() throws {
-        let plan = LayoutPlan(title: "Paint, Pumpkins & Christmas", subtitle: "2026", canvas: .portrait,
-                              printSize: .size18x12,
-                              order: ["9F2C1E4A-0000-4000-8000-000000000001/L0/001", "MISSING",
-                                      "9F2C1E4A-0000-4000-8000-000000000003/L0/001"],
-                              featured: ["9F2C1E4A-0000-4000-8000-000000000003/L0/001"], titleCorner: .bottomRight)
+        let plan = LayoutPlan(
+            title: "Paint, Pumpkins & Christmas", subtitle: "2026", canvas: .portrait,
+            printSize: .size18x12,
+            order: [
+                "9F2C1E4A-0000-4000-8000-000000000001/L0/001", "MISSING",
+                "9F2C1E4A-0000-4000-8000-000000000003/L0/001",
+            ],
+            featured: ["9F2C1E4A-0000-4000-8000-000000000003/L0/001"], titleCorner: .bottomRight)
         let photos = [
             CollagePhoto(file: "/tmp/exports/IMG_0001.HEIC", photoID: "9F2C1E4A-0000-4000-8000-000000000001/L0/001"),
             CollagePhoto(file: "/tmp/exports/IMG_0003.jpg", photoID: "9F2C1E4A-0000-4000-8000-000000000003/L0/001"),
         ]
-        let render = try Collage.render([CollagePhoto(file: try fixture(), photoID: "A")],
-                                        plan: LayoutPlan(title: "T", order: ["A"], featured: ["A"], titleCorner: .topLeft),
-                                        detectSubjects: noSubjects)
+        let render = try Collage.render(
+            [CollagePhoto(file: try fixture(), photoID: "A")],
+            plan: LayoutPlan(title: "T", order: ["A"], featured: ["A"], titleCorner: .topLeft),
+            detectSubjects: noSubjects)
         var layout = render.layout
         layout.photos[0].id = photos[0].photoID
         layout.photos.append(layout.photos[0])
@@ -51,10 +55,13 @@ private func fixture() throws -> String {
     @Test func anUnwritableManifestSaysHowToFixIt() throws {
         let plan = LayoutPlan(title: "T", order: ["A"], featured: ["A"], titleCorner: .topLeft)
         let file = URL(fileURLWithPath: "/nonexistent-\(UUID().uuidString)/collage.jpg.manifest.json")
-        let layout = try Collage.render([CollagePhoto(file: try fixture(), photoID: "A")], plan: plan,
-                                        detectSubjects: noSubjects).layout
-        #expect(message { try CollageManifest(photos: [], plan: plan, layout: layout).write(to: file) }
-            == "Could not write \(file.path). Check that its folder exists and is writable.")
+        let layout = try Collage.render(
+            [CollagePhoto(file: try fixture(), photoID: "A")], plan: plan,
+            detectSubjects: noSubjects
+        ).layout
+        #expect(
+            message { try CollageManifest(photos: [], plan: plan, layout: layout).write(to: file) }
+                == "Could not write \(file.path). Check that its folder exists and is writable.")
     }
 
     @Test(arguments: [
@@ -69,7 +76,8 @@ private func fixture() throws -> String {
             .appendingPathComponent("manifest-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: file) }
         try Data(json.utf8).write(to: file)
-        #expect(message { _ = try CollageManifest.read(from: file) }
-            == "\(file.path) is not a collage manifest.")
+        #expect(
+            message { _ = try CollageManifest.read(from: file) }
+                == "\(file.path) is not a collage manifest.")
     }
 }

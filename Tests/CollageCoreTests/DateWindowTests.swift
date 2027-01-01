@@ -5,7 +5,10 @@ import Testing
 func date(_ iso: String) -> Date { ISO8601DateFormatter().date(from: iso)! }
 
 func message(of body: () throws -> Void) -> String? {
-    do { try body(); return nil } catch { return error.localizedDescription }
+    do {
+        try body()
+        return nil
+    } catch { return error.localizedDescription }
 }
 
 @Suite struct DateWindowTests {
@@ -32,14 +35,17 @@ func message(of body: () throws -> Void) -> String? {
 
     @Test(arguments: ["2026-02-30", "2026-13-01", "2026-8-15", "15-08-2026", "2026-08-15T00:00", "", "yesterday"])
     func rejectsInvalidDates(bad: String) {
-        #expect(message { _ = try DateWindow(from: bad, through: "2026-12-31", timeZone: utc) }
-            == "Use a valid YYYY-MM-DD date for --from.")
-        #expect(message { _ = try DateWindow(from: "2026-01-01", through: bad, timeZone: utc) }
-            == "Use a valid YYYY-MM-DD date for --to.")
+        #expect(
+            message { _ = try DateWindow(from: bad, through: "2026-12-31", timeZone: utc) }
+                == "Use a valid YYYY-MM-DD date for --from.")
+        #expect(
+            message { _ = try DateWindow(from: "2026-01-01", through: bad, timeZone: utc) }
+                == "Use a valid YYYY-MM-DD date for --to.")
     }
 
     @Test func rejectsReversedRange() {
-        #expect(message { _ = try DateWindow(from: "2026-08-16", through: "2026-08-15", timeZone: utc) }
-            == "The end date must not precede the start date.")
+        #expect(
+            message { _ = try DateWindow(from: "2026-08-16", through: "2026-08-15", timeZone: utc) }
+                == "The end date must not precede the start date.")
     }
 }

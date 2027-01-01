@@ -6,10 +6,13 @@ private func photo(_ id: String, _ iso: String, favorite: Bool = false) -> Candi
     Candidate(id: id, date: date(iso), favorite: favorite, width: 4032, height: 3024)
 }
 
-private func clip(_ id: String, _ iso: String, _ kind: MediaKind, seconds: Double = 3,
-                  favorite: Bool = false) -> Candidate {
-    Candidate(id: id, date: date(iso), favorite: favorite, width: 1920, height: 1080, kind: kind,
-              length: ClipLength(seconds: seconds))
+private func clip(
+    _ id: String, _ iso: String, _ kind: MediaKind, seconds: Double = 3,
+    favorite: Bool = false
+) -> Candidate {
+    Candidate(
+        id: id, date: date(iso), favorite: favorite, width: 1920, height: 1080, kind: kind,
+        length: ClipLength(seconds: seconds))
 }
 
 @Suite struct SearchTests {
@@ -66,13 +69,15 @@ private func clip(_ id: String, _ iso: String, _ kind: MediaKind, seconds: Doubl
     @Test func screenRecordingsAreLeftOutOfVideos() {
         let items = [
             clip("movie", "2026-04-11T12:00:00Z", .video, seconds: 12.5),
-            Candidate(id: "screen", date: date("2026-04-12T12:00:00Z"), width: 1170, height: 2532,
-                      kind: .video, length: ClipLength(seconds: 40), screenRecording: true),
+            Candidate(
+                id: "screen", date: date("2026-04-12T12:00:00Z"), width: 1170, height: 2532,
+                kind: .video, length: ClipLength(seconds: 40), screenRecording: true),
             clip("motion", "2026-04-13T12:00:00Z", .live),
         ]
         #expect(SearchRequest(window: april, media: [.video]).results(items).map(\.id) == ["movie"])
-        #expect(SearchRequest(window: april, limit: 10, media: [.video, .live]).results(items).map(\.id)
-            == ["movie", "motion"])
+        #expect(
+            SearchRequest(window: april, limit: 10, media: [.video, .live]).results(items).map(\.id)
+                == ["movie", "motion"])
     }
 
     @Test func aLivePhotoCanBeListedAsBothItsStillAndItsMotion() {
@@ -98,8 +103,9 @@ private func clip(_ id: String, _ iso: String, _ kind: MediaKind, seconds: Doubl
         let tokyo = TimeZone(identifier: "Asia/Tokyo")!
         // 16:00 UTC on Aug 14 is already Aug 15 in Tokyo.
         let photos = [photo("ABC-123", "2026-08-14T16:00:00Z", favorite: true)]
-        #expect(try SearchRequest.json(photos, timeZone: tokyo)
-            == #"[{"date":"2026-08-15","favorite":true,"height":3024,"id":"ABC-123","width":4032}]"#)
+        #expect(
+            try SearchRequest.json(photos, timeZone: tokyo)
+                == #"[{"date":"2026-08-15","favorite":true,"height":3024,"id":"ABC-123","width":4032}]"#)
     }
 
     @Test func clipsCarryTheirKindAndDurationAndPhotosTheirKind() throws {
@@ -108,27 +114,30 @@ private func clip(_ id: String, _ iso: String, _ kind: MediaKind, seconds: Doubl
             clip("movie", "2026-04-11T12:00:00Z", .video, seconds: 12.5),
             clip("motion", "2026-04-12T12:00:00Z", .live, seconds: 2.8),
         ]
-        #expect(try SearchRequest.json(items, media: [.photo, .video, .live], timeZone: utc) == """
-            [{"date":"2026-04-10","favorite":false,"height":3024,"id":"still","kind":"photo","width":4032},\
-            {"date":"2026-04-11","duration":12.5,"favorite":false,"height":1080,"id":"movie","kind":"video",\
-            "width":1920},\
-            {"date":"2026-04-12","duration":2.8,"durationEstimated":false,"favorite":false,"height":1080,\
-            "id":"motion","kind":"live","width":1920}]
-            """)
+        #expect(
+            try SearchRequest.json(items, media: [.photo, .video, .live], timeZone: utc) == """
+                [{"date":"2026-04-10","favorite":false,"height":3024,"id":"still","kind":"photo","width":4032},\
+                {"date":"2026-04-11","duration":12.5,"favorite":false,"height":1080,"id":"movie","kind":"video",\
+                "width":1920},\
+                {"date":"2026-04-12","duration":2.8,"durationEstimated":false,"favorite":false,"height":1080,\
+                "id":"motion","kind":"live","width":1920}]
+                """)
     }
 
     @Test func aLiveClipFlagsItsDurationAsEstimatedAndAVideoGainsNoFlag() throws {
         let items = [
             clip("movie", "2026-04-11T12:00:00Z", .video, seconds: 12.5),
-            Candidate(id: "motion", date: date("2026-04-12T12:00:00Z"), width: 1440, height: 1920, kind: .live,
-                      length: ClipLength(seconds: 3, estimated: true)),
+            Candidate(
+                id: "motion", date: date("2026-04-12T12:00:00Z"), width: 1440, height: 1920, kind: .live,
+                length: ClipLength(seconds: 3, estimated: true)),
         ]
-        #expect(try SearchRequest.json(items, media: [.video, .live], timeZone: utc) == """
-            [{"date":"2026-04-11","duration":12.5,"favorite":false,"height":1080,"id":"movie","kind":"video",\
-            "width":1920},\
-            {"date":"2026-04-12","duration":3,"durationEstimated":true,"favorite":false,"height":1920,"id":"motion",\
-            "kind":"live","width":1440}]
-            """)
+        #expect(
+            try SearchRequest.json(items, media: [.video, .live], timeZone: utc) == """
+                [{"date":"2026-04-11","duration":12.5,"favorite":false,"height":1080,"id":"movie","kind":"video",\
+                "width":1920},\
+                {"date":"2026-04-12","duration":3,"durationEstimated":true,"favorite":false,"height":1920,"id":"motion",\
+                "kind":"live","width":1440}]
+                """)
     }
 
     @Test func searchAlwaysGivesALiveClipTheEstimatedLengthWhateverPhotoKitReports() {
@@ -143,8 +152,9 @@ private func clip(_ id: String, _ iso: String, _ kind: MediaKind, seconds: Doubl
 
     @Test func askingForPhotosByNamePrintsTheSameAsTheDefault() throws {
         let items = [photo("ABC-123", "2026-04-10T12:00:00Z")]
-        #expect(try SearchRequest.json(items, media: [.photo], timeZone: utc)
-            == SearchRequest.json(items, timeZone: utc))
+        #expect(
+            try SearchRequest.json(items, media: [.photo], timeZone: utc)
+                == SearchRequest.json(items, timeZone: utc))
     }
 
     @Test func noMatchesIsAnEmptyArray() throws {

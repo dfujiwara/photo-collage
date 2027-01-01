@@ -17,7 +17,8 @@ public struct ReelPlan: Equatable, Sendable {
 
     public var ids: [String] { clips.map(\.id) }
 
-    static let shape = #"{"title": "...", "subtitle": "...", "canvas": "portrait", "quality": 1080, "#
+    static let shape =
+        #"{"title": "...", "subtitle": "...", "canvas": "portrait", "quality": 1080, "#
         + #""clips": [{"id": "ID1"}, {"id": "ID2", "start": 1.0, "end": 4.0}, ...]}"#
 
     /// Parses and checks a plan. Every problem is a `UsageError` saying what to fix.
@@ -25,8 +26,9 @@ public struct ReelPlan: Equatable, Sendable {
         let document = try ReelDocument(json: data, kind: .plan) { entry, id -> ReelCaptureDate? in
             guard let text = entry.date else { return nil }
             guard let date = ReelCaptureDate(iso: text) else {
-                throw UsageError("Clip \(id) in the plan has the date \"\(text)\", which is not ISO 8601. Copy it "
-                                 + "from photos search, such as 2026-12-24 or 2026-12-24T09:30:00-08:00.")
+                throw UsageError(
+                    "Clip \(id) in the plan has the date \"\(text)\", which is not ISO 8601. Copy it "
+                        + "from photos search, such as 2026-12-24 or 2026-12-24T09:30:00-08:00.")
             }
             return date
         }
@@ -129,8 +131,10 @@ public struct ReelDraftRequest: Sendable {
                 notUsed.append(.tooShort(clip.id, length: length))
                 continue
             }
-            candidates.append(.init(id: clip.id, length: length, fixed: nil,
-                                    scores: await scoreSegments(file, length)))
+            candidates.append(
+                .init(
+                    id: clip.id, length: length, fixed: nil,
+                    scores: await scoreSegments(file, length)))
         }
         let choice = ReelSegmentChoice.choose(candidates, target: duration)
         notUsed += choice.notUsed
@@ -151,9 +155,10 @@ public struct ReelDraftRequest: Sendable {
         var labelsChanged: Bool
         repeat {
             do {
-                outcome = try await ReelRender.render(ReelEdit(settings: plan.settings, clips: played)
-                                                        .reelClips(files: files),
-                                                      to: output, size: previewMP4Size, detectSubjects: detectSubjects)
+                outcome = try await ReelRender.render(
+                    ReelEdit(settings: plan.settings, clips: played)
+                        .reelClips(files: files),
+                    to: output, size: previewMP4Size, detectSubjects: detectSubjects)
             } catch ReelError.noClipsUsable(_, let dropped) {
                 throw ReelError.noClipsUsable(.plan, inPlanOrder(notUsed + dropped))
             }
@@ -172,13 +177,15 @@ public struct ReelDraftRequest: Sendable {
         let lastRow = outcome.used.count - 1
         let rows = zip(zip(outcome.used, outcome.placed), record.clips).enumerated().map { index, row in
             let ((clip, placed), recorded) = row
-            return ReelStoryboard.Row(start: clip.segment.start, end: clip.segment.end, placed: placed,
-                                      label: recorded.label, endFade: index == lastRow ? outcome.endFade : nil)
+            return ReelStoryboard.Row(
+                start: clip.segment.start, end: clip.segment.end, placed: placed,
+                label: recorded.label, endFade: index == lastRow ? outcome.endFade : nil)
         }
         try await ReelStoryboard.write(from: output, rows: rows, frameSize: previewMP4Size, to: storyboard)
         let total = record.clips.reduce(0) { $0 + $1.duration }
-        return ReelDraftResult(edit: edit, storyboard: storyboard, previewMP4: output, duration: total,
-                               target: duration, used: record.clips.count, notUsed: inPlanOrder(notUsed))
+        return ReelDraftResult(
+            edit: edit, storyboard: storyboard, previewMP4: output, duration: total,
+            target: duration, used: record.clips.count, notUsed: inPlanOrder(notUsed))
     }
 
     /// Clips left out, reported in the plan's order.
@@ -189,7 +196,8 @@ public struct ReelDraftRequest: Sendable {
     private static func length(of file: URL) async -> Double? {
         let asset = AVURLAsset(url: file)
         guard (try? await asset.loadTracks(withMediaType: .video).first) != nil,
-              let length = try? await asset.load(.duration), length.seconds > 0 else { return nil }
+            let length = try? await asset.load(.duration), length.seconds > 0
+        else { return nil }
         return length.seconds
     }
 }
@@ -227,37 +235,47 @@ public struct ReelDraftResult: Equatable {
             let used: Int
             let notUsed: [ReelClipFailure]
 
-            enum CodingKeys: CodingKey { case status, edit, storyboard, previewMP4, duration, target, shortfall, used, notUsed }
+            enum CodingKeys: CodingKey {
+                case status, edit, storyboard, previewMP4, duration, target, shortfall, used, notUsed
+            }
         }
-        return try JSONOutput.string(Result(edit: edit.path, storyboard: storyboard.path, previewMP4: previewMP4.path,
-                                            duration: duration.toMilliseconds,
-                                            target: target, shortfall: shortfall, used: used, notUsed: notUsed))
+        return try JSONOutput.string(
+            Result(
+                edit: edit.path, storyboard: storyboard.path, previewMP4: previewMP4.path,
+                duration: duration.toMilliseconds,
+                target: target, shortfall: shortfall, used: used, notUsed: notUsed))
     }
 
     /// The failure to exit with when clips were left out, or nil when every clip was used.
     public var failure: PhotosFailure? {
         guard !notUsed.isEmpty else { return nil }
-        return .partial("\(notUsed.count) of \(used + notUsed.count) clips were left out of the draft; "
-                        + "see notUsed in the JSON output.")
+        return .partial(
+            "\(notUsed.count) of \(used + notUsed.count) clips were left out of the draft; "
+                + "see notUsed in the JSON output.")
     }
 }
 
 extension ReelClipFailure {
     static func tooShort(_ id: String, length: Double) -> ReelClipFailure {
-        ReelClipFailure(id: id, reason: "too_short",
-                        message: String(format: "The clip is only %.2f s long; a reel needs at least %.0f s of it. "
-                                        + "Choose another clip.", length, ReelSegmentChoice.shortestClip))
+        ReelClipFailure(
+            id: id, reason: "too_short",
+            message: String(
+                format: "The clip is only %.2f s long; a reel needs at least %.0f s of it. "
+                    + "Choose another clip.", length, ReelSegmentChoice.shortestClip))
     }
 
     static func noRoom(_ id: String, target: Double) -> ReelClipFailure {
-        ReelClipFailure(id: id, reason: "no_room",
-                        message: String(format: "A %g s reel has no room for the clip at %g s or more a clip, and it "
-                                        + "scored lower than the clips kept. Leave it out, or draft a longer reel.",
-                                        target, ReelSegmentChoice.shortestShare))
+        ReelClipFailure(
+            id: id, reason: "no_room",
+            message: String(
+                format: "A %g s reel has no room for the clip at %g s or more a clip, and it "
+                    + "scored lower than the clips kept. Leave it out, or draft a longer reel.",
+                target, ReelSegmentChoice.shortestShare))
     }
 
     static func noUsableSegment(_ id: String) -> ReelClipFailure {
-        ReelClipFailure(id: id, reason: "no_usable_segment",
-                        message: "No part of the clip is sharp and steady enough to use. Choose another clip.")
+        ReelClipFailure(
+            id: id, reason: "no_usable_segment",
+            message: "No part of the clip is sharp and steady enough to use. Choose another clip.")
     }
 }

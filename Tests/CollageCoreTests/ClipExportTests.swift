@@ -30,10 +30,14 @@ private func exportClips(_ line: String, in directory: String = "/Users/me/work"
         ("export-clips --ids V --quality 720 --output out", "--quality must be one of: 1080, 2160."),
         ("export-clips --ids V --quality 4k --output out", "--quality must be one of: 1080, 2160."),
         ("export-clips --ids V --quality --output out", "Give a value after --quality."),
-        ("export-clips --ids V --output out --size 512",
-         "Unknown option --size for photos export-clips. Run photos --help for usage."),
-        ("export --ids V --quality 1080 --output out",
-         "Unknown option --quality for photos export. Run photos --help for usage."),
+        (
+            "export-clips --ids V --output out --size 512",
+            "Unknown option --size for photos export-clips. Run photos --help for usage."
+        ),
+        (
+            "export --ids V --quality 1080 --output out",
+            "Unknown option --quality for photos export. Run photos --help for usage."
+        ),
     ])
     func rejectsInvalidArguments(line: String, expected: String) {
         #expect(throws: UsageError(expected)) { _ = try exportClips(line) }
@@ -61,26 +65,30 @@ private func exportClips(_ line: String, in directory: String = "/Users/me/work"
     }
 
     @Test func reportMapsEveryClipToAFileOrAReasonInRequestOrder() throws {
-        let report = PhotoReport.export([
-            PhotoResult(id: "V/L0/001", outcome: .saved(URL(fileURLWithPath: "/tmp/clips/IMG_0002.mov"))),
-            PhotoResult(id: "P/L0/001", outcome: .failed(.notAClip)),
-            PhotoResult(id: "L/L0/001", outcome: .failed(.timedOut(.clip))),
-        ], items: "clips")
-        #expect(try report.json() == """
-            [{"id":"V/L0/001","path":"/tmp/clips/IMG_0002.mov"},\
-            {"error":"not_a_clip","id":"P/L0/001","message":"This item is a still photo with no motion to export. \
-            Use a video or Live Photo ID printed by photos search --media video,live."},\
-            {"error":"timed_out","id":"L/L0/001","message":"The download from iCloud made no progress for 60 seconds, \
-            so it was stopped. Check the network and iCloud Photos, then try again or choose another photo."}]
-            """)
+        let report = PhotoReport.export(
+            [
+                PhotoResult(id: "V/L0/001", outcome: .saved(URL(fileURLWithPath: "/tmp/clips/IMG_0002.mov"))),
+                PhotoResult(id: "P/L0/001", outcome: .failed(.notAClip)),
+                PhotoResult(id: "L/L0/001", outcome: .failed(.timedOut(.clip))),
+            ], items: "clips")
+        #expect(
+            try report.json() == """
+                [{"id":"V/L0/001","path":"/tmp/clips/IMG_0002.mov"},\
+                {"error":"not_a_clip","id":"P/L0/001","message":"This item is a still photo with no motion to export. \
+                Use a video or Live Photo ID printed by photos search --media video,live."},\
+                {"error":"timed_out","id":"L/L0/001","message":"The download from iCloud made no progress for 60 seconds, \
+                so it was stopped. Check the network and iCloud Photos, then try again or choose another photo."}]
+                """)
     }
 
     @Test func someClipsFailingExitsWithFourAndCountsClips() {
         let ok = PhotoResult(id: "V", outcome: .saved(URL(fileURLWithPath: "/tmp/V.mov")))
         let bad = PhotoResult(id: "P", outcome: .failed(.notAClip))
         #expect(PhotoReport.export([ok, ok], items: "clips").failure == nil)
-        #expect(PhotoReport.export([ok, bad, bad], items: "clips").failure == PhotosFailure(
-            "2 of 3 clips could not be exported; see the error for each in the JSON output.", exitCode: 4))
+        #expect(
+            PhotoReport.export([ok, bad, bad], items: "clips").failure
+                == PhotosFailure(
+                    "2 of 3 clips could not be exported; see the error for each in the JSON output.", exitCode: 4))
     }
 
     @Test func usageDocumentsClipExport() {

@@ -16,7 +16,8 @@ public struct DateWindow {
 
         func parse(_ value: String, field: String) throws -> Date {
             guard value.utf8.count == 10, let date = formatter.date(from: value),
-                  formatter.string(from: date) == value else {
+                formatter.string(from: date) == value
+            else {
                 throw UsageError("Use a valid YYYY-MM-DD date for \(field).")
             }
             return date
@@ -66,9 +67,11 @@ public struct Candidate {
     /// A video recorded from a device's screen, never wanted in a reel, so search leaves it out.
     public let screenRecording: Bool
 
-    public init(id: String, date: Date, favorite: Bool = false, width: Int = 0, height: Int = 0,
-                kind: MediaKind = .photo, length: ClipLength? = nil,
-                screenRecording: Bool = false) {
+    public init(
+        id: String, date: Date, favorite: Bool = false, width: Int = 0, height: Int = 0,
+        kind: MediaKind = .photo, length: ClipLength? = nil,
+        screenRecording: Bool = false
+    ) {
         self.id = id
         self.date = date
         self.favorite = favorite
@@ -143,8 +146,10 @@ public struct SearchRequest {
     /// Which kinds of item to list: still photos, clips, or both.
     public let media: Set<MediaKind>
 
-    public init(window: DateWindow, favoritesOnly: Bool = false, limit: Int? = nil, album: String? = nil,
-                media: Set<MediaKind> = [.photo]) {
+    public init(
+        window: DateWindow, favoritesOnly: Bool = false, limit: Int? = nil, album: String? = nil,
+        media: Set<MediaKind> = [.photo]
+    ) {
         self.window = window
         self.favoritesOnly = favoritesOnly
         self.limit = limit
@@ -156,7 +161,8 @@ public struct SearchRequest {
     /// the photos in `album`, when set.
     public func results(_ candidates: [Candidate], albumMembers: Set<String>? = nil) -> [Candidate] {
         let matches = candidates.filter {
-            media.contains($0.kind) && !$0.screenRecording && window.contains($0.date) && (!favoritesOnly || $0.favorite)
+            media.contains($0.kind) && !$0.screenRecording && window.contains($0.date)
+                && (!favoritesOnly || $0.favorite)
                 && albumMembers?.contains($0.id) != false
         }
         guard let limit else { return matches.sorted(by: Candidate.byDate) }
@@ -167,8 +173,10 @@ public struct SearchRequest {
     /// with `date` as YYYY-MM-DD in the given (local) calendar. When `media` is anything but photos
     /// alone, every result also has `kind`, each clip its `duration` in seconds, and each live clip
     /// `durationEstimated`.
-    public static func json(_ results: [Candidate], media: Set<MediaKind> = [.photo],
-                            timeZone: TimeZone = .current) throws -> String {
+    public static func json(
+        _ results: [Candidate], media: Set<MediaKind> = [.photo],
+        timeZone: TimeZone = .current
+    ) throws -> String {
         struct Result: Encodable {
             let id: String
             let date: String
@@ -186,18 +194,23 @@ public struct SearchRequest {
         formatter.dateFormat = "yyyy-MM-dd"
         // Photos alone print exactly as before --media existed, which the collage skill relies on.
         let showKind = media != [.photo]
-        return try JSONOutput.string(results.map {
-            Result(id: $0.id, date: formatter.string(from: $0.date), width: $0.width, height: $0.height,
-                   favorite: $0.favorite, kind: showKind ? $0.kind : nil,
-                   duration: showKind ? $0.length?.seconds : nil,
-                   durationEstimated: showKind ? $0.length?.estimatedFlag(for: $0.kind) : nil)
-        })
+        return try JSONOutput.string(
+            results.map {
+                Result(
+                    id: $0.id, date: formatter.string(from: $0.date), width: $0.width, height: $0.height,
+                    favorite: $0.favorite, kind: showKind ? $0.kind : nil,
+                    duration: showKind ? $0.length?.seconds : nil,
+                    durationEstimated: showKind ? $0.length?.estimatedFlag(for: $0.kind) : nil)
+            })
     }
 
     init(_ tokens: [String], timeZone: TimeZone) throws {
-        let options = try Options(tokens, command: "search", flags: ["--favorites"],
-                                  values: ["--from", "--to", "--year", "--limit", "--album", "--media"])
-        let from = options.values["--from"], to = options.values["--to"], year = options.values["--year"]
+        let options = try Options(
+            tokens, command: "search", flags: ["--favorites"],
+            values: ["--from", "--to", "--year", "--limit", "--album", "--media"])
+        let from = options.values["--from"]
+        let to = options.values["--to"]
+        let year = options.values["--year"]
         let window: DateWindow
         switch (year, from, to) {
         case (let year?, nil, nil):
@@ -218,15 +231,17 @@ public struct SearchRequest {
         }
         var media: Set<MediaKind> = [.photo]
         if let list = options.values["--media"] {
-            media = try Set(list.split(separator: ",", omittingEmptySubsequences: false).map { name in
-                guard let kind = MediaKind(rawValue: String(name)) else {
-                    throw UsageError("Use photo, video or live, separated by commas, for --media.")
-                }
-                return kind
-            })
+            media = try Set(
+                list.split(separator: ",", omittingEmptySubsequences: false).map { name in
+                    guard let kind = MediaKind(rawValue: String(name)) else {
+                        throw UsageError("Use photo, video or live, separated by commas, for --media.")
+                    }
+                    return kind
+                })
         }
-        self.init(window: window, favoritesOnly: options.flags.contains("--favorites"), limit: limit,
-                  album: options.values["--album"], media: media)
+        self.init(
+            window: window, favoritesOnly: options.flags.contains("--favorites"), limit: limit,
+            album: options.values["--album"], media: media)
     }
 }
 

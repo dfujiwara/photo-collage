@@ -24,9 +24,10 @@ public enum TitleLines {
             let widths = lines.map(measure)
             guard widths.allSatisfy({ $0 <= width }) else { continue }
             let mean = widths.reduce(0, +) / Double(widths.count)
-            let cost = Cost(insidePhrase: ends.dropLast().filter { !isBetweenPhrases(words, after: $0) }.count,
-                            lines: lines.count,
-                            unevenness: widths.reduce(0) { $0 + ($1 - mean) * ($1 - mean) })
+            let cost = Cost(
+                insidePhrase: ends.dropLast().filter { !isBetweenPhrases(words, after: $0) }.count,
+                lines: lines.count,
+                unevenness: widths.reduce(0) { $0 + ($1 - mean) * ($1 - mean) })
             if best.map({ cost < $0.cost }) ?? true { best = (cost, lines) }
         }
         return best?.lines
@@ -56,7 +57,8 @@ public enum TitleLines {
     /// Whether a break after `words[index - 1]` falls between phrases: after punctuation, or before
     /// "&", "and" or a dash.
     private static func isBetweenPhrases(_ words: [String], after index: Int) -> Bool {
-        let before = words[index - 1], next = words[index]
+        let before = words[index - 1]
+        let next = words[index]
         if let last = before.last, last.isPunctuation, !"'’\"”".contains(last) { return true }
         return ["&", "and", "–", "—", "-"].contains(next.lowercased())
     }

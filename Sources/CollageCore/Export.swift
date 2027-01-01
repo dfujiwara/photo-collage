@@ -49,7 +49,8 @@ public enum ExportNaming {
     private static func numbered(_ base: String, isTaken: (String) -> Bool) -> String {
         if !isTaken(base) { return base }
         let name = base as NSString
-        let stem = name.deletingPathExtension, ext = name.pathExtension
+        let stem = name.deletingPathExtension
+        let ext = name.pathExtension
         var number = 2
         while true {
             let candidate = ext.isEmpty ? "\(stem)-\(number)" : "\(stem)-\(number).\(ext)"

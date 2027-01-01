@@ -46,7 +46,8 @@ public enum PhotoFailure: Equatable, Sendable {
     public var message: String {
         switch self {
         case .notFound:
-            return "No photo has this ID, or Photo Collage has only limited access to it. Use an ID printed by photos search."
+            return
+                "No photo has this ID, or Photo Collage has only limited access to it. Use an ID printed by photos search."
         case .notAPhoto: return "This item is not a photo. Use an ID printed by photos search."
         case .notAClip:
             return "This item is a still photo with no motion to export. "
@@ -90,12 +91,14 @@ public struct PhotoResult: Equatable, Sendable {
             let error: String?
             let message: String?
         }
-        return try JSONOutput.string(results.map { result in
-            switch result.outcome {
-            case .saved(let url): Entry(id: result.id, path: url.path, error: nil, message: nil)
-            case .failed(let failure): Entry(id: result.id, path: nil, error: failure.code, message: failure.message)
-            }
-        })
+        return try JSONOutput.string(
+            results.map { result in
+                switch result.outcome {
+                case .saved(let url): Entry(id: result.id, path: url.path, error: nil, message: nil)
+                case .failed(let failure):
+                    Entry(id: result.id, path: nil, error: failure.code, message: failure.message)
+                }
+            })
     }
 }
 
@@ -109,8 +112,12 @@ public struct PhotoReport {
     /// An export, which falls short when any item failed. `items` names what was exported.
     public static func export(_ results: [PhotoResult], items: String = "photos") -> PhotoReport {
         let failed = results.filter { $0.failure != nil }.count
-        return PhotoReport(results: results, failureMessage: failed == 0 ? nil
-            : "\(failed) of \(results.count) \(items) could not be exported; see the error for each in the JSON output.")
+        return PhotoReport(
+            results: results,
+            failureMessage: failed == 0
+                ? nil
+                : "\(failed) of \(results.count) \(items) could not be exported; see the error for each in the JSON output."
+        )
     }
 
     /// Previews, which fall short only when none was written.

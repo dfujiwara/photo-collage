@@ -24,8 +24,10 @@ struct Scatter {
     /// No print shrinks so far that its shorter side is less than this.
     let floor: CGFloat
 
-    init(canvas: CGRect, clearance: CGFloat, titleCard: CGRect, featured: [PhotoPlacement], overlap: CGFloat,
-         largestArea: CGFloat, border: CGFloat, floor: CGFloat) {
+    init(
+        canvas: CGRect, clearance: CGFloat, titleCard: CGRect, featured: [PhotoPlacement], overlap: CGFloat,
+        largestArea: CGFloat, border: CGFloat, floor: CGFloat
+    ) {
         (self.canvas, self.clearance, self.titleCard, self.featured) = (canvas, clearance, titleCard, featured)
         (self.overlap, self.largestArea, self.border, self.floor) = (overlap, largestArea, border, floor)
         outlines = featured.map(Collage.outline)
@@ -54,8 +56,11 @@ struct Scatter {
     private static let shrinkSteps = 10
 
     /// `alongX` says the cell's band runs left to right, so slides along it are horizontal.
-    func place(_ cell: CGRect, deep: Bool, alongX: Bool, tilt: CGFloat, neighbours: [PhotoPlacement], random: inout SeededRandom,
-               accept: (_ frame: CGRect, _ rotation: CGFloat) -> PhotoPlacement?) -> PhotoPlacement? {
+    func place(
+        _ cell: CGRect, deep: Bool, alongX: Bool, tilt: CGFloat, neighbours: [PhotoPlacement],
+        random: inout SeededRandom,
+        accept: (_ frame: CGRect, _ rotation: CGFloat) -> PhotoPlacement?
+    ) -> PhotoPlacement? {
         // Draw every random value up front, so each print uses the same number of draws.
         let growth = overlap * (0.6 + 0.4 * random.unit())
         let reaches = deep ? Self.deepReach : Self.shallowReach
@@ -68,15 +73,21 @@ struct Scatter {
         let shortSide = min(cell.width, cell.height)
         let leastScale = min(1, (floor - 2 * border) / (shortSide - 2 * border))
         let target = nearestFeatured(to: cell)
-        let along = Self.slideSteps.flatMap { k in alongX ? [CGVector(dx: -k, dy: 0), CGVector(dx: k, dy: 0)]
-            : [CGVector(dx: 0, dy: -k), CGVector(dx: 0, dy: k)] }
+        let along = Self.slideSteps.flatMap { k in
+            alongX
+                ? [CGVector(dx: -k, dy: 0), CGVector(dx: k, dy: 0)]
+                : [CGVector(dx: 0, dy: -k), CGVector(dx: 0, dy: k)]
+        }
         let across = along.map { CGVector(dx: $0.dy, dy: $0.dx) }
         let slides = [CGVector(dx: 0, dy: 0)] + along + across
         func slid(_ centre: CGPoint) -> [CGPoint] {
             slides.map { CGPoint(x: centre.x + $0.dx * cell.width, y: centre.y + $0.dy * cell.height) }
         }
-        let reaching = Self.reachSteps.map { reachingOver(cell, target, depth: depth * $0, jitter: jitter,
-                                                               further: deep ? alongX : nil) }
+        let reaching = Self.reachSteps.map {
+            reachingOver(
+                cell, target, depth: depth * $0, jitter: jitter,
+                further: deep ? alongX : nil)
+        }
         let over = reaching.map(slid).transposed()
         let anyPhoto = featured + neighbours
         // Over the cluster, tilted; then over any photo already down, tilted; then over one, straight.
@@ -94,12 +105,15 @@ struct Scatter {
                 }
                 let image = CGSize(width: (cell.width - 2 * border) * scale, height: (cell.height - 2 * border) * scale)
                 let size = CGSize(width: image.width + 2 * border, height: image.height + 2 * border)
-                let centres = targets.count == featured.count ? over
+                let centres =
+                    targets.count == featured.count
+                    ? over
                     : over + slid(CGPoint(x: cell.midX, y: cell.midY)) + tucking(cell, size: size, under: anyPhoto)
                 for centre in centres {
                     guard let frame = fit(size, around: centre, rotation: rotation),
-                          reachesOver(frame, any: targets), coversLittle(frame),
-                          let placement = accept(frame, rotation) else { continue }
+                        reachesOver(frame, any: targets), coversLittle(frame),
+                        let placement = accept(frame, rotation)
+                    else { continue }
                     return placement
                 }
             }
@@ -122,13 +136,16 @@ struct Scatter {
             let facingSide = abs(dx) * frame.height >= abs(dy) * frame.width
             // Each edge as an axis (horizontal: the left or right edge) and a direction.
             let (sx, sy): (CGFloat, CGFloat) = (dx < 0 ? -1 : 1, dy < 0 ? -1 : 1)
-            let edges: [(Bool, CGFloat)] = facingSide ? [(true, sx), (false, sy), (false, -sy)] : [(false, sy), (true, sx), (true, -sx)]
+            let edges: [(Bool, CGFloat)] =
+                facingSide ? [(true, sx), (false, sy), (false, -sy)] : [(false, sy), (true, sx), (true, -sx)]
             return edges.flatMap { horizontal, direction -> [CGPoint] in
                 if horizontal {
                     let x = frame.midX + direction * (frame.width + size.width * (1 - 2 * Self.tuckShare)) / 2
                     let ends = (frame.height + size.height) / 2 - Self.tuckShare * size.height
-                    return [min(max(centre.y, frame.midY - ends), frame.midY + ends), frame.midY - ends, frame.midY + ends]
-                        .map { CGPoint(x: x, y: $0) }
+                    return [
+                        min(max(centre.y, frame.midY - ends), frame.midY + ends), frame.midY - ends, frame.midY + ends,
+                    ]
+                    .map { CGPoint(x: x, y: $0) }
                 }
                 let y = frame.midY + direction * (frame.height + size.height * (1 - 2 * Self.tuckShare)) / 2
                 let ends = (frame.width + size.width) / 2 - Self.tuckShare * size.width
@@ -164,7 +181,9 @@ struct Scatter {
     /// The outline of the featured photo nearest the cell, which its print reaches over.
     private func nearestFeatured(to cell: CGRect) -> CGRect {
         func gap(_ r: CGRect) -> CGFloat {
-            hypot(Self.distance(cell.minX, cell.maxX, r.minX, r.maxX), Self.distance(cell.minY, cell.maxY, r.minY, r.maxY))
+            hypot(
+                Self.distance(cell.minX, cell.maxX, r.minX, r.maxX), Self.distance(cell.minY, cell.maxY, r.minY, r.maxY)
+            )
         }
         return outlines.min { gap($0) < gap($1) } ?? cell
     }
@@ -175,20 +194,25 @@ struct Scatter {
     /// band by `depth` of its mean side, from wherever its cell lies, even over the photo already in a
     /// band thinner than it, so it still reaches deeper than its shallow neighbours, whatever their
     /// sizes; `further` says whether that band runs left to right, and is nil for a shallow print.
-    private func reachingOver(_ cell: CGRect, _ cluster: CGRect, depth: CGFloat, jitter: CGVector,
-                              further alongX: Bool?) -> CGPoint {
-        func shift(_ low: CGFloat, _ high: CGFloat, _ start: CGFloat, _ end: CGFloat, _ size: CGFloat,
-                   across: Bool) -> CGFloat {
+    private func reachingOver(
+        _ cell: CGRect, _ cluster: CGRect, depth: CGFloat, jitter: CGVector,
+        further alongX: Bool?
+    ) -> CGPoint {
+        func shift(
+            _ low: CGFloat, _ high: CGFloat, _ start: CGFloat, _ end: CGFloat, _ size: CGFloat,
+            across: Bool
+        ) -> CGFloat {
             let mean = (cell.width + cell.height) / 2
             if low + high < start + end {
                 return across ? max(0, start - high) + depth * mean : max(0, start + depth * size - high)
             }
             return across ? min(0, end - low) - depth * mean : min(0, end - depth * size - low)
         }
-        return CGPoint(x: cell.midX + jitter.dx * cell.width
-                           + shift(cell.minX, cell.maxX, cluster.minX, cluster.maxX, cell.width, across: alongX == false),
-                       y: cell.midY + jitter.dy * cell.height
-                           + shift(cell.minY, cell.maxY, cluster.minY, cluster.maxY, cell.height, across: alongX == true))
+        return CGPoint(
+            x: cell.midX + jitter.dx * cell.width
+                + shift(cell.minX, cell.maxX, cluster.minX, cluster.maxX, cell.width, across: alongX == false),
+            y: cell.midY + jitter.dy * cell.height
+                + shift(cell.minY, cell.maxY, cluster.minY, cluster.maxY, cell.height, across: alongX == true))
     }
 
     /// The frame of this size and tilt nearest `centre` whose rotated outline stays inside the
@@ -198,11 +222,13 @@ struct Scatter {
         let room = canvas.insetBy(dx: clearance, dy: clearance)
         guard reach.width <= room.width, reach.height <= room.height else { return nil }
         func clamp(_ middle: CGPoint) -> CGPoint {
-            CGPoint(x: min(max(middle.x, room.minX + reach.width / 2), room.maxX - reach.width / 2),
-                    y: min(max(middle.y, room.minY + reach.height / 2), room.maxY - reach.height / 2))
+            CGPoint(
+                x: min(max(middle.x, room.minX + reach.width / 2), room.maxX - reach.width / 2),
+                y: min(max(middle.y, room.minY + reach.height / 2), room.maxY - reach.height / 2))
         }
         func outline(_ middle: CGPoint) -> CGRect {
-            CGRect(x: middle.x - reach.width / 2, y: middle.y - reach.height / 2, width: reach.width, height: reach.height)
+            CGRect(
+                x: middle.x - reach.width / 2, y: middle.y - reach.height / 2, width: reach.width, height: reach.height)
         }
         var middle = clamp(centre)
         let card = titleCard.insetBy(dx: -clearance, dy: -clearance)
@@ -217,6 +243,7 @@ struct Scatter {
             let slack = clearance / 100
             if outline(middle).intersects(card.insetBy(dx: slack, dy: slack)) { return nil }
         }
-        return CGRect(x: middle.x - size.width / 2, y: middle.y - size.height / 2, width: size.width, height: size.height)
+        return CGRect(
+            x: middle.x - size.width / 2, y: middle.y - size.height / 2, width: size.width, height: size.height)
     }
 }

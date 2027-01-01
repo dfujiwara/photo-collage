@@ -16,9 +16,10 @@ private func thumbnails(_ line: String) throws -> ThumbnailsRequest {
 
 /// A 400x200 stored JPEG whose left half is red and right half is blue, with no orientation tag.
 private func sidewaysPhoto() throws -> Data {
-    let context = CGContext(data: nil, width: 400, height: 200, bitsPerComponent: 8, bytesPerRow: 0,
-                            space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    let context = CGContext(
+        data: nil, width: 400, height: 200, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
     context.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
     context.fill(CGRect(x: 0, y: 0, width: 200, height: 200))
     context.setFillColor(red: 0, green: 0, blue: 1, alpha: 1)
@@ -29,9 +30,10 @@ private func sidewaysPhoto() throws -> Data {
 /// The (red, blue) channels of the pixel at (x, y), counted from the top left.
 private func color(of jpeg: Data, x: Int, y: Int) -> (red: UInt8, blue: UInt8) {
     let image = CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithData(jpeg as CFData, nil)!, 0, nil)!
-    let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
-                            bytesPerRow: image.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    let context = CGContext(
+        data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+        bytesPerRow: image.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
     context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
     let pixels = context.data!.assumingMemoryBound(to: UInt8.self)
     let offset = (y * image.width + x) * 4
@@ -48,14 +50,18 @@ private func pixelSize(of jpeg: Data) -> (width: Int, height: Int) {
 private func sidewaysClip() async throws -> URL {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mov")
     let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
-    let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
-        AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 400, AVVideoHeightKey: 200,
-    ])
+    let input = AVAssetWriterInput(
+        mediaType: .video,
+        outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 400, AVVideoHeightKey: 200,
+        ])
     input.transform = CGAffineTransform(rotationAngle: .pi / 2)
-    let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
-        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-        kCVPixelBufferWidthKey as String: 400, kCVPixelBufferHeightKey as String: 200,
-    ])
+    let adaptor = AVAssetWriterInputPixelBufferAdaptor(
+        assetWriterInput: input,
+        sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: 400, kCVPixelBufferHeightKey as String: 200,
+        ])
     writer.add(input)
     writer.startWriting()
     writer.startSession(atSourceTime: .zero)
@@ -64,11 +70,12 @@ private func sidewaysClip() async throws -> URL {
         var buffer: CVPixelBuffer?
         CVPixelBufferPoolCreatePixelBuffer(nil, adaptor.pixelBufferPool!, &buffer)
         CVPixelBufferLockBaseAddress(buffer!, [])
-        let context = CGContext(data: CVPixelBufferGetBaseAddress(buffer!), width: 400, height: 200,
-                                bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(buffer!),
-                                space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue
-                                    | CGBitmapInfo.byteOrder32Little.rawValue)!
+        let context = CGContext(
+            data: CVPixelBufferGetBaseAddress(buffer!), width: 400, height: 200,
+            bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(buffer!),
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue
+                | CGBitmapInfo.byteOrder32Little.rawValue)!
         if (30..<60).contains(frame) {
             context.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
             context.fill(CGRect(x: 0, y: 0, width: 200, height: 200))
@@ -96,9 +103,13 @@ private func sidewaysClip() async throws -> URL {
 
     @Test func relativeOutputIsResolvedAgainstTheCallersFolder() throws {
         let tokens = "thumbnails --ids A --output ./previews".split(separator: " ").map(String.init)
-        guard case .thumbnails(let request) = try PhotosInvocation(
-            tokens, workingDirectory: URL(fileURLWithPath: "/Users/me/work", isDirectory: true))
-        else { Issue.record("expected a thumbnails command"); return }
+        guard
+            case .thumbnails(let request) = try PhotosInvocation(
+                tokens, workingDirectory: URL(fileURLWithPath: "/Users/me/work", isDirectory: true))
+        else {
+            Issue.record("expected a thumbnails command")
+            return
+        }
         #expect(request.output.path == "/Users/me/work/previews")
     }
 
@@ -120,8 +131,10 @@ private func sidewaysClip() async throws -> URL {
         ("thumbnails --ids A --output previews --size big", "Use a whole number from 16 to 2048 for --size."),
         ("thumbnails --ids A --output previews --media video", "Use photo or live for --media."),
         ("thumbnails --ids A --output previews --media photo,live", "Use photo or live for --media."),
-        ("thumbnails --ids A --output previews --count 3",
-         "Unknown option --count for photos thumbnails. Run photos --help for usage."),
+        (
+            "thumbnails --ids A --output previews --count 3",
+            "Unknown option --count for photos thumbnails. Run photos --help for usage."
+        ),
     ])
     func rejectsInvalidArguments(line: String, expected: String) {
         #expect(message { _ = try thumbnails(line) } == expected)
@@ -145,7 +158,8 @@ private func sidewaysClip() async throws -> URL {
 
     @Test func previewFileNamesKeepThePhotoIdReadable() {
         let request = ThumbnailsRequest(ids: [], size: 512, output: URL(fileURLWithPath: "/tmp/previews"))
-        #expect(request.file(for: "6F1C2A9E-0B4D-4E8A-9C3B-1D2E3F405162/L0/001").path
+        #expect(
+            request.file(for: "6F1C2A9E-0B4D-4E8A-9C3B-1D2E3F405162/L0/001").path
                 == "/tmp/previews/6F1C2A9E-0B4D-4E8A-9C3B-1D2E3F405162%2FL0%2F001.jpg")
     }
 
@@ -165,28 +179,35 @@ private func sidewaysClip() async throws -> URL {
             PhotoResult(id: "cloud", outcome: .failed(.unavailable())),
             PhotoResult(id: "slow", outcome: .failed(.timedOut(.preview))),
         ])
-        #expect(try report.json() == """
-            [{"id":"B/L0/001","path":"/tmp/previews/B%2FL0%2F001.jpg"},\
-            {"error":"not_found","id":"gone","message":"No photo has this ID, or Photo Collage has only limited \
-            access to it. Use an ID printed by photos search."},\
-            {"error":"unavailable","id":"cloud","message":"The photo could not be loaded. Check iCloud Photos and \
-            the network connection, then try again."},\
-            {"error":"timed_out","id":"slow","message":"The download from iCloud made no progress for 30 seconds, \
-            so it was stopped. Check the network and iCloud Photos, then try again or choose another photo."}]
-            """)
+        #expect(
+            try report.json() == """
+                [{"id":"B/L0/001","path":"/tmp/previews/B%2FL0%2F001.jpg"},\
+                {"error":"not_found","id":"gone","message":"No photo has this ID, or Photo Collage has only limited \
+                access to it. Use an ID printed by photos search."},\
+                {"error":"unavailable","id":"cloud","message":"The photo could not be loaded. Check iCloud Photos and \
+                the network connection, then try again."},\
+                {"error":"timed_out","id":"slow","message":"The download from iCloud made no progress for 30 seconds, \
+                so it was stopped. Check the network and iCloud Photos, then try again or choose another photo."}]
+                """)
         #expect(report.failureMessage == nil)
     }
 
     @Test func nothingWrittenIsAFailureWithAnActionableMessage() {
-        let unknown = PhotoReport.thumbnails([PhotoResult(id: "x", outcome: .failed(.notFound)),
-                                       PhotoResult(id: "y", outcome: .failed(.notFound))])
-        #expect(unknown.failureMessage == "No preview was written. No photo has this ID, or Photo Collage has "
-            + "only limited access to it. Use an ID printed by photos search.")
+        let unknown = PhotoReport.thumbnails([
+            PhotoResult(id: "x", outcome: .failed(.notFound)),
+            PhotoResult(id: "y", outcome: .failed(.notFound)),
+        ])
+        #expect(
+            unknown.failureMessage == "No preview was written. No photo has this ID, or Photo Collage has "
+                + "only limited access to it. Use an ID printed by photos search.")
         let unwritable = PhotoReport.thumbnails([PhotoResult(id: "x", outcome: .failed(.outputFailed))])
-        #expect(unwritable.failureMessage
+        #expect(
+            unwritable.failureMessage
                 == "No preview was written. Could not write to the --output folder. Check that it is writable.")
-        let mixed = PhotoReport.thumbnails([PhotoResult(id: "x", outcome: .failed(.notFound)),
-                                     PhotoResult(id: "y", outcome: .failed(.unavailable()))])
+        let mixed = PhotoReport.thumbnails([
+            PhotoResult(id: "x", outcome: .failed(.notFound)),
+            PhotoResult(id: "y", outcome: .failed(.unavailable())),
+        ])
         #expect(mixed.failureMessage == "No preview was written. See the JSON output for each ID's reason.")
     }
 

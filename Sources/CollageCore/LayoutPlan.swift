@@ -14,9 +14,11 @@ public struct LayoutPlan: Codable, Equatable, Sendable {
     public var featured: [String]
     public var titleCorner: TitleCorner
 
-    public init(title: String, subtitle: String = "", canvas: CollageCanvas = .landscape,
-                printSize: PrintSize = .size12x8, order: [String], featured: [String],
-                titleCorner: TitleCorner) {
+    public init(
+        title: String, subtitle: String = "", canvas: CollageCanvas = .landscape,
+        printSize: PrintSize = .size12x8, order: [String], featured: [String],
+        titleCorner: TitleCorner
+    ) {
         self.title = title
         self.subtitle = subtitle
         self.canvas = canvas
@@ -41,20 +43,26 @@ public struct LayoutPlan: Codable, Equatable, Sendable {
             let titleCorner: String?
         }
         guard let fields = try? JSONDecoder().decode(Fields.self, from: data) else {
-            throw UsageError("The plan must be a JSON object: {title, subtitle, canvas, printSize, order, featured, "
-                             + "titleCorner}, with order and featured as arrays of Photos IDs.")
+            throw UsageError(
+                "The plan must be a JSON object: {title, subtitle, canvas, printSize, order, featured, "
+                    + "titleCorner}, with order and featured as arrays of Photos IDs.")
         }
         guard let title = fields.title else { throw UsageError("The plan needs a title.") }
-        guard let order = fields.order else { throw UsageError("The plan needs an order: the photo IDs in reading order.") }
-        guard let featured = fields.featured else { throw UsageError("The plan needs featured: 1 to 3 IDs from its order.") }
+        guard let order = fields.order else {
+            throw UsageError("The plan needs an order: the photo IDs in reading order.")
+        }
+        guard let featured = fields.featured else {
+            throw UsageError("The plan needs featured: 1 to 3 IDs from its order.")
+        }
         guard let corner = fields.titleCorner else {
             throw UsageError("The plan needs a titleCorner: \(TitleCorner.names).")
         }
-        self.init(title: title, subtitle: fields.subtitle ?? "",
-                  canvas: try CollageCanvas.parse(fields.canvas, default: .landscape, for: "canvas"),
-                  printSize: try PrintSize.parse(fields.printSize, default: .size12x8, for: "printSize"),
-                  order: order, featured: featured,
-                  titleCorner: try TitleCorner.parse(corner, default: .topLeft, for: "titleCorner"))
+        self.init(
+            title: title, subtitle: fields.subtitle ?? "",
+            canvas: try CollageCanvas.parse(fields.canvas, default: .landscape, for: "canvas"),
+            printSize: try PrintSize.parse(fields.printSize, default: .size12x8, for: "printSize"),
+            order: order, featured: featured,
+            titleCorner: try TitleCorner.parse(corner, default: .topLeft, for: "titleCorner"))
         try validate()
     }
 
@@ -62,7 +70,8 @@ public struct LayoutPlan: Codable, Equatable, Sendable {
     public func validate() throws {
         guard !order.isEmpty else { throw UsageError("The plan's order must list at least one photo ID.") }
         guard order.count <= Collage.maxPhotos else {
-            throw UsageError("The plan's order lists \(order.count) photos; a collage holds at most \(Collage.maxPhotos).")
+            throw UsageError(
+                "The plan's order lists \(order.count) photos; a collage holds at most \(Collage.maxPhotos).")
         }
         var seen: Set<String> = []
         for id in order where !seen.insert(id).inserted {
@@ -71,7 +80,9 @@ public struct LayoutPlan: Codable, Equatable, Sendable {
         guard (1...Collage.maxFeatured).contains(featured.count) else {
             throw UsageError("The plan must feature 1 to \(Collage.maxFeatured) photos; it features \(featured.count).")
         }
-        guard Set(featured).count == featured.count else { throw UsageError("The plan features a photo more than once.") }
+        guard Set(featured).count == featured.count else {
+            throw UsageError("The plan features a photo more than once.")
+        }
         for id in featured where !seen.contains(id) {
             throw UsageError("Featured photo \(id) is not in the plan's order.")
         }

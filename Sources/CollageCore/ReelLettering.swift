@@ -21,7 +21,9 @@ public struct LetteringFade: Equatable, Sendable {
     /// The lettering's opacity, 0 to 1, `time` seconds into a segment `length` seconds long.
     func opacity(at time: Double, length: Double) -> Double {
         let scale = min(1, max(0, length) / fadeEnd)
-        let shown = fadeIn * scale, start = fadeStart * scale, end = fadeEnd * scale
+        let shown = fadeIn * scale
+        let start = fadeStart * scale
+        let end = fadeEnd * scale
         guard end > start, shown > 0 else { return 0 }
         return min(1, max(0, min(time / shown, (end - time) / (end - start))))
     }
@@ -71,9 +73,14 @@ final class LetteringImages: @unchecked Sendable {
         { frame, time, length in
             let opacity = fade.opacity(at: time, length: length)
             guard opacity > 0, let image = self.image(for: frame.extent.size) else { return frame }
-            let faded = opacity >= 1 ? image : image.applyingFilter("CIColorMatrix", parameters: [
-                "inputAVector": CIVector(x: 0, y: 0, z: 0, w: CGFloat(opacity)),
-            ])
+            let faded =
+                opacity >= 1
+                ? image
+                : image.applyingFilter(
+                    "CIColorMatrix",
+                    parameters: [
+                        "inputAVector": CIVector(x: 0, y: 0, z: 0, w: CGFloat(opacity))
+                    ])
             return faded.composited(over: frame)
         }
     }
@@ -81,9 +88,11 @@ final class LetteringImages: @unchecked Sendable {
     private func render(on canvas: CGSize) -> CIImage? {
         let (width, height) = (Int(canvas.width), Int(canvas.height))
         guard width > 0, height > 0,
-              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            let context = CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
         draw(canvas, context)
         return context.makeImage().map { CIImage(cgImage: $0) }
     }
@@ -127,8 +136,9 @@ public enum ReelTitle {
     static func box(in canvas: CGSize) -> CGRect {
         let short = min(canvas.width, canvas.height)
         let size = CGSize(width: canvas.width * 0.84, height: short * 0.24)
-        return CGRect(x: (canvas.width - size.width) / 2, y: canvas.height * 0.22 - size.height / 2,
-                      width: size.width, height: size.height)
+        return CGRect(
+            x: (canvas.width - size.width) / 2, y: canvas.height * 0.22 - size.height / 2,
+            width: size.width, height: size.height)
     }
 
     /// The band behind the lettering: the full width of the frame, from `bandReach` lettering boxes
@@ -148,24 +158,37 @@ public enum ReelTitle {
 
 extension ReelTitle {
     fileprivate static func drawBand(on canvas: CGSize, context: CGContext) {
-        let box = box(in: canvas), band = band(in: canvas)
+        let box = box(in: canvas)
+        let band = band(in: canvas)
         let span = band.top - band.bottom
         guard span > 0 else { return }
         // Eased in and out (smoothstep) between clear at the band's ends and full shade at the box's,
         // so neither end of the ramp shows as a line.
-        let below = (box.minY - band.bottom) / span, above = (band.top - box.maxY) / span
+        let below = (box.minY - band.bottom) / span
+        let above = (band.top - box.maxY) / span
         let steps = 12
-        var locations: [CGFloat] = [], colors: [CGColor] = []
+        var locations: [CGFloat] = []
+        var colors: [CGColor] = []
         func stop(_ location: CGFloat, _ share: CGFloat) {
             locations.append(location)
             colors.append(CGColor(gray: 0, alpha: bandStrength * share * share * (3 - 2 * share)))
         }
-        for step in 0...steps { let t = CGFloat(step) / CGFloat(steps); stop(below * t, t) }
-        for step in 0...steps { let t = CGFloat(step) / CGFloat(steps); stop(1 - above + above * t, 1 - t) }
-        guard let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
-                                        colors: colors as CFArray, locations: locations) else { return }
-        context.drawLinearGradient(gradient, start: CGPoint(x: 0, y: band.bottom), end: CGPoint(x: 0, y: band.top),
-                                   options: [])
+        for step in 0...steps {
+            let t = CGFloat(step) / CGFloat(steps)
+            stop(below * t, t)
+        }
+        for step in 0...steps {
+            let t = CGFloat(step) / CGFloat(steps)
+            stop(1 - above + above * t, 1 - t)
+        }
+        guard
+            let gradient = CGGradient(
+                colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
+                colors: colors as CFArray, locations: locations)
+        else { return }
+        context.drawLinearGradient(
+            gradient, start: CGPoint(x: 0, y: band.bottom), end: CGPoint(x: 0, y: band.top),
+            options: [])
     }
 }
 
@@ -200,10 +223,12 @@ public enum ReelDateLabel {
     private static func draw(_ label: String, on canvas: CGSize, context: CGContext) {
         let short = min(canvas.width, canvas.height)
         // The title's subtitle's font and ink.
-        let text = NSAttributedString(string: label, attributes: [
-            .init(kCTFontAttributeName as String): TitleLettering.sans(size: short * size),
-            .init(kCTForegroundColorAttributeName as String): ReelTitle.subtitleInk.cgColor,
-        ])
+        let text = NSAttributedString(
+            string: label,
+            attributes: [
+                .init(kCTFontAttributeName as String): TitleLettering.sans(size: short * size),
+                .init(kCTForegroundColorAttributeName as String): ReelTitle.subtitleInk.cgColor,
+            ])
         let line = CTLineCreateWithAttributedString(text)
         var descent: CGFloat = 0
         CTLineGetTypographicBounds(line, nil, &descent, nil)

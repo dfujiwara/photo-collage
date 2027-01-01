@@ -81,11 +81,16 @@ public enum PhotosInvocation {
     public static let versionText = "photos \(PhotoCollage.version)"
 
     /// Relative paths are resolved against `workingDirectory`.
-    public init(_ tokens: [String], timeZone: TimeZone = .current,
-                workingDirectory: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)) throws {
+    public init(
+        _ tokens: [String], timeZone: TimeZone = .current,
+        workingDirectory: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+    ) throws {
         guard let command = tokens.first else { throw UsageError("Run photos --help for usage.") }
         let options = Array(tokens.dropFirst())
-        if options == ["--help"] { self = .help; return }
+        if options == ["--help"] {
+            self = .help
+            return
+        }
         switch command {
         case "--help" where options.isEmpty, "help" where options.isEmpty:
             self = .help
@@ -143,7 +148,9 @@ struct Options {
 
     private static func resolve(_ path: String, in workingDirectory: URL, isDirectory: Bool) -> URL {
         let expanded = NSString(string: path).expandingTildeInPath
-        let url = expanded.hasPrefix("/") ? URL(fileURLWithPath: expanded, isDirectory: isDirectory)
+        let url =
+            expanded.hasPrefix("/")
+            ? URL(fileURLWithPath: expanded, isDirectory: isDirectory)
             : workingDirectory.appendingPathComponent(expanded, isDirectory: isDirectory)
         return url.standardizedFileURL
     }
@@ -154,7 +161,8 @@ struct Options {
         guard let list = values["--ids"] else { throw UsageError(missing) }
         var ids: [String] = []
         for id in list.split(separator: ",", omittingEmptySubsequences: false)
-            .map({ $0.trimmingCharacters(in: .whitespaces) }) {
+            .map({ $0.trimmingCharacters(in: .whitespaces) })
+        {
             guard !id.isEmpty else { throw UsageError("Separate photo IDs in --ids with single commas.") }
             if !ids.contains(id) { ids.append(id) }
         }
@@ -167,8 +175,10 @@ struct Options {
     var arguments: [String] = []
 
     /// `command` is the subcommand of `tool`, if it has subcommands; both name it in error messages.
-    init(_ tokens: [String], command: String?, tool: String = "photos", flags allowedFlags: Set<String>,
-         values allowedValues: Set<String>, acceptsArguments: Bool = false) throws {
+    init(
+        _ tokens: [String], command: String?, tool: String = "photos", flags allowedFlags: Set<String>,
+        values allowedValues: Set<String>, acceptsArguments: Bool = false
+    ) throws {
         var remaining = tokens[...]
         while let token = remaining.popFirst() {
             if acceptsArguments && !token.hasPrefix("--") {

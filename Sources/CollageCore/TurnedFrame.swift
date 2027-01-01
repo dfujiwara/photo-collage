@@ -23,8 +23,10 @@ struct TurnedFrame {
 
     /// The four corners on the canvas.
     var corners: [CGPoint] {
-        [point(-halfWidth, -halfHeight), point(halfWidth, -halfHeight),
-         point(halfWidth, halfHeight), point(-halfWidth, halfHeight)]
+        [
+            point(-halfWidth, -halfHeight), point(halfWidth, -halfHeight),
+            point(halfWidth, halfHeight), point(-halfWidth, halfHeight),
+        ]
     }
 
     /// The axis-aligned box round the turned frame.
@@ -70,8 +72,9 @@ struct TurnedFrame {
             return true
         }
         guard clip(dx * cosine + dy * sine, direction.dx * cosine + direction.dy * sine, halfWidth),
-              clip(-dx * sine + dy * cosine, -direction.dx * sine + direction.dy * cosine, halfHeight),
-              low < high else { return nil }
+            clip(-dx * sine + dy * cosine, -direction.dx * sine + direction.dy * cosine, halfHeight),
+            low < high
+        else { return nil }
         return Span(low: low, high: high)
     }
 }
@@ -140,7 +143,8 @@ struct Showing {
     /// photo's height. The others miss it, so they need no span.
     private func lines(meeting piece: TurnedFrame) -> Range<Int> {
         let (low, high) = frame.heightExtent(of: piece)
-        let height = 2 * frame.halfHeight, n = CGFloat(Self.lines)
+        let height = 2 * frame.halfHeight
+        let n = CGFloat(Self.lines)
         // Line j lies at ((j + 0.5) / n - 0.5) * height up from the centre.
         let first = max(0, Int(((low / height + 0.5) * n - 0.5).rounded(.down)))
         let last = min(Self.lines - 1, Int(((high / height + 0.5) * n - 0.5).rounded(.up)))

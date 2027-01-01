@@ -24,7 +24,8 @@ public enum CollageError: LocalizedError, Equatable {
         case .noPhotos:
             return "None of the plan's photos has a file in the --inputs list. Give the list printed by photos export "
                 + "or photos thumbnails for the plan's IDs."
-        case .tooManyPhotos(let count): return "A collage holds at most \(Collage.maxPhotos) photos; \(count) were given."
+        case .tooManyPhotos(let count):
+            return "A collage holds at most \(Collage.maxPhotos) photos; \(count) were given."
         case .noPhotosLoaded:
             return "None of the input photos could be read as an image. Check that the files still exist and are "
                 + "HEIC or JPEG, or export the photos again."
@@ -47,8 +48,10 @@ public struct CollageManifest: Codable, Equatable, Sendable {
     public var layout: RecordedLayout
     public var format: CollageFormat
 
-    public init(photos: [CollagePhoto], plan: LayoutPlan, seed: Int = Collage.defaultSeed, layout: RecordedLayout,
-                format: CollageFormat = .jpeg) {
+    public init(
+        photos: [CollagePhoto], plan: LayoutPlan, seed: Int = Collage.defaultSeed, layout: RecordedLayout,
+        format: CollageFormat = .jpeg
+    ) {
         self.photos = photos
         self.plan = plan
         self.seed = seed
@@ -64,8 +67,9 @@ public struct CollageManifest: Codable, Equatable, Sendable {
     /// collage manifests any more.
     public static func read(from file: URL) throws -> CollageManifest {
         guard let manifest = try? JSONDecoder().decode(CollageManifest.self, from: Data(contentsOf: file)),
-              manifest.version == currentVersion, !manifest.photos.isEmpty,
-              manifest.layout.ids == manifest.photos.map(\.photoID) else {
+            manifest.version == currentVersion, !manifest.photos.isEmpty,
+            manifest.layout.ids == manifest.photos.map(\.photoID)
+        else {
             throw CollageError.notAManifest(file.path)
         }
         return manifest

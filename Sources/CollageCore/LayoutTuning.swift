@@ -38,7 +38,8 @@ extension Collage {
         /// The featured cluster's target band for a collage of this many photos: from its target down
         /// to the lowest it may shrink to keep the prints at the floor.
         public static func clusterShare(photoCount: Int) -> ClosedRange<CGFloat> {
-            let crowding = CGFloat(min(max(photoCount - fullClusterUpTo, 0), maxPhotos - fullClusterUpTo))
+            let crowding =
+                CGFloat(min(max(photoCount - fullClusterUpTo, 0), maxPhotos - fullClusterUpTo))
                 / CGFloat(maxPhotos - fullClusterUpTo)
             let target = fullClusterShare + (crowdedClusterShare - fullClusterShare) * crowding
             return (target - clusterShareLeeway)...target

@@ -66,7 +66,10 @@ private func search(_ line: String) throws -> SearchRequest {
     }
 
     @Test(arguments: ["--help", "help", "search --help"]) func help(line: String) throws {
-        guard case .help = try photos(line) else { Issue.record("expected help for \(line)"); return }
+        guard case .help = try photos(line) else {
+            Issue.record("expected help for \(line)")
+            return
+        }
     }
 
     @Test func usageDocumentsClips() {
@@ -83,7 +86,10 @@ private func search(_ line: String) throws -> SearchRequest {
     }
 
     @Test func version() throws {
-        guard case .version = try photos("--version") else { Issue.record("expected version"); return }
+        guard case .version = try photos("--version") else {
+            Issue.record("expected version")
+            return
+        }
     }
 
     @Test func noArgumentsPointsAtHelp() {
@@ -91,7 +97,8 @@ private func search(_ line: String) throws -> SearchRequest {
     }
 
     @Test func collageIsNotACommandTheAgentPicksAndComposeCollageRenders() {
-        #expect(message { _ = try photos("collage --from 2026-04-01 --through 2026-04-30") }
-            == "Unknown command collage. Run photos --help for usage.")
+        #expect(
+            message { _ = try photos("collage --from 2026-04-01 --through 2026-04-30") }
+                == "Unknown command collage. Run photos --help for usage.")
     }
 }

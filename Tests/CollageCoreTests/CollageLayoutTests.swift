@@ -2,8 +2,10 @@ import CollageCore
 import CoreGraphics
 import Testing
 
-private let canvases: [CGSize] = [CGSize(width: 3600, height: 2400), CGSize(width: 2400, height: 3600),
-                                  CGSize(width: 2400, height: 2400)]
+private let canvases: [CGSize] = [
+    CGSize(width: 3600, height: 2400), CGSize(width: 2400, height: 3600),
+    CGSize(width: 2400, height: 2400),
+]
 
 /// `count` photos of mixed shapes, the first `featured` of them featured.
 private func photos(_ count: Int, featured: Int = 1) -> [LayoutPhoto] {
@@ -25,7 +27,8 @@ private func outline(_ placement: PhotoPlacement) -> CGRect {
     let corners = [(f.minX, f.minY), (f.maxX, f.minY), (f.minX, f.maxY), (f.maxX, f.maxY)].map { x, y in
         CGPoint(x: f.midX + (x - f.midX) * c - (y - f.midY) * s, y: f.midY + (x - f.midX) * s + (y - f.midY) * c)
     }
-    let xs = corners.map(\.x), ys = corners.map(\.y)
+    let xs = corners.map(\.x)
+    let ys = corners.map(\.y)
     return CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
 }
 
@@ -50,17 +53,19 @@ private func featuredCount(_ count: Int, _ canvas: CGSize, _ key: Int = 0) -> In
 /// Distances are shares of the canvas across that side, so a print near a corner of a tall page counts
 /// toward the band it sits in.
 private func nearestSide(_ frame: CGRect, on canvas: CGSize) -> Int {
-    let distances = [(canvas.height - frame.midY) / canvas.height, (canvas.width - frame.midX) / canvas.width,
-                     frame.midY / canvas.height, frame.midX / canvas.width]
+    let distances = [
+        (canvas.height - frame.midY) / canvas.height, (canvas.width - frame.midX) / canvas.width,
+        frame.midY / canvas.height, frame.midX / canvas.width,
+    ]
     return distances.indices.min { distances[$0] < distances[$1] }!
 }
 
 /// The union of a photo's face boxes, which its crop must hold whole.
 private func faceUnion(_ faces: [CGRect]) -> CGRect { faces.reduce(CGRect.null) { $0.union($1) } }
 
-private extension TitleCorner {
-    var isTopCorner: Bool { self == .topLeft || self == .topRight }
-    var isLeftCorner: Bool { self == .topLeft || self == .bottomLeft }
+extension TitleCorner {
+    fileprivate var isTopCorner: Bool { self == .topLeft || self == .topRight }
+    fileprivate var isLeftCorner: Bool { self == .topLeft || self == .bottomLeft }
 }
 
 /// `count` photos with faces spread over them: at the centre, an edge or a corner, depending on the
@@ -105,7 +110,9 @@ private func animalsAsFaces(_ photos: [LayoutPhoto]) -> [LayoutPhoto] {
 /// Where a point of the upright photo (unit coordinates) shows on the canvas, or nil when the crop
 /// leaves it out.
 private func shown(_ point: CGPoint, in placement: PhotoPlacement) -> CGPoint? {
-    let crop = placement.crop, image = placement.imageFrame, frame = placement.frame
+    let crop = placement.crop
+    let image = placement.imageFrame
+    let frame = placement.frame
     guard crop.contains(point) else { return nil }
     let x = image.minX + (point.x - crop.minX) / crop.width * image.width - frame.midX
     let y = image.minY + (point.y - crop.minY) / crop.height * image.height - frame.midY
@@ -143,15 +150,18 @@ private func visibleShare(_ placement: PhotoPlacement, under photos: [PhotoPlace
     // Only photos whose turned frames' boxes meet this one's can cover any of it.
     let box = outline(placement)
     let above = photos.filter { outline($0).intersects(box) }
-    let f = placement.frame, n = 40
+    let f = placement.frame
+    let n = 40
     let (c, s) = (cos(placement.rotation), sin(placement.rotation))
     var shown = 0
-    for i in 0..<n { for j in 0..<n {
-        let x = (CGFloat(i) + 0.5) / CGFloat(n) * f.width - f.width / 2
-        let y = (CGFloat(j) + 0.5) / CGFloat(n) * f.height - f.height / 2
-        let point = CGPoint(x: f.midX + x * c - y * s, y: f.midY + x * s + y * c)
-        if !card.contains(point) && !above.contains(where: { inside(point, $0) }) { shown += 1 }
-    } }
+    for i in 0..<n {
+        for j in 0..<n {
+            let x = (CGFloat(i) + 0.5) / CGFloat(n) * f.width - f.width / 2
+            let y = (CGFloat(j) + 0.5) / CGFloat(n) * f.height - f.height / 2
+            let point = CGPoint(x: f.midX + x * c - y * s, y: f.midY + x * s + y * c)
+            if !card.contains(point) && !above.contains(where: { inside(point, $0) }) { shown += 1 }
+        }
+    }
     return CGFloat(shown) / CGFloat(n * n)
 }
 
@@ -164,7 +174,9 @@ private func largestBareSquare(in layout: CollageLayout, canvas: CGSize, step: C
         var row = Array(repeating: 0, count: columns)
         for i in 0..<columns {
             let point = CGPoint(x: (CGFloat(i) + 0.5) * step, y: (CGFloat(j) + 0.5) * step)
-            guard !layout.titleCard.contains(point), !layout.photos.contains(where: { inside(point, $0) }) else { continue }
+            guard !layout.titleCard.contains(point), !layout.photos.contains(where: { inside(point, $0) }) else {
+                continue
+            }
             row[i] = 1 + (i > 0 ? min(row[i - 1], below[i], below[i - 1]) : 0)
             largest = max(largest, row[i])
         }
@@ -176,33 +188,40 @@ private func largestBareSquare(in layout: CollageLayout, canvas: CGSize, step: C
 /// The box round a face (unit coordinates of the upright photo) as drawn on the canvas, turned with
 /// its placement: the whole face, even where the crop leaves part of it out.
 private func faceBox(_ face: CGRect, in placement: PhotoPlacement) -> CGRect {
-    let crop = placement.crop, image = placement.imageFrame, frame = placement.frame
+    let crop = placement.crop
+    let image = placement.imageFrame
+    let frame = placement.frame
     let (c, s) = (cos(placement.rotation), sin(placement.rotation))
-    let corners = [(face.minX, face.minY), (face.maxX, face.minY), (face.minX, face.maxY), (face.maxX, face.maxY)].map { x, y in
+    let corners = [(face.minX, face.minY), (face.maxX, face.minY), (face.minX, face.maxY), (face.maxX, face.maxY)].map {
+        x, y in
         let px = image.minX + (x - crop.minX) / crop.width * image.width - frame.midX
         let py = image.minY + (y - crop.minY) / crop.height * image.height - frame.midY
         return CGPoint(x: frame.midX + px * c - py * s, y: frame.midY + px * s + py * c)
     }
-    let xs = corners.map(\.x), ys = corners.map(\.y)
+    let xs = corners.map(\.x)
+    let ys = corners.map(\.y)
     return CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
 }
 
 /// A print grown about its centre until its shorter side is `side`, its photo growing inside the
 /// border, which keeps its width.
 private func grown(_ print: PhotoPlacement, toShortSide side: CGFloat) -> PhotoPlacement {
-    let short = min(print.frame.width, print.frame.height), b = print.border
+    let short = min(print.frame.width, print.frame.height)
+    let b = print.border
     let k = (side - 2 * b) / (short - 2 * b)
     let image = print.imageFrame
     let size = CGSize(width: image.width * k + 2 * b, height: image.height * k + 2 * b)
     var grown = print
-    grown.frame = CGRect(x: print.frame.midX - size.width / 2, y: print.frame.midY - size.height / 2,
-                         width: size.width, height: size.height)
+    grown.frame = CGRect(
+        x: print.frame.midX - size.width / 2, y: print.frame.midY - size.height / 2,
+        width: size.width, height: size.height)
     return grown
 }
 
 /// The area of the box round the featured frames over the canvas's.
 private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize) -> CGFloat {
-    area(layout.photos.prefix(featured).reduce(CGRect.null) { $0.union($1.frame) }) / area(CGRect(origin: .zero, size: canvas))
+    area(layout.photos.prefix(featured).reduce(CGRect.null) { $0.union($1.frame) })
+        / area(CGRect(origin: .zero, size: canvas))
 }
 
 @Suite struct CollageLayoutTests {
@@ -219,7 +238,6 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
         #expect(pixels.height == height)
     }
 
-
     @Test(arguments: canvases, 1...20)
     func everyCountFromOneToTwentyFitsInsideTheCanvas(canvas: CGSize, count: Int) {
         for featured in [featuredCount(count, canvas, 3)] {
@@ -227,8 +245,9 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
                 let layout = Collage.layout(photos(count, featured: featured), canvas: canvas, titleCorner: corner)
                 let bounds = CGRect(origin: .zero, size: canvas)
                 #expect(layout.photos.count == count)
-                #expect(layout.photos.allSatisfy { bounds.contains($0.frame) && $0.frame.width > 0 && $0.frame.height > 0 },
-                        "count \(count), featured \(featured), \(corner)")
+                #expect(
+                    layout.photos.allSatisfy { bounds.contains($0.frame) && $0.frame.width > 0 && $0.frame.height > 0 },
+                    "count \(count), featured \(featured), \(corner)")
                 #expect(bounds.contains(layout.titleCard) && !layout.titleCard.isEmpty)
             }
         }
@@ -240,13 +259,15 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
         let (count, featured) = photosAndFeatured
         let bounds = CGRect(origin: .zero, size: canvas)
         for (corner, seed) in samples(count, Int(canvas.width)) + samples(count, 1) {
-            let layout = Collage.layout(photosWithFaces(count, featured: featured), canvas: canvas, titleCorner: corner,
-                                        seed: seed)
+            let layout = Collage.layout(
+                photosWithFaces(count, featured: featured), canvas: canvas, titleCorner: corner,
+                seed: seed)
             let shortEdge = min(canvas.width, canvas.height)
             for (index, placement) in layout.photos.enumerated() {
                 // Every print keeps a usable size: its short side at least 4% of the canvas's short edge.
-                #expect(min(placement.frame.width, placement.frame.height) > 0.04 * shortEdge,
-                        "photo \(index) of \(count), seed \(seed), \(corner): \(placement.frame)")
+                #expect(
+                    min(placement.frame.width, placement.frame.height) > 0.04 * shortEdge,
+                    "photo \(index) of \(count), seed \(seed), \(corner): \(placement.frame)")
                 #expect(bounds.contains(outline(placement)), "photo \(index) of \(count), seed \(seed), \(corner)")
             }
         }
@@ -257,11 +278,14 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
         let band = Collage.Tuning.clusterShare(photoCount: count)
         for featured in [featuredCount(count, canvas, 13)] {
             for (corner, seed) in samples(count, featured, Int(canvas.width)) + samples(count, featured, 5) {
-                let layout = Collage.layout(photosFacing(canvas, count, featured: featured), canvas: canvas,
-                                            titleCorner: corner, seed: seed)
+                let layout = Collage.layout(
+                    photosFacing(canvas, count, featured: featured), canvas: canvas,
+                    titleCorner: corner, seed: seed)
                 let share = clusterShare(layout, featured: count <= 3 ? count : featured, canvas: canvas)
-                #expect(share >= band.lowerBound - 0.02 && share <= band.upperBound + 0.02,
-                        "share \(share) outside \(band) on \(canvas), count \(count), featured \(featured), seed \(seed), \(corner)")
+                #expect(
+                    share >= band.lowerBound - 0.02 && share <= band.upperBound + 0.02,
+                    "share \(share) outside \(band) on \(canvas), count \(count), featured \(featured), seed \(seed), \(corner)"
+                )
             }
         }
     }
@@ -274,8 +298,9 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
         for (corner, seed) in samples(count, Int(canvas.width), 3) {
             let layout = Collage.layout(photos(count, featured: count), canvas: canvas, titleCorner: corner, seed: seed)
             let share = clusterShare(layout, featured: count, canvas: canvas)
-            #expect(share >= band.lowerBound - 0.02 && share <= band.upperBound + 0.02,
-                    "share \(share) outside \(band), count \(count), seed \(seed), \(corner)")
+            #expect(
+                share >= band.lowerBound - 0.02 && share <= band.upperBound + 0.02,
+                "share \(share) outside \(band), count \(count), seed \(seed), \(corner)")
         }
     }
 
@@ -287,20 +312,24 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
         let band = Collage.Tuning.clusterShare(photoCount: count)
         let featured = featuredCount(count, canvas, 15)
         for (corner, seed) in samples(count, featured, Int(canvas.height), 4) {
-            let layout = Collage.layout(photos(count, featured: featured), canvas: canvas, titleCorner: corner, seed: seed)
+            let layout = Collage.layout(
+                photos(count, featured: featured), canvas: canvas, titleCorner: corner, seed: seed)
             let share = clusterShare(layout, featured: featured, canvas: canvas)
-            #expect(share >= 0.6 * band.upperBound && share <= band.upperBound + 0.02,
-                    "share \(share) against \(band), count \(count), featured \(featured), seed \(seed), \(corner)")
+            #expect(
+                share >= 0.6 * band.upperBound && share <= band.upperBound + 0.02,
+                "share \(share) against \(band), count \(count), featured \(featured), seed \(seed), \(corner)")
         }
     }
 
     @Test(arguments: canvases, [4, 8, 12, 20])
     func oneFeaturedPhotoIsLargerThanEachOfThree(canvas: CGSize, count: Int) {
         for (corner, seed) in samples(count, Int(canvas.width)) + samples(count, Int(canvas.height)) {
-            let one = Collage.layout(photosFacing(canvas, count, featured: 1), canvas: canvas, titleCorner: corner,
-                                     seed: seed)
-            let three = Collage.layout(photosFacing(canvas, count, featured: 3), canvas: canvas, titleCorner: corner,
-                                       seed: seed)
+            let one = Collage.layout(
+                photosFacing(canvas, count, featured: 1), canvas: canvas, titleCorner: corner,
+                seed: seed)
+            let three = Collage.layout(
+                photosFacing(canvas, count, featured: 3), canvas: canvas, titleCorner: corner,
+                seed: seed)
             let largestOfThree = three.photos.prefix(3).map { area($0.frame) }.max()!
             #expect(area(one.photos[0].frame) > largestOfThree, "count \(count), seed \(seed), \(corner)")
         }
@@ -318,21 +347,25 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
             for (corner, seed) in samples(count, featured, Int(canvas.height), kind.count) {
                 let layout = Collage.layout(input, canvas: canvas, titleCorner: corner, seed: seed)
                 for (index, print) in layout.photos.enumerated().dropFirst(featured)
-                    where min(print.frame.width, print.frame.height) < floor - 1e-6 {
+                where min(print.frame.width, print.frame.height) < floor - 1e-6 {
                     // The one exception: a print left in its own cell, which at the floor would cover a
                     // face or an animal of a photo below it, or leave one under 60% showing.
                     let atFloor = grown(print, toShortSide: floor)
                     let below = zip(input, layout.photos).filter { $0.1.zIndex < print.zIndex }
                     let coversAFace = below.contains { photo, placement in
-                        (photo.faces + photo.animals).contains { faceBox($0, in: placement).intersects(outline(atFloor)) }
+                        (photo.faces + photo.animals).contains {
+                            faceBox($0, in: placement).intersects(outline(atFloor))
+                        }
                     }
                     let buries = below.contains { _, placement in
                         let others = layout.photos.filter { $0.zIndex > placement.zIndex && $0.zIndex < print.zIndex }
                         let share = visibleShare(placement, under: others + [atFloor], card: layout.titleCard)
                         return share < Collage.Tuning.visibleShare + 0.01
                     }
-                    #expect(coversAFace || buries,
-                            "print \(index) of \(count) is \(print.frame.size) under the floor \(floor) for nothing, \(kind), featured \(featured), seed \(seed), \(corner)")
+                    #expect(
+                        coversAFace || buries,
+                        "print \(index) of \(count) is \(print.frame.size) under the floor \(floor) for nothing, \(kind), featured \(featured), seed \(seed), \(corner)"
+                    )
                 }
             }
         }
@@ -342,8 +375,9 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
     func featuredFramesAreLargerThanEveryOtherFrame(canvas: CGSize, count: Int) {
         for featured in [featuredCount(count, canvas, 4)] {
             for (corner, seed) in samples(count, featured, Int(canvas.width)) {
-                let layout = Collage.layout(photos(count, featured: featured), canvas: canvas, titleCorner: corner,
-                                            seed: seed)
+                let layout = Collage.layout(
+                    photos(count, featured: featured), canvas: canvas, titleCorner: corner,
+                    seed: seed)
                 let smallest = layout.photos.prefix(featured).map { area($0.frame) }.min()!
                 let largest = layout.photos.dropFirst(featured).map { area($0.frame) }.max()!
                 #expect(smallest > largest, "count \(count), featured \(featured), seed \(seed), \(corner)")
@@ -355,8 +389,10 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
     func theTitleCardSitsInTheChosenCorner(canvas: CGSize, corner: TitleCorner) {
         for count in [0, 2, 5, 8, 20] {
             for (_, seed) in samples(count, Int(canvas.width)) + samples(count, Int(canvas.height)) {
-                let card = Collage.layout(photos(count, featured: min(count, 2)), canvas: canvas, titleCorner: corner,
-                                          seed: seed).titleCard
+                let card = Collage.layout(
+                    photos(count, featured: min(count, 2)), canvas: canvas, titleCorner: corner,
+                    seed: seed
+                ).titleCard
                 // Core Graphics coordinates: y grows upward, so "top" is the high-y half.
                 let top = card.midY > canvas.height / 2
                 let left = card.midX < canvas.width / 2
@@ -364,8 +400,9 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
                 let near = 0.05 * min(canvas.width, canvas.height)
                 let x = corner.isLeftCorner ? card.minX : canvas.width - card.maxX
                 let y = corner.isTopCorner ? canvas.height - card.maxY : card.minY
-                #expect(top == corner.isTopCorner && left == corner.isLeftCorner && x < near && y < near,
-                        "\(count) photos, seed \(seed)")
+                #expect(
+                    top == corner.isTopCorner && left == corner.isLeftCorner && x < near && y < near,
+                    "\(count) photos, seed \(seed)")
             }
         }
     }
@@ -373,60 +410,78 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
     @Test func withNothingFeaturedTheFirstPhotoIsFeatured() {
         let canvas = CGSize(width: 3600, height: 2400)
         let unflagged = photos(6, featured: 0)
-        #expect(Collage.layout(unflagged, canvas: canvas, titleCorner: .topLeft)
-            == Collage.layout(photos(6, featured: 1), canvas: canvas, titleCorner: .topLeft))
+        #expect(
+            Collage.layout(unflagged, canvas: canvas, titleCorner: .topLeft)
+                == Collage.layout(photos(6, featured: 1), canvas: canvas, titleCorner: .topLeft))
     }
 
     @Test func geometryScalesWithTheCanvasSoADraftMatchesTheFinal() {
-        let full = Collage.layout(photosWithFaces(12, featured: 3), canvas: CGSize(width: 3600, height: 2400),
-                                  titleCorner: .bottomRight)
-        let draft = Collage.layout(photosWithFaces(12, featured: 3), canvas: CGSize(width: 1024, height: 2400.0 * 1024 / 3600),
-                                   titleCorner: .bottomRight)
+        let full = Collage.layout(
+            photosWithFaces(12, featured: 3), canvas: CGSize(width: 3600, height: 2400),
+            titleCorner: .bottomRight)
+        let draft = Collage.layout(
+            photosWithFaces(12, featured: 3), canvas: CGSize(width: 1024, height: 2400.0 * 1024 / 3600),
+            titleCorner: .bottomRight)
         let k = 1024.0 / 3600
         func close(_ a: CGRect, _ b: CGRect, scale k: CGFloat = k) -> Bool {
             abs(a.minX - b.minX * k) < 0.01 && abs(a.minY - b.minY * k) < 0.01
                 && abs(a.width - b.width * k) < 0.01 && abs(a.height - b.height * k) < 0.01
         }
-        #expect(zip(draft.photos, full.photos).allSatisfy {
-            close($0.frame, $1.frame) && close($0.crop, $1.crop, scale: 1) && $0.zIndex == $1.zIndex
-                && abs($0.rotation - $1.rotation) < 1e-9 && abs($0.border - $1.border * k) < 0.01
-        })
+        #expect(
+            zip(draft.photos, full.photos).allSatisfy {
+                close($0.frame, $1.frame) && close($0.crop, $1.crop, scale: 1) && $0.zIndex == $1.zIndex
+                    && abs($0.rotation - $1.rotation) < 1e-9 && abs($0.border - $1.border * k) < 0.01
+            })
         #expect(close(draft.titleCard, full.titleCard))
     }
 
     @Test func aWidePhotoInASquareFrameIsCroppedToItsCentre() {
         // A 2:1 photo filling a 1:1 frame shows the middle half of its width.
-        #expect(Collage.fillCrop(aspectRatio: 2, frame: CGSize(width: 500, height: 500))
-            == CGRect(x: 0.25, y: 0, width: 0.5, height: 1))
+        #expect(
+            Collage.fillCrop(aspectRatio: 2, frame: CGSize(width: 500, height: 500))
+                == CGRect(x: 0.25, y: 0, width: 0.5, height: 1))
         // A 1:2 photo filling a 2:1 frame shows the middle quarter of its height.
-        #expect(Collage.fillCrop(aspectRatio: 0.5, frame: CGSize(width: 400, height: 200))
-            == CGRect(x: 0, y: 0.375, width: 1, height: 0.25))
+        #expect(
+            Collage.fillCrop(aspectRatio: 0.5, frame: CGSize(width: 400, height: 200))
+                == CGRect(x: 0, y: 0.375, width: 1, height: 0.25))
     }
 
     @Test func aCropIsCentredOnTheSubjectBoxAsFarAsThePhotoAllows() {
         let square = CGSize(width: 500, height: 500)
         // A 2:1 photo in a 1:1 frame shows half its width: centred on a subject whose middle is at x 0.35.
-        #expect(close(Collage.fillCrop(aspectRatio: 2, frame: square,
-                                       subject: CGRect(x: 0.3, y: 0.4, width: 0.1, height: 0.2)),
-                      CGRect(x: 0.1, y: 0, width: 0.5, height: 1)))
+        #expect(
+            close(
+                Collage.fillCrop(
+                    aspectRatio: 2, frame: square,
+                    subject: CGRect(x: 0.3, y: 0.4, width: 0.1, height: 0.2)),
+                CGRect(x: 0.1, y: 0, width: 0.5, height: 1)))
         // A subject near the right edge: the crop stops at the photo's edge.
-        #expect(close(Collage.fillCrop(aspectRatio: 2, frame: square,
-                                       subject: CGRect(x: 0.85, y: 0.1, width: 0.1, height: 0.1)),
-                      CGRect(x: 0.5, y: 0, width: 0.5, height: 1)))
+        #expect(
+            close(
+                Collage.fillCrop(
+                    aspectRatio: 2, frame: square,
+                    subject: CGRect(x: 0.85, y: 0.1, width: 0.1, height: 0.1)),
+                CGRect(x: 0.5, y: 0, width: 0.5, height: 1)))
         // A 1:2 photo in a 2:1 frame shows a quarter of its height, centred on a subject at y 0.8.
-        #expect(close(Collage.fillCrop(aspectRatio: 0.5, frame: CGSize(width: 400, height: 200),
-                                       subject: CGRect(x: 0.2, y: 0.7, width: 0.4, height: 0.2)),
-                      CGRect(x: 0, y: 0.675, width: 1, height: 0.25)))
+        #expect(
+            close(
+                Collage.fillCrop(
+                    aspectRatio: 0.5, frame: CGSize(width: 400, height: 200),
+                    subject: CGRect(x: 0.2, y: 0.7, width: 0.4, height: 0.2)),
+                CGRect(x: 0, y: 0.675, width: 1, height: 0.25)))
         // No subject: the centre.
-        #expect(Collage.fillCrop(aspectRatio: 2, frame: square, subject: nil) == CGRect(x: 0.25, y: 0, width: 0.5, height: 1))
+        #expect(
+            Collage.fillCrop(aspectRatio: 2, frame: square, subject: nil)
+                == CGRect(x: 0.25, y: 0, width: 0.5, height: 1))
     }
 
     @Test func aCropAimedAtTheSubjectStillHoldsEveryFaceWhole() {
         // A 2:1 photo in a 1:1 frame shows half its width. The subject's middle is at x 0.35, which would
         // show 0.1-0.6, but a face spans 0.55-0.7: the crop slides right just far enough to hold it.
-        let crop = Collage.fillCrop(aspectRatio: 2, frame: CGSize(width: 500, height: 500),
-                                    subject: CGRect(x: 0.3, y: 0.4, width: 0.1, height: 0.2),
-                                    protected: [CGRect(x: 0.55, y: 0.4, width: 0.15, height: 0.2)])
+        let crop = Collage.fillCrop(
+            aspectRatio: 2, frame: CGSize(width: 500, height: 500),
+            subject: CGRect(x: 0.3, y: 0.4, width: 0.1, height: 0.2),
+            protected: [CGRect(x: 0.55, y: 0.4, width: 0.15, height: 0.2)])
         #expect(close(crop, CGRect(x: 0.2, y: 0, width: 0.5, height: 1)))
     }
 
@@ -462,7 +517,9 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
         var input = photos(8, featured: 2)
         let index = featuredPhoto ? 0 : 4
         input[index].aspectRatio = 2.2
-        input[index].faces = [CGRect(x: 0.03, y: 0.4, width: 0.12, height: 0.2), CGRect(x: 0.84, y: 0.45, width: 0.12, height: 0.2)]
+        input[index].faces = [
+            CGRect(x: 0.03, y: 0.4, width: 0.12, height: 0.2), CGRect(x: 0.84, y: 0.45, width: 0.12, height: 0.2),
+        ]
         input[index].subject = faceUnion(input[index].faces)
         for (corner, seed) in samples(index, Int(canvas.width)) {
             let crop = Collage.layout(input, canvas: canvas, titleCorner: corner, seed: seed).photos[index].crop
@@ -483,8 +540,10 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
                 for (photo, placement) in zip(input, layout.photos).prefix(featured) {
                     let image = placement.imageFrame
                     let ratio = image.width / image.height / photo.aspectRatio
-                    #expect(ratio > 0.75 && ratio < 1.25,
-                            "\(photo.aspectRatio) photo in a \(image.width / image.height) frame on \(canvas), seed \(seed)")
+                    #expect(
+                        ratio > 0.75 && ratio < 1.25,
+                        "\(photo.aspectRatio) photo in a \(image.width / image.height) frame on \(canvas), seed \(seed)"
+                    )
                 }
             }
         }
@@ -496,8 +555,9 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
         let first = Collage.layout(input, canvas: canvas, titleCorner: .topLeft, seed: 7)
         #expect(Collage.layout(input, canvas: canvas, titleCorner: .topLeft, seed: 7) == first)
         for other in [1, 2, 8, 1_000_000] {
-            #expect(Collage.layout(input, canvas: canvas, titleCorner: .topLeft, seed: other).photos != first.photos,
-                    "seed \(other)")
+            #expect(
+                Collage.layout(input, canvas: canvas, titleCorner: .topLeft, seed: other).photos != first.photos,
+                "seed \(other)")
         }
     }
 
@@ -505,8 +565,9 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
     func tiltedPrintsStayOnTheCanvasAndOffTheTitleCard(canvas: CGSize, count: Int) {
         let bounds = CGRect(origin: .zero, size: canvas)
         for (corner, seed) in samples(count, Int(canvas.width)) + samples(count, Int(canvas.height)) {
-            let layout = Collage.layout(photos(count, featured: min(count, 2)), canvas: canvas,
-                                        titleCorner: corner, seed: seed)
+            let layout = Collage.layout(
+                photos(count, featured: min(count, 2)), canvas: canvas,
+                titleCorner: corner, seed: seed)
             for (index, placement) in layout.photos.enumerated() {
                 let drawn = outline(placement)
                 #expect(bounds.contains(drawn), "photo \(index) of \(count), seed \(seed), \(corner)")
@@ -526,14 +587,16 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
                 let layout = Collage.layout(input, canvas: canvas, titleCorner: corner, seed: seed)
                 let featuredFrames = layout.photos.prefix(featured).map(\.frame)
                 let prints = layout.photos.dropFirst(featured)
-                #expect(prints.allSatisfy { $0.rotation != 0 },
-                        "an untilted print among \(count), featured \(featured), seed \(seed), \(corner)")
+                #expect(
+                    prints.allSatisfy { $0.rotation != 0 },
+                    "an untilted print among \(count), featured \(featured), seed \(seed), \(corner)")
                 // Most prints still reach over a featured photo: at least 2% of the print.
                 let reaching = prints.filter { print in
                     featuredFrames.contains { area(print.frame.intersection($0)) > 0.02 * area(print.frame) }
                 }.count
-                #expect(2 * reaching >= prints.count,
-                        "\(reaching) of \(prints.count) reach over, featured \(featured), seed \(seed), \(corner)")
+                #expect(
+                    2 * reaching >= prints.count,
+                    "\(reaching) of \(prints.count) reach over, featured \(featured), seed \(seed), \(corner)")
             }
         }
     }
@@ -547,21 +610,27 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
             var allFace = photos(count, featured: featured)
             for index in 0..<featured { allFace[index].faces = [CGRect(x: 0, y: 0, width: 1, height: 1)] }
             // Animals come with faces too, at other spots of each photo.
-            let inputs = [("plain", photos(count, featured: featured)),
-                          ("faces and animals", photosWithAnimals(count, featured: featured)),
-                          ("all-face featured", allFace)]
+            let inputs = [
+                ("plain", photos(count, featured: featured)),
+                ("faces and animals", photosWithAnimals(count, featured: featured)),
+                ("all-face featured", allFace),
+            ]
             for (kind, input) in inputs {
                 for (corner, seed) in samples(count, featured, Int(canvas.width), kind.count) {
                     let layout = Collage.layout(input, canvas: canvas, titleCorner: corner, seed: seed)
                     // The layout measures what shows exactly as its score does, so the score's most
                     // hidden photo never falls short of the share, not even by a rounding error.
                     let scored = Collage.score(layout, canvas: canvas).leastVisible
-                    #expect(scored >= Double(least) - 1e-9,
-                            "least visible \(scored) scored, \(count) photos, \(kind), featured \(featured), seed \(seed), \(corner)")
+                    #expect(
+                        scored >= Double(least) - 1e-9,
+                        "least visible \(scored) scored, \(count) photos, \(kind), featured \(featured), seed \(seed), \(corner)"
+                    )
                     for (index, placement) in layout.photos.enumerated() {
                         let share = visibleShare(placement, in: layout)
-                        #expect(share >= least - 0.01,
-                                "photo \(index) of \(count) shows \(share), \(kind), featured \(featured), seed \(seed), \(corner)")
+                        #expect(
+                            share >= least - 0.01,
+                            "photo \(index) of \(count) shows \(share), \(kind), featured \(featured), seed \(seed), \(corner)"
+                        )
                     }
                 }
             }
@@ -572,13 +641,15 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
     func noPrintCoversMoreThanAQuarterOfAFeaturedPhoto(canvas: CGSize, count: Int) {
         for featured in [featuredCount(count, canvas, 6)] {
             for (corner, seed) in samples(count, featured, Int(canvas.width)) {
-                let layout = Collage.layout(photos(count, featured: featured), canvas: canvas, titleCorner: corner,
-                                            seed: seed)
+                let layout = Collage.layout(
+                    photos(count, featured: featured), canvas: canvas, titleCorner: corner,
+                    seed: seed)
                 for anchor in layout.photos.prefix(featured).map(\.frame) {
                     for (index, print) in layout.photos.enumerated().dropFirst(featured) {
                         let shared = print.frame.intersection(anchor)
-                        #expect(shared.isNull || area(shared) <= 0.25 * area(anchor),
-                                "print \(index) of \(count), featured \(featured), seed \(seed), \(corner)")
+                        #expect(
+                            shared.isNull || area(shared) <= 0.25 * area(anchor),
+                            "print \(index) of \(count), featured \(featured), seed \(seed), \(corner)")
                     }
                 }
             }
@@ -612,10 +683,13 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
     func everySmallPrintOverlapsAnotherPrintOrAFeaturedPhoto(canvas: CGSize, count: Int) {
         for featured in [featuredCount(count, canvas, 7)] {
             for (corner, seed) in samples(count, featured, Int(canvas.height)) {
-                let layout = Collage.layout(photos(count, featured: featured), canvas: canvas, titleCorner: corner,
-                                            seed: seed)
+                let layout = Collage.layout(
+                    photos(count, featured: featured), canvas: canvas, titleCorner: corner,
+                    seed: seed)
                 let alone = everyPrintOverlapsAnother(layout, featured: featured)
-                #expect(alone.isEmpty, "prints \(alone) of \(count) overlap nothing, featured \(featured), seed \(seed), \(corner)")
+                #expect(
+                    alone.isEmpty,
+                    "prints \(alone) of \(count) overlap nothing, featured \(featured), seed \(seed), \(corner)")
             }
         }
     }
@@ -647,8 +721,9 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
     func theRingWrapsThreeSidesFromSixPrintsAndNeverTwoOppositeSidesAlone(canvas: CGSize, count: Int) {
         for featured in [featuredCount(count, canvas, 9)] {
             for (corner, seed) in samples(count, featured, Int(canvas.height)) {
-                let layout = Collage.layout(photos(count, featured: featured), canvas: canvas,
-                                            titleCorner: corner, seed: seed)
+                let layout = Collage.layout(
+                    photos(count, featured: featured), canvas: canvas,
+                    titleCorner: corner, seed: seed)
                 let prints = layout.photos.dropFirst(featured).map(\.frame)
                 let sides = Set(prints.map { nearestSide($0, on: canvas) })
                 let context = "count \(count), featured \(featured), seed \(seed): sides \(sides.sorted())"
@@ -656,8 +731,10 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
                 // A ring that turns a corner has prints in the middle of the page's width (along the
                 // top or bottom) and in the middle of its height (along a side); two opposite strips don't.
                 if prints.count >= 4 {
-                    #expect(prints.contains { abs($0.midX - canvas.width / 2) < 0.25 * canvas.width }
-                        && prints.contains { abs($0.midY - canvas.height / 2) < 0.25 * canvas.height }, "\(context)")
+                    #expect(
+                        prints.contains { abs($0.midX - canvas.width / 2) < 0.25 * canvas.width }
+                            && prints.contains { abs($0.midY - canvas.height / 2) < 0.25 * canvas.height }, "\(context)"
+                    )
                 }
             }
         }
@@ -667,14 +744,18 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
     func consecutivePrintsInABandDoNotLineUp(canvas: CGSize, count: Int) {
         for featured in [featuredCount(count, canvas, 10)] {
             for (corner, seed) in samples(count, featured, Int(canvas.width)) {
-                let layout = Collage.layout(photos(count, featured: featured), canvas: canvas, titleCorner: corner,
-                                            seed: seed)
+                let layout = Collage.layout(
+                    photos(count, featured: featured), canvas: canvas, titleCorner: corner,
+                    seed: seed)
                 // The prints in ring order, split into runs along one canvas side.
                 let prints = layout.photos.dropFirst(featured).sorted { $0.zIndex < $1.zIndex }.map(\.frame)
                 var runs: [[CGRect]] = []
                 for (frame, side) in zip(prints, prints.map { nearestSide($0, on: canvas) }) {
-                    if let last = runs.last?.last, nearestSide(last, on: canvas) == side { runs[runs.count - 1].append(frame) }
-                    else { runs.append([frame]) }
+                    if let last = runs.last?.last, nearestSide(last, on: canvas) == side {
+                        runs[runs.count - 1].append(frame)
+                    } else {
+                        runs.append([frame])
+                    }
                 }
                 let straight = runs.filter { run in
                     guard run.count >= 3 else { return false }
@@ -686,8 +767,10 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
                 }
                 // A deep print may give way to a shallower spot so its neighbours stay 60% visible, and
                 // so line up with them, but the layout keeps a candidate that has no such run.
-                #expect(straight.isEmpty,
-                        "straight runs of \(straight.map(\.count)), count \(count), featured \(featured), seed \(seed), \(corner)")
+                #expect(
+                    straight.isEmpty,
+                    "straight runs of \(straight.map(\.count)), count \(count), featured \(featured), seed \(seed), \(corner)"
+                )
             }
         }
     }
@@ -705,7 +788,9 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
         for seed in 1...3 {
             let layout = Collage.layout(input, canvas: canvas, titleCorner: corner, seed: seed)
             let bare = largestBareSquare(in: layout, canvas: canvas, step: shortEdge / 120)
-            #expect(bare <= shortEdge / 3, "bare square \(bare / shortEdge) of the short edge, count \(count), seed \(seed), \(corner)")
+            #expect(
+                bare <= shortEdge / 3,
+                "bare square \(bare / shortEdge) of the short edge, count \(count), seed \(seed), \(corner)")
         }
     }
 
@@ -725,7 +810,8 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
             let (a, b) = (layouts[i].photos, layouts[j].photos)
             let context = "seeds \(i + 1) and \(j + 1), count \(count), featured \(featured), \(corner)"
             let featuredMoved = (0..<featured).map { distance(centre(a[$0].frame), centre(b[$0].frame)) }.max()!
-            let printsMoved = (featured..<count).map { distance(centre(a[$0].frame), centre(b[$0].frame)) }
+            let printsMoved =
+                (featured..<count).map { distance(centre(a[$0].frame), centre(b[$0].frame)) }
                 .reduce(0, +) / CGFloat(count - featured)
             // Seeds that wrap the ring round other sides, or tuck the featured photos at another corner,
             // move them and put the prints somewhere else: on average a tenth of the short edge away.
@@ -735,7 +821,10 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
             #expect(printsMoved > 0.04 * shortEdge, "prints moved \(printsMoved), \(context)")
         }
         // At most one pair of the three seeds shares that much of its structure.
-        #expect(apart >= 2, "only \(apart) of 3 pairs of seeds differ in ring and cluster, count \(count), featured \(featured), \(corner)")
+        #expect(
+            apart >= 2,
+            "only \(apart) of 3 pairs of seeds differ in ring and cluster, count \(count), featured \(featured), \(corner)"
+        )
     }
 
     @Test(arguments: canvases, 4...20)
@@ -743,14 +832,17 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
         let degree = CGFloat.pi / 180
         for featured in [featuredCount(count, canvas, 11)] {
             for (corner, seed) in samples(count, featured, Int(canvas.height)) {
-                let layout = Collage.layout(photosWithFaces(count, featured: featured), canvas: canvas,
-                                            titleCorner: corner, seed: seed)
+                let layout = Collage.layout(
+                    photosWithFaces(count, featured: featured), canvas: canvas,
+                    titleCorner: corner, seed: seed)
                 // The prints in drawing order, which runs around the ring from the title card.
                 let tilts = layout.photos.dropFirst(featured).sorted { $0.zIndex < $1.zIndex }.map(\.rotation)
-                let context = "count \(count), featured \(featured), seed \(seed), \(corner): \(tilts.map { $0 / degree })"
+                let context =
+                    "count \(count), featured \(featured), seed \(seed), \(corner): \(tilts.map { $0 / degree })"
                 // A print straightened by the fallback lies flat; every other print tilts 3-8 degrees.
-                #expect(tilts.allSatisfy { $0 == 0 || (abs($0) >= 3 * degree - 1e-9 && abs($0) <= 8 * degree + 1e-9) },
-                        "\(context)")
+                #expect(
+                    tilts.allSatisfy { $0 == 0 || (abs($0) >= 3 * degree - 1e-9 && abs($0) <= 8 * degree + 1e-9) },
+                    "\(context)")
                 #expect(zip(tilts, tilts.dropFirst()).allSatisfy { $0 == 0 || $1 == 0 || $0 * $1 < 0 }, "\(context)")
             }
         }
@@ -764,14 +856,18 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
         let canvas = canvases[canvasIndex]
         var thirds = [0, 0, 0]
         // Seeds share the start of their random stream, so the run takes many seeds, not many counts.
-        for count in [5, 9, 14, 20] { for seed in 1...12 {
-            let featured = 1 + (seed + count) % 3, corner = TitleCorner.allCases[(seed + canvasIndex) % 4]
-            let layout = Collage.layout(photos(count, featured: featured), canvas: canvas,
-                                        titleCorner: corner, seed: seed)
-            for tilt in layout.photos.dropFirst(featured).map(\.rotation) where tilt != 0 {
-                thirds[min(2, max(0, Int((abs(tilt) / degree - 3) / (5.0 / 3))))] += 1
+        for count in [5, 9, 14, 20] {
+            for seed in 1...12 {
+                let featured = 1 + (seed + count) % 3
+                let corner = TitleCorner.allCases[(seed + canvasIndex) % 4]
+                let layout = Collage.layout(
+                    photos(count, featured: featured), canvas: canvas,
+                    titleCorner: corner, seed: seed)
+                for tilt in layout.photos.dropFirst(featured).map(\.rotation) where tilt != 0 {
+                    thirds[min(2, max(0, Int((abs(tilt) / degree - 3) / (5.0 / 3))))] += 1
+                }
             }
-        } }
+        }
         let total = thirds.reduce(0, +)
         #expect(total > 260, "only \(total) tilted prints sampled")
         #expect(thirds.allSatisfy { 5 * $0 >= total && 5 * $0 <= 2 * total }, "tilts by third: \(thirds)")
@@ -781,14 +877,16 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
     func featuredPhotosAreBarelyTiltedPrintsWithAThinnerBorder(canvas: CGSize, count: Int) {
         for featured in [featuredCount(count, canvas, 12)] {
             let seed = samples(count, featured, Int(canvas.width))[0].seed
-            let layout = Collage.layout(photos(count, featured: featured), canvas: canvas, titleCorner: .bottomLeft,
-                                        seed: seed)
+            let layout = Collage.layout(
+                photos(count, featured: featured), canvas: canvas, titleCorner: .bottomLeft,
+                seed: seed)
             // With 1-3 photos every photo is featured.
             let all = count <= 3 ? count : featured
             let (anchors, prints) = (layout.photos.prefix(all), layout.photos.dropFirst(all))
             #expect(anchors.allSatisfy { abs($0.rotation) <= 1.5 * .pi / 180 + 1e-9 }, "count \(count), seed \(seed)")
-            #expect(anchors.allSatisfy { anchor in anchor.border > 0 && prints.allSatisfy { anchor.border < $0.border } },
-                    "count \(count), seed \(seed)")
+            #expect(
+                anchors.allSatisfy { anchor in anchor.border > 0 && prints.allSatisfy { anchor.border < $0.border } },
+                "count \(count), seed \(seed)")
         }
     }
 
@@ -796,8 +894,9 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
     func twoOrThreeFeaturedPhotosTuckSlightlyAtTheirCornersAndStayTheLargest(canvas: CGSize, count: Int) {
         for featured in 2...min(3, count) {
             for (corner, seed) in samples(count, featured, Int(canvas.width)) {
-                let layout = Collage.layout(photos(count, featured: featured), canvas: canvas, titleCorner: corner,
-                                            seed: seed)
+                let layout = Collage.layout(
+                    photos(count, featured: featured), canvas: canvas, titleCorner: corner,
+                    seed: seed)
                 let all = count <= 3 ? count : featured
                 let anchors = layout.photos.prefix(all).map(\.frame)
                 let context = "count \(count), featured \(featured), seed \(seed), \(corner)"
@@ -815,7 +914,8 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
                     for other in others {
                         let shared = frame.intersection(anchors[other])
                         guard !shared.isNull, !shared.isEmpty else { continue }
-                        let short = shared.width <= 0.75 * min(frame.width, anchors[other].width)
+                        let short =
+                            shared.width <= 0.75 * min(frame.width, anchors[other].width)
                             && shared.height <= 0.75 * min(frame.height, anchors[other].height)
                         #expect(short, "featured \(i) and \(other) overlap along an edge, \(context)")
                     }
@@ -834,7 +934,9 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
         for (corner, seed) in samples(featured, Int(canvas.width)) + samples(featured, Int(canvas.height)) {
             let layout = Collage.layout(input, canvas: canvas, titleCorner: corner, seed: seed)
             let anchors = layout.photos.prefix(featured).map(\.frame)
-            let overlapping = anchors.dropFirst().contains { area(anchors[0].intersection($0)) > 0.002 * area(anchors[0]) }
+            let overlapping = anchors.dropFirst().contains {
+                area(anchors[0].intersection($0)) > 0.002 * area(anchors[0])
+            }
             #expect(overlapping, "the first featured photo overlaps no other, seed \(seed), \(corner)")
         }
     }
@@ -852,12 +954,15 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
                 let anchors = layout.photos.prefix(count <= 3 ? count : featured)
                 for (index, placement) in anchors.enumerated() {
                     let above = anchors.filter { $0.zIndex > placement.zIndex }
-                    for i in 0...16 { for j in 0...16 {
-                        let point = CGPoint(x: CGFloat(i) / 16, y: CGFloat(j) / 16)
-                        guard let spot = shown(point, in: placement) else { continue }
-                        #expect(!above.contains { inside(spot, $0) },
+                    for i in 0...16 {
+                        for j in 0...16 {
+                            let point = CGPoint(x: CGFloat(i) / 16, y: CGFloat(j) / 16)
+                            guard let spot = shown(point, in: placement) else { continue }
+                            #expect(
+                                !above.contains { inside(spot, $0) },
                                 "featured \(index) covered, count \(count), seed \(seed), \(corner)")
-                    } }
+                        }
+                    }
                 }
             }
         }
@@ -879,19 +984,25 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
 
     /// The boxes of the photos that `boxes` picks, each checked whole in its crop and uncovered by the
     /// photos above it and the title card: a lattice of points over each box, edges included.
-    private func expectWholeAndUncovered(_ boxes: (LayoutPhoto) -> [CGRect], of input: [LayoutPhoto],
-                                         in layout: CollageLayout, _ context: String) {
+    private func expectWholeAndUncovered(
+        _ boxes: (LayoutPhoto) -> [CGRect], of input: [LayoutPhoto],
+        in layout: CollageLayout, _ context: String
+    ) {
         for (index, (photo, placement)) in zip(input, layout.photos).enumerated() {
             let crop = placement.crop.insetBy(dx: -1e-9, dy: -1e-9)
             let above = layout.photos.filter { $0.zIndex > placement.zIndex }
             for box in boxes(photo) {
                 #expect(crop.contains(box), "photo \(index) cut, crop \(placement.crop), \(context)")
-                for i in 0...8 { for j in 0...8 {
-                    let point = CGPoint(x: box.minX + box.width * CGFloat(i) / 8, y: box.minY + box.height * CGFloat(j) / 8)
-                    guard let spot = shown(point, in: placement) else { continue }
-                    #expect(!layout.titleCard.contains(spot) && !above.contains { inside(spot, $0) },
+                for i in 0...8 {
+                    for j in 0...8 {
+                        let point = CGPoint(
+                            x: box.minX + box.width * CGFloat(i) / 8, y: box.minY + box.height * CGFloat(j) / 8)
+                        guard let spot = shown(point, in: placement) else { continue }
+                        #expect(
+                            !layout.titleCard.contains(spot) && !above.contains { inside(spot, $0) },
                             "photo \(index) covered, \(context)")
-                } }
+                    }
+                }
             }
         }
     }
@@ -899,10 +1010,12 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
     @Test(arguments: canvases, 1...20)
     func noCropCutsNorPhotoAboveNorTheTitleCardCoversAFace(canvas: CGSize, count: Int) {
         let featured = featuredCount(count, canvas, 1)
-        for (corner, seed) in samples(count, featured, Int(canvas.height)) + samples(count, featured, Int(canvas.width)) {
+        for (corner, seed) in samples(count, featured, Int(canvas.height)) + samples(count, featured, Int(canvas.width))
+        {
             let input = photosWithFaces(count, featured: featured)
             let layout = Collage.layout(input, canvas: canvas, titleCorner: corner, seed: seed)
-            expectWholeAndUncovered(\.faces, of: input, in: layout, "face, count \(count), featured \(featured), seed \(seed), \(corner)")
+            expectWholeAndUncovered(
+                \.faces, of: input, in: layout, "face, count \(count), featured \(featured), seed \(seed), \(corner)")
         }
     }
 
@@ -911,12 +1024,16 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
         // The same boxes as animals or as faces give the same placements: the same crops, the same
         // spots refused, and the same prints straightened as the last resort.
         let featured = featuredCount(count, canvas, 2)
-        for (corner, seed) in samples(count, featured, Int(canvas.width), 35) + samples(count, featured, Int(canvas.height), 36) {
+        for (corner, seed) in samples(count, featured, Int(canvas.width), 35)
+            + samples(count, featured, Int(canvas.height), 36)
+        {
             let input = photosWithAnimals(count, featured: featured)
             let layout = Collage.layout(input, canvas: canvas, titleCorner: corner, seed: seed)
             let context = "count \(count), featured \(featured), seed \(seed), \(corner)"
             expectWholeAndUncovered(\.animals, of: input, in: layout, "animal, \(context)")
-            #expect(layout == Collage.layout(animalsAsFaces(input), canvas: canvas, titleCorner: corner, seed: seed), "\(context)")
+            #expect(
+                layout == Collage.layout(animalsAsFaces(input), canvas: canvas, titleCorner: corner, seed: seed),
+                "\(context)")
         }
     }
 
@@ -936,8 +1053,10 @@ private func clusterShare(_ layout: CollageLayout, featured: Int, canvas: CGSize
                     let context = "count \(count), featured \(featured), seed \(seed), \(corner)"
                     let prints = layout.photos.dropFirst(featured)
                     let straight = prints.filter { $0.rotation == 0 }.count
-                    #expect(layout == Collage.layout(animalsAsFaces(input), canvas: canvas, titleCorner: corner, seed: seed),
-                            "\(context)")
+                    #expect(
+                        layout
+                            == Collage.layout(animalsAsFaces(input), canvas: canvas, titleCorner: corner, seed: seed),
+                        "\(context)")
                     straightened += straight
                 }
             }

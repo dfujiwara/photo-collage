@@ -93,8 +93,10 @@ public enum ReelInvocation {
     public static let versionText = "compose-reel \(PhotoCollage.version)"
 
     /// Relative paths, on the command line and in an --inputs list, are resolved against `workingDirectory`.
-    public init(_ tokens: [String],
-                workingDirectory: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)) throws {
+    public init(
+        _ tokens: [String],
+        workingDirectory: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+    ) throws {
         switch tokens {
         case ["--help"], ["-h"]: self = .help
         case ["--version"]: self = .version
@@ -114,9 +116,10 @@ struct ReelCommandLine {
     var isDraft: Bool { options.flags.contains("--draft") }
 
     init(_ tokens: [String], workingDirectory: URL) throws {
-        options = try Options(tokens, command: nil, tool: "compose-reel", flags: ["--draft"],
-                              values: ["--output", "--edit-from", "--plan", "--inputs", "--duration"],
-                              acceptsArguments: true)
+        options = try Options(
+            tokens, command: nil, tool: "compose-reel", flags: ["--draft"],
+            values: ["--output", "--edit-from", "--plan", "--inputs", "--duration"],
+            acceptsArguments: true)
         self.workingDirectory = workingDirectory
         guard let output = options.values["--output"] else {
             throw UsageError("Give an --output path ending in .mp4.")
@@ -126,8 +129,9 @@ struct ReelCommandLine {
         }
         self.output = Options.file(output, in: workingDirectory)
         guard options.arguments.isEmpty else {
-            throw UsageError("compose-reel takes its clips from \(isDraft ? "--plan" : "--edit-from") and --inputs, "
-                             + "not as arguments: \(options.arguments[0]).")
+            throw UsageError(
+                "compose-reel takes its clips from \(isDraft ? "--plan" : "--edit-from") and --inputs, "
+                    + "not as arguments: \(options.arguments[0]).")
         }
     }
 
@@ -141,8 +145,9 @@ struct ReelCommandLine {
             throw UsageError(kind.missing)
         }
         let name = kind.name
-        return try inputs.exactly(ids, items: "clips", document: "\(name) \(options.values[kind.option] ?? "")",
-                                  notIn: name, advice: "Export exactly \(name)'s clips, or take the missing ones out of \(name).")
+        return try inputs.exactly(
+            ids, items: "clips", document: "\(name) \(options.values[kind.option] ?? "")",
+            notIn: name, advice: "Export exactly \(name)'s clips, or take the missing ones out of \(name).")
     }
 }
 
@@ -166,8 +171,9 @@ public struct ReelRequest: Sendable {
     init(_ line: ReelCommandLine) throws {
         output = line.output
         for option in ["--plan", "--duration"] where line.options.values[option] != nil {
-            throw UsageError("\(option) is for a --draft. Render the final reel from the draft's edit file "
-                             + "with --edit-from.")
+            throw UsageError(
+                "\(option) is for a --draft. Render the final reel from the draft's edit file "
+                    + "with --edit-from.")
         }
         guard let editPath = line.options.values["--edit-from"], let editData = try line.contents("--edit-from") else {
             throw UsageError(ReelDocumentKind.editFile.missing)
@@ -183,14 +189,16 @@ public struct ReelRequest: Sendable {
     /// Renders the reel and writes it with its manifest.
     public func run() async throws -> ReelResult {
         let size = pixelSize
-        let outcome = try await ReelRender.render(clips, to: output, size: size,
-                                                  detectSubjects: detectSubjects)
+        let outcome = try await ReelRender.render(
+            clips, to: output, size: size,
+            detectSubjects: detectSubjects)
         // The edit file's clips that played, as written: segments and date labels.
         let played = Set(outcome.used.map(\.id))
         let record = ReelEdit.manifest(settings: edit.settings, clips: edit.clips.filter { played.contains($0.id) })
         try record.write(to: manifest)
-        return ReelResult(output: output, manifest: manifest, width: size.width, height: size.height,
-                          duration: outcome.duration, used: outcome.used.count, notUsed: outcome.notUsed)
+        return ReelResult(
+            output: output, manifest: manifest, width: size.width, height: size.height,
+            duration: outcome.duration, used: outcome.used.count, notUsed: outcome.notUsed)
     }
 }
 
@@ -221,15 +229,18 @@ public struct ReelResult: Equatable {
 
             enum CodingKeys: CodingKey { case status, output, manifest, width, height, duration, used, notUsed }
         }
-        return try JSONOutput.string(Result(output: output.path, manifest: manifest.path, width: width,
-                                            height: height, duration: duration.toMilliseconds,
-                                            used: used, notUsed: notUsed))
+        return try JSONOutput.string(
+            Result(
+                output: output.path, manifest: manifest.path, width: width,
+                height: height, duration: duration.toMilliseconds,
+                used: used, notUsed: notUsed))
     }
 
     /// The failure to exit with when clips were left out, or nil when every clip was used.
     public var failure: PhotosFailure? {
         guard !notUsed.isEmpty else { return nil }
-        return .partial("\(notUsed.count) of \(used + notUsed.count) clips were left out of the reel; "
-                        + "see notUsed in the JSON output.")
+        return .partial(
+            "\(notUsed.count) of \(used + notUsed.count) clips were left out of the reel; "
+                + "see notUsed in the JSON output.")
     }
 }
