@@ -254,7 +254,7 @@ struct ReelDocument<Detail> {
             }
             var segment: Segment?
             switch (entry.start, entry.end) {
-            case let (start?, end?):
+            case (let start?, let end?):
                 guard start >= 0, end > start else {
                     throw UsageError("Clip \(id) in \(kind.name) must start at 0 s or later and end after it starts; "
                                      + "it runs from \(start) to \(end).")

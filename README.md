@@ -92,7 +92,7 @@ Sources/ComposeCollage/   the compose-collage command
 Sources/ComposeReel/      the compose-reel command
 Tests/CollageCoreTests/   Swift Testing suites
 macOS/Info.plist          the Photo Collage.app bundle
-scripts/                  build script and wrappers
+scripts/                  build, format and lint scripts, and wrappers
 ```
 
 Run the tests (pass `DEVELOPER_DIR` as above if needed):
@@ -102,6 +102,15 @@ swift test
 ```
 
 If `PhotosScriptTests` fails with "Could not start Photo Collage", rerun it: it occasionally fails to launch its stand-in app.
+
+Format the Swift code, then check it (the rules are in [`.swift-format`](.swift-format)):
+
+```sh
+./scripts/format
+./scripts/lint
+```
+
+Both use the `swift format` that comes with Swift 6 (Xcode 16) or later, so there is nothing to install. To keep `git blame` from showing the commit that first formatted the code, run `git config blame.ignoreRevsFile .git-blame-ignore-revs` once.
 
 Domain terms (preview, draft, layout plan, featured photo, segment, edit file and so on) are defined in [`GLOSSARY.md`](GLOSSARY.md). Design decisions are recorded in [`docs/adr/`](docs/adr/):
 

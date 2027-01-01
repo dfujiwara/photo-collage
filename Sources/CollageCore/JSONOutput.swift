@@ -24,6 +24,8 @@ enum JSONOutput {
     }
 }
 
+// The initializer is written out because the synthesized one would default the value to nil.
+// swift-format-ignore: UseSynthesizedInitializer
 /// An optional that is written as an explicit `null` when nil, where synthesized `Encodable` would
 /// leave its key out, so a JSON shape never varies.
 @propertyWrapper

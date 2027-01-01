@@ -10,7 +10,7 @@ Most changes are made by coding agents. A change takes this path:
 issue labelled ready-for-agent ──▶ implement, test-first with /tdd
                                         │
                                         ▼
-                              swift test + scripts/build
+                    scripts/lint + swift test + scripts/build
                                         │
                                         ▼
                      /code-review (two axes: standards and spec)
@@ -33,6 +33,7 @@ The test suite never touches the real Photos library. Reel tests generate their 
 
 | Check | What it guards | How | Where | When it runs | Who acts on a failure |
 |---|---|---|---|---|---|
+| Lint | Swift formatting and `swift format`'s lint rules, set in `.swift-format` | `scripts/lint`: exits 1 on any finding. `scripts/format` fixes what can be fixed automatically | `.swift-format`, `scripts/lint`, `scripts/format` | Someone runs it | The agent making the change |
 | Test suite | `CollageCore`: layout, rendering, manifests, layout files, edit files, command lines, exit statuses | `swift test` (Swift Testing, one target) | `Tests/CollageCoreTests/` | Someone runs it | The agent making the change |
 | Build | The three tools compile; `photos` is packaged and signed as `Photo Collage.app` | `scripts/build` | `scripts/build`, `macOS/Info.plist` | Someone runs it | The agent making the change |
 | `PhotosScriptTests` | `scripts/photos` launches the app and relays stdout, stderr and the exit status | Part of `swift test`, against a stand-in app through `PHOTO_COLLAGE_APP` | `PhotosScriptTests` and `VerifyLibraryUnchangedTests` in `Tests/CollageCoreTests/PhotosScriptTests.swift` | With the test suite | The agent; rerun once if the launch fails ("Could not start Photo Collage") |
@@ -103,11 +104,12 @@ An agent that can't do this run says so in the PR and asks the owner, instead of
 
 Before opening a PR:
 
-1. `swift test` passes. If `PhotosScriptTests` fails with "Could not start Photo Collage", rerun it once before treating it as a regression.
-2. `scripts/build` succeeds.
-3. A behaviour change comes with a test at a seam agreed before coding.
-4. The [architecture document](ARCHITECTURE.md), an [ADR](adr/) or the [glossary](../GLOSSARY.md) is updated when its own update trigger applies.
-5. The PR description states the evidence:
+1. `scripts/lint` passes. Run `scripts/format` first. Silence a rule only where it is wrong about the code, with a `// swift-format-ignore: RuleName` comment and the reason.
+2. `swift test` passes. If `PhotosScriptTests` fails with "Could not start Photo Collage", rerun it once before treating it as a regression.
+3. `scripts/build` succeeds.
+4. A behaviour change comes with a test at a seam agreed before coding.
+5. The [architecture document](ARCHITECTURE.md), an [ADR](adr/) or the [glossary](../GLOSSARY.md) is updated when its own update trigger applies.
+6. The PR description states the evidence:
    - the test count ("All N tests pass", with the number `swift test` reports);
    - the build result (for example, `--version` after `scripts/build`);
    - for a pure refactor, any mechanical no-behaviour-change check and its result (for example, comparing the old and new files' lines as sorted sets);
@@ -119,7 +121,7 @@ Known gaps, documented only:
 
 - **No CI.** No check runs on a push or a PR.
 - **No pre-commit hook.**
-- **No coding-standards file.** `/code-review`'s Standards axis uses its general checklist.
+- **No coding-standards file.** `scripts/lint` covers formatting and a fixed set of Swift rules only; beyond that `/code-review`'s Standards axis uses its general checklist.
 - **No evals for the skills.** Changes to the photo-collage and photo-reel `SKILL.md` files are checked only by reading them.
 - **No automatic check against PhotoKit's change APIs.** Nothing searches for `performChanges`; the library stays read-only by care, and `scripts/verify-library-unchanged` checks it only when someone runs it.
 - **No automatic check on the privacy boundary.** That only previews and drafts reach the model is held by the skills' wording alone.

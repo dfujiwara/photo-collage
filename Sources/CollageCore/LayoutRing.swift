@@ -281,9 +281,12 @@ extension Ring {
         return (options[pick], round)
     }
 
+    // "Ring" here is the ring of prints, not this type repeated.
+    // swift-format-ignore: DontRepeatTypeInStaticProperties
     /// The ring's thickness, as a share of the canvas's short edge: at least enough for a readable print
     /// in a crowded ring, and at most enough to leave the featured photos most of the page.
     private static let thinnestRing: CGFloat = 0.14
+    // swift-format-ignore: DontRepeatTypeInStaticProperties
     private static let thickestRing: CGFloat = 0.24
 
     /// Band thickness: a print cell's short side, so the ring's length shares out among the pieces

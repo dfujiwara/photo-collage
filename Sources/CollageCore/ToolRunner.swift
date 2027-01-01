@@ -11,6 +11,8 @@ extension ComposeResult: ToolResult {}
 extension ReelResult: ToolResult {}
 extension ReelDraftResult: ToolResult {}
 
+// The two `run` overloads are told apart by `await`, so a trailing closure is not ambiguous.
+// swift-format-ignore: AmbiguousTrailingClosureOverload
 /// How `compose-collage` and `compose-reel` start and end: parse the command line, print help or
 /// the version, or run the request, print its JSON on stdout, and exit with its status. Messages
 /// go to stderr, prefixed with the tool's name.

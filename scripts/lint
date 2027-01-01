@@ -1,0 +1,6 @@
+#!/bin/bash
+# Checks every Swift file against .swift-format, changing nothing; exits 1 on any finding.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+exec swift format lint --strict --parallel --recursive Package.swift Sources Tests

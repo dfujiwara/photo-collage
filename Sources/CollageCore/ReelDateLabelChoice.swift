@@ -34,9 +34,9 @@ public enum ReelCaptureDate: Equatable, Sendable {
     /// The moment in `calendar`'s time zone: the start of the day for a day with no time.
     func date(in calendar: Calendar) -> Date {
         switch self {
-        case let .day(year, month, day):
+        case .day(let year, let month, let day):
             return calendar.date(from: DateComponents(year: year, month: month, day: day))!
-        case let .moment(date):
+        case .moment(let date):
             return date
         }
     }
