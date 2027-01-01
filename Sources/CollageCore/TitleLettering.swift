@@ -41,7 +41,8 @@ struct TitleLettering {
         var block: (title: TextBlock?, subtitle: TextBlock?, gap: CGFloat, height: CGFloat)
         repeat {
             let titleFont = Self.serif(size: titleSize)
-            let titleLines = TitleLines.balanced(title, width: Double(inner.width) - 1) { // 1 pt spare, so wrapping never splits a line
+            // 1 pt spare, so wrapping never splits a line.
+            let titleLines = TitleLines.balanced(title, width: Double(inner.width) - 1) {
                 TextBlock.width(of: $0, font: titleFont)
             }
             let titleBlock = title.isEmpty ? nil : titleLines.map {
