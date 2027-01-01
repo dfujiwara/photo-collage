@@ -5,8 +5,9 @@ import Testing
 /// Photos at noon UTC on the given April 2026 days, ids "dNN".
 private func april(_ days: some Sequence<Int>, favorite: Bool = false) -> [Candidate] {
     days.map { day in
-        Candidate(id: String(format: "d%02d", day), date: date(String(format: "2026-04-%02dT12:00:00Z", day)),
-                  favorite: favorite)
+        Candidate(
+            id: String(format: "d%02d", day), date: date(String(format: "2026-04-%02dT12:00:00Z", day)),
+            favorite: favorite)
     }
 }
 

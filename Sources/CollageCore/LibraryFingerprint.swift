@@ -50,7 +50,8 @@ public struct LibraryFingerprint {
         func quoted(_ text: String) -> String {
             String(decoding: (try? JSONEncoder().encode(text)) ?? Data(), as: UTF8.self)
         }
-        let records = assets.map { "asset\t\(quoted($0.id))\t\(time($0.modified))\t\($0.favorite)\t\($0.hidden)" }
+        let records =
+            assets.map { "asset\t\(quoted($0.id))\t\(time($0.modified))\t\($0.favorite)\t\($0.hidden)" }
             + albums.map { "album\t\(quoted($0.id))\t\(quoted($0.title))\t\($0.assetCount)" }
         let digest = SHA256.hash(data: Data(records.sorted().joined(separator: "\n").utf8))
             .map { String(format: "%02x", $0) }.joined()
@@ -62,7 +63,9 @@ public struct LibraryFingerprint {
             @Nullable var lastModified: String?
         }
         let latest = assets.compactMap(\.modified).max()
-        return try JSONOutput.string(Summary(albums: albums.count, assets: assets.count, digest: digest,
-                                             lastModified: latest.map(iso.string(from:))))
+        return try JSONOutput.string(
+            Summary(
+                albums: albums.count, assets: assets.count, digest: digest,
+                lastModified: latest.map(iso.string(from:))))
     }
 }

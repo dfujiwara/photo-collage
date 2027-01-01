@@ -13,16 +13,19 @@ struct InputList {
     /// no --inputs is given. `printedBy` names the commands that print the list, for the error.
     init?(_ options: Options, in workingDirectory: URL, printedBy: String) throws {
         guard let path = options.values["--inputs"],
-              let data = try options.contents("--inputs", in: workingDirectory) else { return nil }
+            let data = try options.contents("--inputs", in: workingDirectory)
+        else { return nil }
         struct Entry: Decodable {
             let id: String
             let path: String?
             let error: String?
         }
         guard let entries = try? JSONDecoder().decode([Entry].self, from: data),
-              entries.allSatisfy({ ($0.path == nil) != ($0.error == nil) }) else {
-            throw UsageError("Invalid --inputs file \(path): it must be the JSON printed by \(printedBy), "
-                             + "[{id, path} | {id, error, message}].")
+            entries.allSatisfy({ ($0.path == nil) != ($0.error == nil) })
+        else {
+            throw UsageError(
+                "Invalid --inputs file \(path): it must be the JSON printed by \(printedBy), "
+                    + "[{id, path} | {id, error, message}].")
         }
         var files: [String: URL] = [:]
         var ids: [String] = []
@@ -40,8 +43,10 @@ struct InputList {
     /// usage error naming the IDs missing from the list and those listed but not wanted. `items`
     /// names what is listed, `document` the document (with its path), `notIn` how "Not in …" names
     /// it, and `advice` what to do.
-    func exactly(_ wanted: [String], items: String, document: String, notIn: String,
-                 advice: String) throws -> [String: URL] {
+    func exactly(
+        _ wanted: [String], items: String, document: String, notIn: String,
+        advice: String
+    ) throws -> [String: URL] {
         let missing = wanted.filter { files[$0] == nil }
         let extra = ids.filter { !wanted.contains($0) }
         guard missing.isEmpty, extra.isEmpty else {

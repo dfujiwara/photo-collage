@@ -48,8 +48,10 @@ struct FeaturedCluster {
 
     func arrangements(in area: CGRect, gap: CGFloat, firstCorner: Int, open: CGVector) -> [[CGRect]] {
         guard !photos.isEmpty else { return [[]] }
-        func fitted(_ tucks: [Tuck], overlap: (CGFloat) -> CGFloat,
-                    span: CGFloat = Self.tuckSpan) -> (frames: [CGRect], scale: CGFloat) {
+        func fitted(
+            _ tucks: [Tuck], overlap: (CGFloat) -> CGFloat,
+            span: CGFloat = Self.tuckSpan
+        ) -> (frames: [CGRect], scale: CGFloat) {
             fit(Self.build(tucks, sizes: sizes, overlap: overlap, span: span), in: area)
         }
         let ranked = families(in: area)
@@ -87,7 +89,9 @@ struct FeaturedCluster {
     /// their best arrangement's shape, give or take the stretch allowed.
     func shapes(in area: CGRect) -> ClosedRange<CGFloat> {
         let tucks = families(in: area).first?[0] ?? []
-        let group = Self.build(tucks, sizes: sizes, overlap: { Self.tuckDepth * $0 }).reduce(CGRect.null) { $0.union($1) }
+        let group = Self.build(tucks, sizes: sizes, overlap: { Self.tuckDepth * $0 }).reduce(CGRect.null) {
+            $0.union($1)
+        }
         guard !group.isNull, group.height > 0 else { return 0...CGFloat.infinity }
         let shape = group.width / group.height
         return shape / Self.maxStretch...shape * Self.maxStretch
@@ -125,11 +129,17 @@ struct FeaturedCluster {
             let rects = build(tucks, sizes: sizes, overlap: { tuckDepth * $0 })
             var meant = Set(tucks.map { [min($0.photo, $0.to), max($0.photo, $0.to)] })
             // Two photos at the two corners of one side tuck over each other where they meet.
-            for a in tucks { for b in tucks where a.photo < b.photo && a.to == b.to && a.horizontal == b.horizontal
-                && a.after == b.after { meant.insert([a.photo, b.photo]) } }
-            for i in rects.indices { for j in rects.indices where i < j && !meant.contains([i, j]) {
-                if rects[i].intersects(rects[j]) { return false }
-            } }
+            for a in tucks {
+                for b in tucks
+                where a.photo < b.photo && a.to == b.to && a.horizontal == b.horizontal
+                    && a.after == b.after
+                { meant.insert([a.photo, b.photo]) }
+            }
+            for i in rects.indices {
+                for j in rects.indices where i < j && !meant.contains([i, j]) {
+                    if rects[i].intersects(rects[j]) { return false }
+                }
+            }
             return true
         }
         return families.map { $0.filter(valid) }.filter { !$0.isEmpty }
@@ -146,25 +156,39 @@ struct FeaturedCluster {
             // overlap by most of a side, and the shape would never be used.
             { h, after, high in
                 let span = Collage.Tuning.sharedSideSpan
-                return [Tuck(photo: 1, to: 0, horizontal: h, after: after, high: high, span: span),
-                        Tuck(photo: 2, to: 0, horizontal: h, after: after, high: !high, span: span)] },
+                return [
+                    Tuck(photo: 1, to: 0, horizontal: h, after: after, high: high, span: span),
+                    Tuck(photo: 2, to: 0, horizontal: h, after: after, high: !high, span: span),
+                ]
+            },
             // A zigzag: the third beyond the second, at its other corner.
-            { h, after, high in [Tuck(photo: 1, to: 0, horizontal: h, after: after, high: high),
-                                 Tuck(photo: 2, to: 1, horizontal: h, after: after, high: !high)] },
+            { h, after, high in
+                [
+                    Tuck(photo: 1, to: 0, horizontal: h, after: after, high: high),
+                    Tuck(photo: 2, to: 1, horizontal: h, after: after, high: !high),
+                ]
+            },
             // An L: the second beside the first, the third above or below it.
-            { h, after, high in [Tuck(photo: 1, to: 0, horizontal: h, after: after, high: high),
-                                 Tuck(photo: 2, to: 0, horizontal: !h, after: !high, high: !after)] },
+            { h, after, high in
+                [
+                    Tuck(photo: 1, to: 0, horizontal: h, after: after, high: high),
+                    Tuck(photo: 2, to: 0, horizontal: !h, after: !high, high: !after),
+                ]
+            },
         ]
     }
 
     /// The photos' rectangles, the first at the origin and each other tucked beside its neighbour.
     /// `overlap` turns the shorter length along the axis into how far they overlap; negative sets them
     /// apart. `span` is the share of the shorter side across the axis that the two share.
-    private static func build(_ tucks: [Tuck], sizes: [CGSize], overlap: (CGFloat) -> CGFloat,
-                              span: CGFloat = tuckSpan) -> [CGRect] {
+    private static func build(
+        _ tucks: [Tuck], sizes: [CGSize], overlap: (CGFloat) -> CGFloat,
+        span: CGFloat = tuckSpan
+    ) -> [CGRect] {
         var rects = sizes.map { CGRect(origin: .zero, size: $0) }
         for tuck in tucks {
-            let base = rects[tuck.to], size = sizes[tuck.photo]
+            let base = rects[tuck.to]
+            let size = sizes[tuck.photo]
             let (baseStart, baseLength) = tuck.horizontal ? (base.minX, base.width) : (base.minY, base.height)
             let (acrossStart, acrossLength) = tuck.horizontal ? (base.minY, base.height) : (base.minX, base.width)
             let (length, across) = tuck.horizontal ? (size.width, size.height) : (size.height, size.width)
@@ -172,7 +196,8 @@ struct FeaturedCluster {
             let along = tuck.after ? baseStart + baseLength - into : baseStart - length + into
             let span = span / tuckSpan * tuck.span * min(acrossLength, across)
             let side = tuck.high ? acrossStart + acrossLength - span : acrossStart - across + span
-            rects[tuck.photo] = tuck.horizontal
+            rects[tuck.photo] =
+                tuck.horizontal
                 ? CGRect(x: along, y: side, width: length, height: across)
                 : CGRect(x: side, y: along, width: across, height: length)
         }
@@ -190,8 +215,10 @@ struct FeaturedCluster {
         let sy = scale * max(1, min(Self.maxStretch, room.height / (group.height * scale), taller))
         let origin = CGPoint(x: room.midX - group.width * sx / 2, y: room.midY - group.height * sy / 2)
         let frames = rects.map { rect in
-            CGRect(x: origin.x + (rect.minX - group.minX) * sx, y: origin.y + (rect.minY - group.minY) * sy,
-                   width: rect.width * sx, height: rect.height * sy).insetBy(dx: -border, dy: -border)
+            CGRect(
+                x: origin.x + (rect.minX - group.minX) * sx, y: origin.y + (rect.minY - group.minY) * sy,
+                width: rect.width * sx, height: rect.height * sy
+            ).insetBy(dx: -border, dy: -border)
         }
         return (frames, scale)
     }

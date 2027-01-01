@@ -1,5 +1,5 @@
-import AppKit
 import AVFoundation
+import AppKit
 import CoreGraphics
 import CoreText
 
@@ -75,9 +75,12 @@ enum ReelStoryboard {
         let cell = layout.frame
         let width = gap + layout.columns * columnWidth(layout)
         let height = gap + layout.rowsPerColumn * (cell.height + gap)
-        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
+        guard
+            let context = CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+        else {
             throw RenderError.cannotDraw
         }
         context.setFillColor(CGColor(gray: 0.12, alpha: 1))
@@ -94,15 +97,18 @@ enum ReelStoryboard {
             let left = gap + column * columnWidth(layout)
             // Core Graphics counts from the bottom; rows run down from the top.
             let bottom = height - (index % layout.rowsPerColumn + 1) * (cell.height + gap)
-            for (position, time) in sampleTimes(row.placed, endFade: row.endFade, frameRate: ReelRender.frameRate).enumerated() {
+            for (position, time) in sampleTimes(row.placed, endFade: row.endFade, frameRate: ReelRender.frameRate)
+                .enumerated()
+            {
                 guard let frame = try? await generator.image(at: CMTime(seconds: time, preferredTimescale: 600)).image
                 else { throw ReelError.exportFailed("the preview MP4's frames could not be read for the storyboard.") }
                 let x = left + labelWidth + gap + position * (cell.width + gap)
                 context.draw(frame, in: CGRect(x: x, y: bottom, width: cell.width, height: cell.height))
             }
             let heading = String(format: "%d   %.2f\u{2013}%.2f s", index + 1, row.start, row.end)
-            drawLabel(heading, row.label, size: fontSize,
-                      in: CGRect(x: left, y: bottom, width: labelWidth, height: cell.height), context: context)
+            drawLabel(
+                heading, row.label, size: fontSize,
+                in: CGRect(x: left, y: bottom, width: labelWidth, height: cell.height), context: context)
         }
         guard let image = context.makeImage() else { throw RenderError.cannotDraw }
         do {
@@ -116,8 +122,10 @@ enum ReelStoryboard {
     /// date label, if it has one, after the time range on the same line when the line fits the box's
     /// width at `size`, and on a line of its own under the heading when it doesn't. Each line is shrunk
     /// to fit the width.
-    private static func drawLabel(_ heading: String, _ label: String?, size: CGFloat, in box: CGRect,
-                                  context: CGContext) {
+    private static func drawLabel(
+        _ heading: String, _ label: String?, size: CGFloat, in box: CGRect,
+        context: CGContext
+    ) {
         let width = box.width - CGFloat(gap)
         var lines = [heading]
         if let label {
@@ -131,7 +139,8 @@ enum ReelStoryboard {
         let drawn = lines.map { fitted($0, size: size, width: width) }
         let leading = size * 1.25
         // The baseline of the first line, so the block's middle sits at the box's middle.
-        var ascent: CGFloat = 0, descent: CGFloat = 0
+        var ascent: CGFloat = 0
+        var descent: CGFloat = 0
         CTLineGetTypographicBounds(drawn[0], &ascent, &descent, nil)
         var baseline = box.midY - (ascent - descent) / 2 + leading * CGFloat(drawn.count - 1) / 2
         for line in drawn {

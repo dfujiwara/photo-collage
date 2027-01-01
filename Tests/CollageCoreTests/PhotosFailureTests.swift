@@ -17,38 +17,48 @@ import Testing
     @Test func deniedAccessPointsToSystemSettings() {
         let failure = PhotosFailure(access: .denied)
         #expect(failure?.exitCode == 3)
-        #expect(failure?.message ==
-            "Photos access is not allowed. Allow Photo Collage in System Settings → Privacy & Security → Photos, then try again.")
+        #expect(
+            failure?.message
+                == "Photos access is not allowed. Allow Photo Collage in System Settings → Privacy & Security → Photos, then try again."
+        )
     }
 
     @Test func undecidedAccessAsksTheUserToAnswerThePrompt() {
         let failure = PhotosFailure(access: .notDetermined)
         #expect(failure?.exitCode == 3)
-        #expect(failure?.message ==
-            "Photos access was not granted. Run the command again and choose Allow when macOS asks about Photo Collage.")
+        #expect(
+            failure?.message
+                == "Photos access was not granted. Run the command again and choose Allow when macOS asks about Photo Collage."
+        )
     }
 
     @Test func restrictedAccessNamesWhoCanLiftIt() {
         let failure = PhotosFailure(access: .restricted)
         #expect(failure?.exitCode == 3)
-        #expect(failure?.message ==
-            "Photos access is restricted on this Mac by Screen Time or a device management profile. Ask the Mac's administrator to allow it.")
+        #expect(
+            failure?.message
+                == "Photos access is restricted on this Mac by Screen Time or a device management profile. Ask the Mac's administrator to allow it."
+        )
     }
 
     @Test func partialExportsExitWithFourAndPointToTheJSON() {
         let ok = PhotoResult(id: "A", outcome: .saved(URL(fileURLWithPath: "/tmp/a.jpg")))
         let bad = PhotoResult(id: "B", outcome: .failed(.unavailable()))
         #expect(PhotoReport.export([ok, ok]).failure == nil)
-        #expect(PhotoReport.export([ok, bad, bad]).failure == PhotosFailure(
-            "2 of 3 photos could not be exported; see the error for each in the JSON output.", exitCode: 4))
+        #expect(
+            PhotoReport.export([ok, bad, bad]).failure
+                == PhotosFailure(
+                    "2 of 3 photos could not be exported; see the error for each in the JSON output.", exitCode: 4))
     }
 
     @Test func thumbnailBatchesWithNoPreviewExitWithFour() {
         let slow = PhotoResult(id: "B", outcome: .failed(.timedOut(.preview)))
-        #expect(PhotoReport.thumbnails([PhotoResult(id: "A", outcome: .failed(.timedOut(.preview))), slow])
-            .failure?.exitCode == 4)
-        #expect(PhotoReport.thumbnails([PhotoResult(id: "A", outcome: .saved(URL(fileURLWithPath: "/tmp/A.jpg"))), slow])
-            .failure == nil)
+        #expect(
+            PhotoReport.thumbnails([PhotoResult(id: "A", outcome: .failed(.timedOut(.preview))), slow])
+                .failure?.exitCode == 4)
+        #expect(
+            PhotoReport.thumbnails([PhotoResult(id: "A", outcome: .saved(URL(fileURLWithPath: "/tmp/A.jpg"))), slow])
+                .failure == nil)
     }
 
     @Test func otherFailuresExitWithOne() {

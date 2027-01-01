@@ -71,8 +71,10 @@ public enum VisionSegmentScorer {
     /// ones of the same quality, not so much that a blurred face beats a sharp landscape.
     static let faceWeight = 0.3
 
-    public static func score(_ clip: URL, length: Double,
-                             findFaces: @escaping FaceFinder = { VisionFaces.find(in: $0) }) async -> [FrameScore] {
+    public static func score(
+        _ clip: URL, length: Double,
+        findFaces: @escaping FaceFinder = { VisionFaces.find(in: $0) }
+    ) async -> [FrameScore] {
         let generator = AVAssetImageGenerator(asset: AVURLAsset(url: clip))
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: frameSize, height: frameSize)
@@ -97,8 +99,10 @@ public enum VisionSegmentScorer {
 
     /// One frame's score (the formula above): sharpness, lowered when the frame has moved a lot since `previous` (a
     /// shaky or swung camera) and raised when it shows a face. A blank frame scores 0.
-    public static func score(_ frame: CGImage, after previous: CGImage? = nil,
-                             findFaces: FaceFinder = { VisionFaces.find(in: $0) }) -> Double {
+    public static func score(
+        _ frame: CGImage, after previous: CGImage? = nil,
+        findFaces: FaceFinder = { VisionFaces.find(in: $0) }
+    ) -> Double {
         let hasFace = !findFaces(frame).isEmpty
 
         var steadiness = 1.0
@@ -111,22 +115,26 @@ public enum VisionSegmentScorer {
                 steadiness = max(0, 1 - fraction / shakeLimit)
             }
         }
-        return sharpness(frame) * (1 - steadinessWeight + steadinessWeight * steadiness) * (hasFace ? 1 : 1 - faceWeight)
+        return sharpness(frame) * (1 - steadinessWeight + steadinessWeight * steadiness)
+            * (hasFace ? 1 : 1 - faceWeight)
     }
 
     /// From 0 (flat, or blurred) towards 1 (crisp detail): the variance of the Laplacian of the frame's
     /// brightness, squashed into 0...1.
     static func sharpness(_ frame: CGImage) -> Double {
-        let width = frame.width, height = frame.height
+        let width = frame.width
+        let height = frame.height
         guard width >= 3, height >= 3,
-              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
-                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
+            let context = CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
         else { return 0 }
         context.draw(frame, in: CGRect(x: 0, y: 0, width: width, height: height))
         guard let data = context.data else { return 0 }
         let row = context.bytesPerRow
         let pixels = data.assumingMemoryBound(to: UInt8.self)
-        var sum = 0.0, sumOfSquares = 0.0
+        var sum = 0.0
+        var sumOfSquares = 0.0
         for y in 1..<(height - 1) {
             for x in 1..<(width - 1) {
                 let at = { (dx: Int, dy: Int) in Double(pixels[(y + dy) * row + x + dx]) }

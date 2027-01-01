@@ -38,7 +38,8 @@ public enum ReelFitting {
     /// Whether a clip of the given upright size is cropped to fill the canvas rather than drawn whole.
     public static func cropsToFill(_ size: CGSize, canvas: CGSize) -> Bool {
         guard size.width > 0, size.height > 0 else { return true }
-        let clip = size.width / size.height, frame = canvas.width / canvas.height
+        let clip = size.width / size.height
+        let frame = canvas.width / canvas.height
         return max(clip, frame) / min(clip, frame) <= cropToFillLimit
     }
 
@@ -59,8 +60,11 @@ public enum ReelFitting {
         let extent = frame.extent
         let crop = Collage.fillCrop(aspectRatio: extent.width / extent.height, frame: canvas, subject: subject)
         let scale = canvas.width / (crop.width * extent.width)
-        let placed = frame.transformed(by: CGAffineTransform(translationX: -extent.minX - crop.minX * extent.width,
-                                                             y: -extent.minY - crop.minY * extent.height)
+        let placed = frame.transformed(
+            by: CGAffineTransform(
+                translationX: -extent.minX - crop.minX * extent.width,
+                y: -extent.minY - crop.minY * extent.height
+            )
             .concatenating(CGAffineTransform(scaleX: scale, y: scale)))
         return placed.cropped(to: CGRect(origin: .zero, size: canvas))
     }
@@ -75,8 +79,10 @@ public enum ReelFitting {
         let origin = frame.transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY))
         func centred(scale: CGFloat) -> CIImage {
             let scaled = origin.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-            return scaled.transformed(by: CGAffineTransform(translationX: (canvas.width - scaled.extent.width) / 2,
-                                                            y: (canvas.height - scaled.extent.height) / 2))
+            return scaled.transformed(
+                by: CGAffineTransform(
+                    translationX: (canvas.width - scaled.extent.width) / 2,
+                    y: (canvas.height - scaled.extent.height) / 2))
         }
         let bounds = CGRect(origin: .zero, size: canvas)
         let cover = max(canvas.width / extent.width, canvas.height / extent.height)
@@ -102,14 +108,17 @@ public struct ReelClipFailure: Codable, Equatable, Sendable {
     }
 
     static func unreadable(_ id: String) -> ReelClipFailure {
-        ReelClipFailure(id: id, reason: "unreadable",
-                        message: "The clip's file could not be read as a video. Export the clip again.")
+        ReelClipFailure(
+            id: id, reason: "unreadable",
+            message: "The clip's file could not be read as a video. Export the clip again.")
     }
 
     static func segmentOutOfRange(_ id: String, end: Double, length: Double) -> ReelClipFailure {
-        ReelClipFailure(id: id, reason: "segment_out_of_range",
-                        message: String(format: "The segment ends at %.2f s but the clip is only %.2f s long. "
-                                        + "Give an end within the clip.", end, length))
+        ReelClipFailure(
+            id: id, reason: "segment_out_of_range",
+            message: String(
+                format: "The segment ends at %.2f s but the clip is only %.2f s long. "
+                    + "Give an end within the clip.", end, length))
     }
 }
 
@@ -166,11 +175,14 @@ struct ReelEndFade: Sendable {
         guard brightness < 1 else { return image }
         let scale = CGFloat(brightness)
         return image.applyingFilter("CILinearToSRGBToneCurve")
-            .applyingFilter("CIColorMatrix", parameters: [
-                "inputRVector": CIVector(x: scale, y: 0, z: 0, w: 0),
-                "inputGVector": CIVector(x: 0, y: scale, z: 0, w: 0),
-                "inputBVector": CIVector(x: 0, y: 0, z: scale, w: 0),
-            ])
+            .applyingFilter(
+                "CIColorMatrix",
+                parameters: [
+                    "inputRVector": CIVector(x: scale, y: 0, z: 0, w: 0),
+                    "inputGVector": CIVector(x: 0, y: scale, z: 0, w: 0),
+                    "inputBVector": CIVector(x: 0, y: 0, z: scale, w: 0),
+                ]
+            )
             .applyingFilter("CISRGBToneCurveToLinear")
     }
 }
@@ -197,14 +209,19 @@ enum ReelRender {
     /// segment, passed to `detectSubjects`, at most `Collage.detectionLongEdge` pixels on its
     /// long edge; its crop aims at that subject for the whole segment, so the framing holds steady.
     /// Drafts and finals both render here, so they fit clips alike.
-    static func render(_ clips: [ReelClip], to output: URL, size: PixelSize,
-                       detectSubjects: @escaping SubjectDetector = { VisionSubjects.detect(in: $0) }
+    static func render(
+        _ clips: [ReelClip], to output: URL, size: PixelSize,
+        detectSubjects: @escaping SubjectDetector = { VisionSubjects.detect(in: $0) }
     ) async throws -> Outcome {
         let composition = AVMutableComposition()
-        guard let video = composition.addMutableTrack(withMediaType: .video,
-                                                      preferredTrackID: kCMPersistentTrackID_Invalid),
-              let audio = composition.addMutableTrack(withMediaType: .audio,
-                                                      preferredTrackID: kCMPersistentTrackID_Invalid) else {
+        guard
+            let video = composition.addMutableTrack(
+                withMediaType: .video,
+                preferredTrackID: kCMPersistentTrackID_Invalid),
+            let audio = composition.addMutableTrack(
+                withMediaType: .audio,
+                preferredTrackID: kCMPersistentTrackID_Invalid)
+        else {
             throw ReelError.exportFailed("could not set up the composition.")
         }
         let canvas = CGSize(width: size.width, height: size.height)
@@ -223,9 +240,10 @@ enum ReelRender {
         for clip in clips {
             let asset = AVURLAsset(url: clip.file)
             guard let source = try? await asset.loadTracks(withMediaType: .video).first,
-                  let length = try? await asset.load(.duration),
-                  let transform = try? await source.load(.preferredTransform),
-                  let natural = try? await source.load(.naturalSize) else {
+                let length = try? await asset.load(.duration),
+                let transform = try? await source.load(.preferredTransform),
+                let natural = try? await source.load(.naturalSize)
+            else {
                 notUsed.append(.unreadable(clip.id))
                 continue
             }
@@ -247,20 +265,25 @@ enum ReelRender {
             if let ramp = pendingEndRamp { fades.setVolumeRamp(fromStartVolume: 1, toEndVolume: 0, timeRange: ramp) }
             pendingEndRamp = nil
             if let sound = try? await asset.loadTracks(withMediaType: .audio).first,
-               (try? audio.insertTimeRange(range, of: sound, at: cursor)) != nil {
+                (try? audio.insertTimeRange(range, of: sound, at: cursor)) != nil
+            {
                 hasAudio = true
                 let fade = CMTime(seconds: min(audioFade, range.duration.seconds / 4), preferredTimescale: 600)
-                fades.setVolumeRamp(fromStartVolume: 0, toEndVolume: 1,
-                                    timeRange: CMTimeRange(start: placed.start, duration: fade))
+                fades.setVolumeRamp(
+                    fromStartVolume: 0, toEndVolume: 1,
+                    timeRange: CMTimeRange(start: placed.start, duration: fade))
                 pendingEndRamp = CMTimeRange(start: placed.end - fade, duration: fade)
             }
             let upright = natural.applying(transform)
             var subject: CGRect?
             if ReelFitting.cropsToFill(CGSize(width: abs(upright.width), height: abs(upright.height)), canvas: canvas) {
-                subject = await self.subject(of: asset, at: (range.start + range.end).seconds / 2, detect: detectSubjects)
+                subject = await self.subject(
+                    of: asset, at: (range.start + range.end).seconds / 2, detect: detectSubjects)
             }
-            instructions.append(ReelInstruction(timeRange: placed, trackID: video.trackID, clip: clip,
-                                                transform: transform, canvas: canvas, subject: subject))
+            instructions.append(
+                ReelInstruction(
+                    timeRange: placed, trackID: video.trackID, clip: clip,
+                    transform: transform, canvas: canvas, subject: subject))
             used.append(clip)
             placedRanges.append(placed.start.seconds...placed.end.seconds)
             cursor = placed.end
@@ -285,7 +308,8 @@ enum ReelRender {
         // before the compositor sees them, and they come out dim. The compositor tone-maps HDR frames
         // itself and tags every frame it draws as SDR Rec. 709.
 
-        guard let session = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetHighestQuality) else {
+        guard let session = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetHighestQuality)
+        else {
             throw ReelError.exportFailed("the export could not be set up.")
         }
         session.videoComposition = videoComposition
@@ -299,15 +323,18 @@ enum ReelRender {
             throw CollageError.cannotWrite(output.path)
         }
         try await export(session, to: output)
-        return Outcome(used: used, placed: placedRanges, notUsed: notUsed, duration: cursor.seconds,
-                       endFade: endFade)
+        return Outcome(
+            used: used, placed: placedRanges, notUsed: notUsed, duration: cursor.seconds,
+            endFade: endFade)
     }
 
     /// The subject box of the clip's upright frame at `seconds`, or nil when the frame cannot be read
     /// or nothing is found. Detection runs on a queue of its own: Vision blocks its thread while it
     /// works, and must not hold up a thread of Swift's concurrency pool.
-    private static func subject(of asset: AVURLAsset, at seconds: Double,
-                                detect: @escaping SubjectDetector) async -> CGRect? {
+    private static func subject(
+        of asset: AVURLAsset, at seconds: Double,
+        detect: @escaping SubjectDetector
+    ) async -> CGRect? {
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
         let edge = CGFloat(Collage.detectionLongEdge)
@@ -345,8 +372,9 @@ enum ReelRender {
 extension CMTimeRange {
     /// A range of seconds as a time range at 600 ticks a second, the timescale the reel's times use.
     fileprivate init(seconds: ClosedRange<Double>) {
-        self.init(start: CMTime(seconds: seconds.lowerBound, preferredTimescale: 600),
-                  end: CMTime(seconds: seconds.upperBound, preferredTimescale: 600))
+        self.init(
+            start: CMTime(seconds: seconds.lowerBound, preferredTimescale: 600),
+            end: CMTime(seconds: seconds.upperBound, preferredTimescale: 600))
     }
 }
 
@@ -368,8 +396,10 @@ final class ReelInstruction: NSObject, AVVideoCompositionInstructionProtocol, @u
     /// other. Set once, before the composition is rendered.
     var endFade: ReelEndFade?
 
-    init(timeRange: CMTimeRange, trackID: CMPersistentTrackID, clip: ReelClip, transform: CGAffineTransform,
-         canvas: CGSize, subject: CGRect?) {
+    init(
+        timeRange: CMTimeRange, trackID: CMPersistentTrackID, clip: ReelClip, transform: CGAffineTransform,
+        canvas: CGSize, subject: CGRect?
+    ) {
         self.timeRange = timeRange
         self.trackID = trackID
         requiredSourceTrackIDs = [NSNumber(value: trackID)]
@@ -423,10 +453,10 @@ final class ReelCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
             kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange, kCVPixelFormatType_420YpCbCr10BiPlanarFullRange,
             kCVPixelFormatType_422YpCbCr10BiPlanarVideoRange, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
             kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, kCVPixelFormatType_32BGRA,
-        ],
+        ]
     ]
     let requiredPixelBufferAttributesForRenderContext: [String: any Sendable] = [
-        kCVPixelBufferPixelFormatTypeKey as String: [kCVPixelFormatType_32BGRA],
+        kCVPixelBufferPixelFormatTypeKey as String: [kCVPixelFormatType_32BGRA]
     ]
 
     func renderContextChanged(_ newRenderContext: AVVideoCompositionRenderContext) {}
@@ -446,20 +476,25 @@ final class ReelCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
 
     func startRequest(_ request: AVAsynchronousVideoCompositionRequest) {
         guard let instruction = request.videoCompositionInstruction as? ReelInstruction,
-              let source = request.sourceFrame(byTrackID: instruction.trackID),
-              let output = request.renderContext.newPixelBuffer() else {
+            let source = request.sourceFrame(byTrackID: instruction.trackID),
+            let output = request.renderContext.newPixelBuffer()
+        else {
             request.finish(with: ReelError.exportFailed("a frame could not be drawn."))
             return
         }
         let image = instruction.draw(Self.sdr(source), at: request.compositionTime.seconds)
-        Self.context.render(image, to: output, bounds: CGRect(origin: .zero, size: instruction.canvas),
-                            colorSpace: Self.colorSpace)
-        CVBufferSetAttachment(output, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2,
-                              .shouldPropagate)
-        CVBufferSetAttachment(output, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_709_2,
-                              .shouldPropagate)
-        CVBufferSetAttachment(output, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2,
-                              .shouldPropagate)
+        Self.context.render(
+            image, to: output, bounds: CGRect(origin: .zero, size: instruction.canvas),
+            colorSpace: Self.colorSpace)
+        CVBufferSetAttachment(
+            output, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2,
+            .shouldPropagate)
+        CVBufferSetAttachment(
+            output, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_709_2,
+            .shouldPropagate)
+        CVBufferSetAttachment(
+            output, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2,
+            .shouldPropagate)
         request.finish(withComposedVideoFrame: output)
     }
 }

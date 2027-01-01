@@ -12,15 +12,18 @@ public enum ReelCaptureDate: Equatable, Sendable {
     init?(iso text: String) {
         let parts = text.split(separator: "-", omittingEmptySubsequences: false)
         if parts.count == 3, zip(parts, [4, 2, 2]).allSatisfy({ $0.count == $1 && $0.allSatisfy(\.isASCII) }),
-           let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]) {
+            let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2])
+        {
             var calendar = Calendar(identifier: .gregorian)
             calendar.timeZone = TimeZone(identifier: "UTC")!
             guard DateComponents(year: year, month: month, day: day).isValidDate(in: calendar) else { return nil }
             self = .day(year: year, month: month, day: day)
             return
         }
-        for options: ISO8601DateFormatter.Options in [[.withInternetDateTime],
-                                                      [.withInternetDateTime, .withFractionalSeconds]] {
+        for options: ISO8601DateFormatter.Options in [
+            [.withInternetDateTime],
+            [.withInternetDateTime, .withFractionalSeconds],
+        ] {
             let formatter = ISO8601DateFormatter()
             formatter.formatOptions = options
             if let date = formatter.date(from: text) {
@@ -56,19 +59,24 @@ enum ReelDateLabelChoice {
 
     /// The clips, in playing order, with the labels chosen for them. `dates` gives each clip's date by
     /// Photos ID.
-    static func label(_ clips: [ReelEdit.Clip], dates: [String: ReelCaptureDate], locale: Locale,
-                      timeZone: TimeZone) -> [ReelEdit.Clip] {
+    static func label(
+        _ clips: [ReelEdit.Clip], dates: [String: ReelCaptureDate], locale: Locale,
+        timeZone: TimeZone
+    ) -> [ReelEdit.Clip] {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
         var unlabelled = clips
         for index in unlabelled.indices { unlabelled[index].label = nil }
         let moments = clips.compactMap { dates[$0.id]?.date(in: calendar) }
         guard moments.count == clips.count, let first = moments.first, let last = moments.last,
-              zip(moments, moments.dropFirst()).allSatisfy({ $0 <= $1 }),
-              !calendar.isDate(first, inSameDayAs: last) else { return unlabelled }
+            zip(moments, moments.dropFirst()).allSatisfy({ $0 <= $1 }),
+            !calendar.isDate(first, inSameDayAs: last)
+        else { return unlabelled }
 
-        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: first),
-                                           to: calendar.startOfDay(for: last)).day!
+        let days = calendar.dateComponents(
+            [.day], from: calendar.startOfDay(for: first),
+            to: calendar.startOfDay(for: last)
+        ).day!
         let byMonth = days > longestDaySpan
         let withYear = calendar.component(.year, from: first) != calendar.component(.year, from: last)
         let units: Set<Calendar.Component> = byMonth ? [.year, .month] : [.year, .month, .day]
@@ -76,8 +84,10 @@ enum ReelDateLabelChoice {
         formatter.locale = locale
         formatter.calendar = calendar
         formatter.timeZone = timeZone
-        formatter.setLocalizedDateFormatFromTemplate(byMonth ? (withYear ? "MMMyyyy" : "MMMM")
-                                                             : (withYear ? "MMMdyyyy" : "MMMd"))
+        formatter.setLocalizedDateFormatFromTemplate(
+            byMonth
+                ? (withYear ? "MMMyyyy" : "MMMM")
+                : (withYear ? "MMMdyyyy" : "MMMd"))
 
         var labelled = unlabelled
         var shown = calendar.dateComponents(units, from: first)

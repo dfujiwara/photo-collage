@@ -4,8 +4,8 @@ import CoreVideo
 import Foundation
 import ImageIO
 import Testing
-import Vision
 import VideoToolbox
+import Vision
 
 /// A colour as 0-255 sRGB components.
 struct RGB: Equatable {
@@ -32,11 +32,15 @@ struct RGB: Equatable {
 /// The colour at the middle of a frame.
 func middleColor(of frame: CGImage) -> RGB {
     var pixel = [UInt8](repeating: 0, count: 4)
-    let context = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-                            space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
-    context?.draw(frame, in: CGRect(x: -CGFloat(frame.width) / 2, y: -CGFloat(frame.height) / 2,
-                                    width: CGFloat(frame.width), height: CGFloat(frame.height)))
+    let context = CGContext(
+        data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+    context?.draw(
+        frame,
+        in: CGRect(
+            x: -CGFloat(frame.width) / 2, y: -CGFloat(frame.height) / 2,
+            width: CGFloat(frame.width), height: CGFloat(frame.height)))
     return RGB(red: Int(pixel[0]), green: Int(pixel[1]), blue: Int(pixel[2]))
 }
 
@@ -73,28 +77,36 @@ enum Rotation {
 /// time in seconds on. `top` paints the top quarter of the stored frame over the bands, as a marker
 /// of which way up it is; `rotation` is the preferred transform the clip plays upright by.
 enum SyntheticClip {
-    static func write(to url: URL, width: Int, height: Int, seconds: Double, bands: [RGB],
-                      scenes: [(from: Double, bands: [RGB])] = [], top: RGB? = nil, rotation: Rotation = .none,
-                      tone: Bool = true, fps: Int32 = 30) async throws {
+    static func write(
+        to url: URL, width: Int, height: Int, seconds: Double, bands: [RGB],
+        scenes: [(from: Double, bands: [RGB])] = [], top: RGB? = nil, rotation: Rotation = .none,
+        tone: Bool = true, fps: Int32 = 30
+    ) async throws {
         try? FileManager.default.removeItem(at: url)
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
-        let video = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
-        ])
+        let video = AVAssetWriterInput(
+            mediaType: .video,
+            outputSettings: [
+                AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
+            ])
         video.expectsMediaDataInRealTime = false
         video.transform = rotation.transform(width: width, height: height)
-        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: video, sourcePixelBufferAttributes: [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-            kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height,
-        ])
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(
+            assetWriterInput: video,
+            sourcePixelBufferAttributes: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height,
+            ])
         writer.add(video)
         let sampleRate = 44_100.0
         var audio: AVAssetWriterInput?
         if tone {
-            let input = AVAssetWriterInput(mediaType: .audio, outputSettings: [
-                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: sampleRate, AVNumberOfChannelsKey: 1,
-                AVEncoderBitRateKey: 64_000,
-            ])
+            let input = AVAssetWriterInput(
+                mediaType: .audio,
+                outputSettings: [
+                    AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: sampleRate, AVNumberOfChannelsKey: 1,
+                    AVEncoderBitRateKey: 64_000,
+                ])
             input.expectsMediaDataInRealTime = false
             writer.add(input)
             audio = input
@@ -136,7 +148,8 @@ enum SyntheticClip {
                 while audio.isReadyForMoreMediaData && written < totalSamples {
                     let count = min(4096, totalSamples - written)
                     guard let buffer = try? toneBuffer(start: written, count: count, sampleRate: sampleRate),
-                          audio.append(buffer) else {
+                        audio.append(buffer)
+                    else {
                         failed = true
                         written = totalSamples
                         break
@@ -161,24 +174,30 @@ enum SyntheticClip {
     /// BT.2020 with the given transfer function. Each band holds its SDR colour placed at reference
     /// white the way BT.2408 maps SDR into HDR (SDR white at 203 nits), so a correct conversion back to
     /// SDR gives the same colours.
-    static func writeHDR(to url: URL, transfer: HDRTransfer, width: Int, height: Int, seconds: Double,
-                         bands: [RGB], fps: Int32 = 30) async throws {
+    static func writeHDR(
+        to url: URL, transfer: HDRTransfer, width: Int, height: Int, seconds: Double,
+        bands: [RGB], fps: Int32 = 30
+    ) async throws {
         try? FileManager.default.removeItem(at: url)
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
-        let video = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: AVVideoCodecType.hevc, AVVideoWidthKey: width, AVVideoHeightKey: height,
-            AVVideoCompressionPropertiesKey: [AVVideoProfileLevelKey: kVTProfileLevel_HEVC_Main10_AutoLevel],
-            AVVideoColorPropertiesKey: [
-                AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_2020,
-                AVVideoTransferFunctionKey: transfer.name,
-                AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_2020,
-            ],
-        ])
+        let video = AVAssetWriterInput(
+            mediaType: .video,
+            outputSettings: [
+                AVVideoCodecKey: AVVideoCodecType.hevc, AVVideoWidthKey: width, AVVideoHeightKey: height,
+                AVVideoCompressionPropertiesKey: [AVVideoProfileLevelKey: kVTProfileLevel_HEVC_Main10_AutoLevel],
+                AVVideoColorPropertiesKey: [
+                    AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_2020,
+                    AVVideoTransferFunctionKey: transfer.name,
+                    AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_2020,
+                ],
+            ])
         video.expectsMediaDataInRealTime = false
-        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: video, sourcePixelBufferAttributes: [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
-            kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height,
-        ])
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(
+            assetWriterInput: video,
+            sourcePixelBufferAttributes: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
+                kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height,
+            ])
         writer.add(video)
         guard writer.startWriting() else { throw writer.error ?? CancellationError() }
         writer.startSession(atSourceTime: .zero)
@@ -238,11 +257,13 @@ enum SyntheticClip {
         var buffer: CVPixelBuffer?
         CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange, nil, &buffer)
         guard let buffer else { throw CancellationError() }
-        CVBufferSetAttachment(buffer, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_2020,
-                              .shouldPropagate)
+        CVBufferSetAttachment(
+            buffer, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_2020,
+            .shouldPropagate)
         CVBufferSetAttachment(buffer, kCVImageBufferTransferFunctionKey, transfer.name as CFString, .shouldPropagate)
-        CVBufferSetAttachment(buffer, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_2020,
-                              .shouldPropagate)
+        CVBufferSetAttachment(
+            buffer, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_2020,
+            .shouldPropagate)
         let codes = bands.map { color -> (y: UInt16, cb: UInt16, cr: UInt16) in
             let (r, g, b) = transfer == .hlg ? hlgSignal(color) : pqSignal(color)
             let luma = 0.2627 * r + 0.6780 * g + 0.0593 * b
@@ -280,7 +301,8 @@ enum SyntheticClip {
         let row = CVPixelBufferGetBytesPerRow(buffer)
         for y in 0..<height {
             for x in 0..<width {
-                let color = top.flatMap { y < height / 4 ? $0 : nil }
+                let color =
+                    top.flatMap { y < height / 4 ? $0 : nil }
                     ?? bands[min(bands.count - 1, x * bands.count / width)]
                 let pixel = base + y * row + x * 4
                 pixel[0] = UInt8(color.blue)
@@ -305,19 +327,22 @@ enum SyntheticClip {
             mBytesPerPacket: 2, mFramesPerPacket: 1, mBytesPerFrame: 2, mChannelsPerFrame: 1, mBitsPerChannel: 16,
             mReserved: 0)
         var format: CMAudioFormatDescription?
-        CMAudioFormatDescriptionCreate(allocator: nil, asbd: &description, layoutSize: 0, layout: nil,
-                                       magicCookieSize: 0, magicCookie: nil, extensions: nil,
-                                       formatDescriptionOut: &format)
+        CMAudioFormatDescriptionCreate(
+            allocator: nil, asbd: &description, layoutSize: 0, layout: nil,
+            magicCookieSize: 0, magicCookie: nil, extensions: nil,
+            formatDescriptionOut: &format)
         var block: CMBlockBuffer?
         let bytes = count * 2
-        CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: nil, blockLength: bytes,
-                                           blockAllocator: nil, customBlockSource: nil, offsetToData: 0,
-                                           dataLength: bytes, flags: kCMBlockBufferAssureMemoryNowFlag,
-                                           blockBufferOut: &block)
+        CMBlockBufferCreateWithMemoryBlock(
+            allocator: nil, memoryBlock: nil, blockLength: bytes,
+            blockAllocator: nil, customBlockSource: nil, offsetToData: 0,
+            dataLength: bytes, flags: kCMBlockBufferAssureMemoryNowFlag,
+            blockBufferOut: &block)
         guard let block, let format else { throw CancellationError() }
         samples.withUnsafeBytes { raw in
-            _ = CMBlockBufferReplaceDataBytes(with: raw.baseAddress!, blockBuffer: block, offsetIntoDestination: 0,
-                                              dataLength: bytes)
+            _ = CMBlockBufferReplaceDataBytes(
+                with: raw.baseAddress!, blockBuffer: block, offsetIntoDestination: 0,
+                dataLength: bytes)
         }
         var buffer: CMSampleBuffer?
         CMAudioSampleBufferCreateReadyWithPacketDescriptions(
@@ -358,9 +383,11 @@ struct ReelReader {
         func value(_ key: CFString) -> String? {
             CMFormatDescriptionGetExtension(format, extensionKey: key) as? String
         }
-        return (value(kCMFormatDescriptionExtension_ColorPrimaries),
-                value(kCMFormatDescriptionExtension_TransferFunction),
-                value(kCMFormatDescriptionExtension_YCbCrMatrix))
+        return (
+            value(kCMFormatDescriptionExtension_ColorPrimaries),
+            value(kCMFormatDescriptionExtension_TransferFunction),
+            value(kCMFormatDescriptionExtension_YCbCrMatrix)
+        )
     }
 
     func hasAudio() async throws -> Bool { !(try await asset.loadTracks(withMediaType: .audio)).isEmpty }
@@ -373,13 +400,18 @@ struct ReelReader {
         let image = try await generator.image(at: CMTime(seconds: seconds, preferredTimescale: 600)).image
         var pixel = [UInt8](repeating: 0, count: 4)
         pixel.withUnsafeMutableBytes { raw in
-            let context = CGContext(data: raw.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-                                    space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                    bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+            let context = CGContext(
+                data: raw.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
             // Draw the image shifted so the sampled pixel lands on the 1x1 context.
-            let px = Double(image.width) * x, py = Double(image.height) * (1 - y)
-            context.draw(image, in: CGRect(x: -px.rounded(.down), y: -py.rounded(.down),
-                                           width: Double(image.width), height: Double(image.height)))
+            let px = Double(image.width) * x
+            let py = Double(image.height) * (1 - y)
+            context.draw(
+                image,
+                in: CGRect(
+                    x: -px.rounded(.down), y: -py.rounded(.down),
+                    width: Double(image.width), height: Double(image.height)))
         }
         return RGB(red: Int(pixel[0]), green: Int(pixel[1]), blue: Int(pixel[2]))
     }
@@ -388,22 +420,27 @@ struct ReelReader {
     /// the fractions of the frame's height (from the top) between which they lie. `rows` and `columns`
     /// limit the count to a stretch of the frame's height and width, as fractions from the top left.
     func lettering(at seconds: Double, rows: ClosedRange<Double> = 0...1, columns: ClosedRange<Double> = 0...1)
-        async throws -> (count: Int, top: Double, bottom: Double) {
+        async throws -> (count: Int, top: Double, bottom: Double)
+    {
         try await pixels(at: seconds, rows: rows, columns: columns) { $0 > 215 && $1 > 215 && $2 > 215 }
     }
 
     /// How many pixels in a stretch of the frame at `seconds` are shaded: below 200 in every channel,
     /// and where they lie, as `lettering` gives it.
     func shade(at seconds: Double, rows: ClosedRange<Double> = 0...1, columns: ClosedRange<Double> = 0...1)
-        async throws -> (count: Int, top: Double, bottom: Double) {
+        async throws -> (count: Int, top: Double, bottom: Double)
+    {
         try await pixels(at: seconds, rows: rows, columns: columns) { $0 < 200 && $1 < 200 && $2 < 200 }
     }
 
     /// How many pixels in a stretch of the frame at `seconds` match `matching`, given their red, green
     /// and blue, and where they lie, as `lettering` gives it.
-    func pixels(at seconds: Double, rows: ClosedRange<Double>, columns: ClosedRange<Double>,
-                        matching: (UInt8, UInt8, UInt8) -> Bool) async throws
-        -> (count: Int, top: Double, bottom: Double) {
+    func pixels(
+        at seconds: Double, rows: ClosedRange<Double>, columns: ClosedRange<Double>,
+        matching: (UInt8, UInt8, UInt8) -> Bool
+    ) async throws
+        -> (count: Int, top: Double, bottom: Double)
+    {
         let generator = AVAssetImageGenerator(asset: asset)
         generator.requestedTimeToleranceBefore = .zero
         generator.requestedTimeToleranceAfter = .zero
@@ -411,14 +448,19 @@ struct ReelReader {
         let (width, height) = (image.width, image.height)
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
         pixels.withUnsafeMutableBytes { raw in
-            let context = CGContext(data: raw.baseAddress, width: width, height: height, bitsPerComponent: 8,
-                                    bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                    bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+            let context = CGContext(
+                data: raw.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
             context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         }
-        var count = 0, top = height, bottom = -1
-        let first = Int(rows.lowerBound * Double(height)), last = Int(rows.upperBound * Double(height))
-        let left = Int(columns.lowerBound * Double(width)), right = Int(columns.upperBound * Double(width))
+        var count = 0
+        var top = height
+        var bottom = -1
+        let first = Int(rows.lowerBound * Double(height))
+        let last = Int(rows.upperBound * Double(height))
+        let left = Int(columns.lowerBound * Double(width))
+        let right = Int(columns.upperBound * Double(width))
         for y in max(0, first)..<min(height, last) {
             for x in max(0, left)..<min(width, right) {
                 let pixel = (y * width + x) * 4
@@ -436,10 +478,12 @@ struct ReelReader {
         guard let track = try await asset.loadTracks(withMediaType: .audio).first else { return [] }
         let reader = try AVAssetReader(asset: asset)
         let rate = 44_100.0
-        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
-            AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true,
-            AVLinearPCMIsNonInterleaved: false, AVNumberOfChannelsKey: 1, AVSampleRateKey: rate,
-        ])
+        let output = AVAssetReaderTrackOutput(
+            track: track,
+            outputSettings: [
+                AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true,
+                AVLinearPCMIsNonInterleaved: false, AVNumberOfChannelsKey: 1, AVSampleRateKey: rate,
+            ])
         reader.add(output)
         reader.startReading()
         var samples: [Float] = []
@@ -465,7 +509,8 @@ struct StoryboardReader {
 
     init(_ url: URL) throws {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { throw CancellationError() }
+            let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
+        else { throw CancellationError() }
         self.image = image
     }
 
@@ -481,13 +526,16 @@ struct StoryboardReader {
     /// The colour at a fraction of a frame's width and height (from its top left), for the frame at
     /// `frame` (0, 1 or 2) in row `row` (from 0, in playing order). A frame too dark or grey to be found
     /// fails the test and reads as black.
-    func color(row: Int, frame: Int, x: Double, y: Double,
-               sourceLocation: SourceLocation = #_sourceLocation) -> RGB {
+    func color(
+        row: Int, frame: Int, x: Double, y: Double,
+        sourceLocation: SourceLocation = #_sourceLocation
+    ) -> RGB {
         let frames = frames()
         guard frames.indices.contains(row), frames[row].indices.contains(frame) else {
             let counts = frames.map(\.count)
-            Issue.record("The storyboard has no colourful frame \(frame) in row \(row); its rows' frames: \(counts)",
-                         sourceLocation: sourceLocation)
+            Issue.record(
+                "The storyboard has no colourful frame \(frame) in row \(row); its rows' frames: \(counts)",
+                sourceLocation: sourceLocation)
             return RGB(red: 0, green: 0, blue: 0)
         }
         return color(in: frames[row][frame], x: x, y: y)
@@ -516,9 +564,10 @@ struct StoryboardReader {
         let (width, height) = (image.width, image.height)
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
         pixels.withUnsafeMutableBytes { raw in
-            let context = CGContext(data: raw.baseAddress, width: width, height: height, bitsPerComponent: 8,
-                                    bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                    bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+            let context = CGContext(
+                data: raw.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
             context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         }
         return pixels
@@ -530,8 +579,9 @@ struct StoryboardReader {
     }
 
     private func color(in frame: (x: Range<Int>, y: Range<Int>), x: Double, y: Double) -> RGB {
-        color(pixels, frame.x.lowerBound + Int(Double(frame.x.count) * x),
-              frame.y.lowerBound + Int(Double(frame.y.count) * y))
+        color(
+            pixels, frame.x.lowerBound + Int(Double(frame.x.count) * x),
+            frame.y.lowerBound + Int(Double(frame.y.count) * y))
     }
 
     /// The bands of rows holding colourful pixels, each with the colourful stretches across its middle.
@@ -574,11 +624,16 @@ struct StoryboardReader {
         let rows = frames()
         var found = Array(repeating: [(x: Double, y: Double, height: Double, text: String)](), count: rows.count)
         for (text, box) in try read() {
-            let x = box.midX * Double(width), y = (1 - box.midY) * Double(height)
+            let x = box.midX * Double(width)
+            let y = (1 - box.midY) * Double(height)
             let inFrame = rows.joined().contains { $0.x.contains(Int(x)) && $0.y.contains(Int(y)) }
             guard !inFrame else { continue }
-            let beside = rows.indices.filter { rows[$0].first.map { Double($0.x.lowerBound) > x
-                && Double($0.y.lowerBound) <= y && y < Double($0.y.upperBound) } ?? false }
+            let beside = rows.indices.filter {
+                rows[$0].first.map {
+                    Double($0.x.lowerBound) > x
+                        && Double($0.y.lowerBound) <= y && y < Double($0.y.upperBound)
+                } ?? false
+            }
             guard let row = beside.min(by: { rows[$0][0].x.lowerBound < rows[$1][0].x.lowerBound }) else { continue }
             found[row].append((box.minX, y, box.height * Double(height), text))
         }

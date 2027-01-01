@@ -28,14 +28,17 @@ public struct PhotosFailure: Error, Equatable, Sendable {
         case .authorized, .limited:
             return nil
         case .denied:
-            self.init("Photos access is not allowed. Allow Photo Collage in System Settings → Privacy & Security → "
-                      + "Photos, then try again.", exitCode: 3)
+            self.init(
+                "Photos access is not allowed. Allow Photo Collage in System Settings → Privacy & Security → "
+                    + "Photos, then try again.", exitCode: 3)
         case .notDetermined:
-            self.init("Photos access was not granted. Run the command again and choose Allow when macOS asks "
-                      + "about Photo Collage.", exitCode: 3)
+            self.init(
+                "Photos access was not granted. Run the command again and choose Allow when macOS asks "
+                    + "about Photo Collage.", exitCode: 3)
         case .restricted:
-            self.init("Photos access is restricted on this Mac by Screen Time or a device management profile. "
-                      + "Ask the Mac's administrator to allow it.", exitCode: 3)
+            self.init(
+                "Photos access is restricted on this Mac by Screen Time or a device management profile. "
+                    + "Ask the Mac's administrator to allow it.", exitCode: 3)
         }
     }
 

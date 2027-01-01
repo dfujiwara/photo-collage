@@ -103,15 +103,18 @@ struct Ring {
     init(_ structure: Structure, random: inout SeededRandom) {
         (cluster, room, spot, round) = (structure.cluster, structure.room, structure.spot, structure.round)
         let unwrapped = Side.allCases.filter { structure.bands[$0] == nil }
-        open = CGVector(dx: unwrapped.reduce(0) { $0 + ($1 == .right ? 1 : $1 == .left ? -1 : 0) },
-                        dy: unwrapped.reduce(0) { $0 + ($1 == .top ? 1 : $1 == .bottom ? -1 : 0) })
+        open = CGVector(
+            dx: unwrapped.reduce(0) { $0 + ($1 == .right ? 1 : $1 == .left ? -1 : 0) },
+            dy: unwrapped.reduce(0) { $0 + ($1 == .top ? 1 : $1 == .bottom ? -1 : 0) })
         let nudge = CGVector(dx: random.unit(), dy: random.unit())
-        titleCard = Self.titleCard(structure.cardSize, in: structure.bands[structure.cardSide]!, side: structure.cardSide,
-                                   corner: structure.corners, gap: structure.gap, nudge: nudge)
-        (cells, inHorizontalBand) = Self.cells(structure.prints, in: structure.bands, corner: structure.corners,
-                                               card: titleCard, cardSide: structure.cardSide,
-                                               thickness: structure.thickness, natural: structure.natural,
-                                               deepFirst: round.isMultiple(of: 2), gap: structure.gap, random: &random)
+        titleCard = Self.titleCard(
+            structure.cardSize, in: structure.bands[structure.cardSide]!, side: structure.cardSide,
+            corner: structure.corners, gap: structure.gap, nudge: nudge)
+        (cells, inHorizontalBand) = Self.cells(
+            structure.prints, in: structure.bands, corner: structure.corners,
+            card: titleCard, cardSide: structure.cardSide,
+            thickness: structure.thickness, natural: structure.natural,
+            deepFirst: round.isMultiple(of: 2), gap: structure.gap, random: &random)
     }
 }
 
@@ -119,8 +122,10 @@ extension Ring {
     /// The seed's structure: `needs` gives, for a cluster area, the shapes the featured photos fill,
     /// and the bands deepen to bring the area to one of them; and the area of the box round the
     /// featured frames filling it, which the bands thin to bring within its band.
-    static func structure(prints: Int, in bounds: CGRect, gap: CGFloat, corner: TitleCorner, seed: Int,
-                          cluster needs: Cluster) -> Structure {
+    static func structure(
+        prints: Int, in bounds: CGRect, gap: CGFloat, corner: TitleCorner, seed: Int,
+        cluster needs: Cluster
+    ) -> Structure {
         let (target, least, printFloor) = (needs.area.upperBound, needs.area.lowerBound, needs.printFloor)
         let (clusterShapes, featuredArea) = (needs.shapes, needs.filledArea)
         let corners = Side.of(corner)
@@ -140,25 +145,30 @@ extension Ring {
         // The cluster area a wrap leaves at a thickness, and the depths and insets that leave it, the
         // cluster `insetShare` of a band and its gap in from each unwrapped side.
         func layout(_ sides: Set<Side>, thickness: CGFloat, insetShare: (Side) -> CGFloat)
-            -> (area: CGRect, depth: [Side: CGFloat], inset: [Side: CGFloat]) {
+            -> (area: CGRect, depth: [Side: CGFloat], inset: [Side: CGFloat])
+        {
             // No band thins below a print cell at the floor, and the card's keeps room for the card.
-            let floor = Dictionary(uniqueKeysWithValues: sides.map { side in
-                (side, max(card(sides).floor[side] ?? 0, prints > 0 ? printFloor / Self.cellSizes.lowerBound : 0))
-            })
+            let floor = Dictionary(
+                uniqueKeysWithValues: sides.map { side in
+                    (side, max(card(sides).floor[side] ?? 0, prints > 0 ? printFloor / Self.cellSizes.lowerBound : 0))
+                })
             var depth = [Side: CGFloat]()
             for side in sides { depth[side] = max(thickness, floor[side] ?? 0) }
             var inset = [Side: CGFloat]()
             for side in Side.allCases where depth[side] == nil { inset[side] = (thickness + gap) * insetShare(side) }
             let area = Self.cluster(in: bounds, depth: depth, inset: inset, gap: gap)
-            (depth, inset) = Self.fitting(area, to: clusterShapes(area), depth: depth, floor: floor, inset: inset,
-                                          thickness: thickness)
+            (depth, inset) = Self.fitting(
+                area, to: clusterShapes(area), depth: depth, floor: floor, inset: inset,
+                thickness: thickness)
             return (Self.cluster(in: bounds, depth: depth, inset: inset, gap: gap), depth, inset)
         }
         // Shares of the bounds, rounded, so a draft and the full-size collage, whose areas differ by
         // rounding error, rank and keep the wraps the same.
         func share(_ area: CGFloat) -> CGFloat { (100 * area / (bounds.width * bounds.height)).rounded() / 100 }
-        let (sides, round) = Self.sides(prints: prints, corner: corners, landscape: bounds.width >= bounds.height,
-                                        seed: seed, least: share(least)) { option in
+        let (sides, round) = Self.sides(
+            prints: prints, corner: corners, landscape: bounds.width >= bounds.height,
+            seed: seed, least: share(least)
+        ) { option in
             // The most room this wrap leaves the featured photos: at its thinnest, the cluster against
             // the unwrapped sides.
             let natural = card(option).natural
@@ -171,7 +181,8 @@ extension Ring {
         let insets = Dictionary(uniqueKeysWithValues: Side.allCases.map { ($0, structure.unit()) })
         let spot = CGVector(dx: structure.unit(), dy: structure.unit())
         func seeded(_ side: Side) -> CGFloat {
-            Self.unwrappedInset.lowerBound + (Self.unwrappedInset.upperBound - Self.unwrappedInset.lowerBound) * insets[side]!
+            Self.unwrappedInset.lowerBound + (Self.unwrappedInset.upperBound - Self.unwrappedInset.lowerBound) * insets[
+                side]!
         }
         // Thin the bands until the featured photos reach their target; then, if they still fall short,
         // move the cluster out toward the unwrapped sides.
@@ -185,12 +196,12 @@ extension Ring {
         func shrunk(_ k: CGFloat) -> CGRect {
             area.insetBy(dx: area.width * (1 - k) / 2, dy: area.height * (1 - k) / 2)
         }
-        return Structure(cluster: area, room: shrunk(Self.largest(in: 0...1) { featuredArea(shrunk($0)) <= target }),
-                         spot: spot, round: round, bands: Self.bands(depth, in: bounds, gap: gap),
-                         cardSize: cardSize, cardSide: cardSide, corners: corners,
-                         prints: prints, thickness: thickness, natural: natural, gap: gap)
+        return Structure(
+            cluster: area, room: shrunk(Self.largest(in: 0...1) { featuredArea(shrunk($0)) <= target }),
+            spot: spot, round: round, bands: Self.bands(depth, in: bounds, gap: gap),
+            cardSize: cardSize, cardSide: cardSide, corners: corners,
+            prints: prints, thickness: thickness, natural: natural, gap: gap)
     }
-
 
     /// The largest value in `range` that `holds`, which holds from the range's start up to some point;
     /// the start itself when it holds nowhere.
@@ -216,23 +227,28 @@ extension Ring {
     /// thin first, as far as `floor` and `thinnestBand` allow; then the excess length on the other axis
     /// goes to the wrapped bands there, as far as `deepestBand` allows, and last to the unwrapped
     /// insets on that axis. What's left the featured photos leave as margin.
-    private static func fitting(_ area: CGRect, to shapes: ClosedRange<CGFloat>, depth: [Side: CGFloat],
-                                floor: [Side: CGFloat], inset: [Side: CGFloat], thickness: CGFloat)
-        -> (depth: [Side: CGFloat], inset: [Side: CGFloat]) {
+    private static func fitting(
+        _ area: CGRect, to shapes: ClosedRange<CGFloat>, depth: [Side: CGFloat],
+        floor: [Side: CGFloat], inset: [Side: CGFloat], thickness: CGFloat
+    )
+        -> (depth: [Side: CGFloat], inset: [Side: CGFloat])
+    {
         guard area.width > 0, area.height > 0 else { return (depth, inset) }
         let shape = area.width / area.height
         guard !shapes.contains(shape) else { return (depth, inset) }
         let tooTall = shape < shapes.lowerBound
         let target = tooTall ? shapes.lowerBound : shapes.upperBound
         // The bands across the short dimension, and those across the long one.
-        let (pinching, spare): ([Side], [Side]) = tooTall ? ([.left, .right], [.top, .bottom]) : ([.top, .bottom], [.left, .right])
+        let (pinching, spare): ([Side], [Side]) =
+            tooTall ? ([.left, .right], [.top, .bottom]) : ([.top, .bottom], [.left, .right])
         var (depth, inset) = (depth, inset)
         var (short, long) = tooTall ? (area.width, area.height) : (area.height, area.width)
         let scale = tooTall ? target : 1 / target
         let thin = pinching.filter { depth[$0] != nil }
         let need = long * scale - short
         for side in thin {
-            let cut = max(0, min(need / CGFloat(thin.count), depth[side]! - max(floor[side] ?? 0, thinnestBand * thickness)))
+            let cut = max(
+                0, min(need / CGFloat(thin.count), depth[side]! - max(floor[side] ?? 0, thinnestBand * thickness)))
             depth[side]! -= cut
             short += cut
         }
@@ -257,9 +273,11 @@ extension Ring {
     /// when none has that much, all but the roomiest. Each round of the seeds through the list swaps
     /// which prints reach deep and moves the featured tuck, so seeds a round apart differ too (`round`).
     /// No prints get a single band, for the card.
-    private static func sides(prints: Int, corner: (horizontal: Side, vertical: Side, outgoing: Side),
-                              landscape: Bool, seed: Int, least: CGFloat,
-                              room: (Set<Side>) -> CGFloat) -> (sides: Set<Side>, round: Int) {
+    private static func sides(
+        prints: Int, corner: (horizontal: Side, vertical: Side, outgoing: Side),
+        landscape: Bool, seed: Int, least: CGFloat,
+        room: (Set<Side>) -> CGFloat
+    ) -> (sides: Set<Side>, round: Int) {
         let (h, v) = (corner.horizontal, corner.vertical)
         if prints == 0 {
             // The card's lone band along the side that leaves the featured photos the most room; along
@@ -268,11 +286,16 @@ extension Ring {
             return (room(along) > room(across) ? along : across, seed - 1)
         }
         let two: [Set<Side>] = [[h, v], [h, v.opposite], [v, h.opposite]]
-        let three: [Set<Side>] = [[h, v, v.opposite], [h, v, h.opposite], [h, h.opposite, v.opposite],
-                                  [v, v.opposite, h.opposite]]
-        let listed: [Set<Side>] = prints >= threeSidesFrom ? three
-            : prints >= 4 ? [two[0], three[0], two[1], three[1], two[2], three[2], three[3]]
-            : two
+        let three: [Set<Side>] = [
+            [h, v, v.opposite], [h, v, h.opposite], [h, h.opposite, v.opposite],
+            [v, v.opposite, h.opposite],
+        ]
+        let listed: [Set<Side>] =
+            prints >= threeSidesFrom
+            ? three
+            : prints >= 4
+                ? [two[0], three[0], two[1], three[1], two[2], three[2], three[3]]
+                : two
         let ranked = listed.enumerated().map { ($0, room($1), $1) }.sorted { ($0.1, -$0.0) > ($1.1, -$1.0) }
         let enough = min(least, ranked[0].1)
         let options = ranked.filter { $0.1 >= enough }.map(\.2)
@@ -324,30 +347,39 @@ extension Ring {
 
     /// The card in its corner of the band, nudged a seeded little inward along and across the band:
     /// `nudge` holds two seeded values in 0..<1.
-    private static func titleCard(_ card: CGSize, in band: CGRect, side: Side,
-                                  corner: (horizontal: Side, vertical: Side, outgoing: Side),
-                                  gap: CGFloat, nudge: CGVector) -> CGRect {
+    private static func titleCard(
+        _ card: CGSize, in band: CGRect, side: Side,
+        corner: (horizontal: Side, vertical: Side, outgoing: Side),
+        gap: CGFloat, nudge: CGVector
+    ) -> CGRect {
         let along = nudge.dx * gap * 0.5
         let slack = side.isHorizontal ? min(band.height - card.height, gap) : min(band.width - card.width, gap)
         let (alongX, alongY) = side.isHorizontal ? (along, slack * nudge.dy) : (slack * nudge.dy, along)
         func hug(_ low: CGFloat, _ high: CGFloat, _ size: CGFloat, atLow: Bool, by inset: CGFloat) -> CGFloat {
             atLow ? low + inset : high - size - inset
         }
-        return CGRect(x: hug(band.minX, band.maxX, card.width, atLow: corner.vertical.isLow, by: alongX),
-                      y: hug(band.minY, band.maxY, card.height, atLow: corner.horizontal.isLow, by: alongY),
-                      width: card.width, height: card.height)
+        return CGRect(
+            x: hug(band.minX, band.maxX, card.width, atLow: corner.vertical.isLow, by: alongX),
+            y: hug(band.minY, band.maxY, card.height, atLow: corner.horizontal.isLow, by: alongY),
+            width: card.width, height: card.height)
     }
 
     /// The cluster takes the rest: a gap in from each band, and `inset` in from each unwrapped side.
-    private static func cluster(in bounds: CGRect, depth: [Side: CGFloat], inset: [Side: CGFloat],
-                                gap: CGFloat) -> CGRect {
+    private static func cluster(
+        in bounds: CGRect, depth: [Side: CGFloat], inset: [Side: CGFloat],
+        gap: CGFloat
+    ) -> CGRect {
         var area = bounds
         for side in Side.allCases {
             let inset = depth[side].map { $0 + gap } ?? inset[side]!
             switch side {
             case .top: area.size.height -= inset
-            case .bottom: area.origin.y += inset; area.size.height -= inset
-            case .left: area.origin.x += inset; area.size.width -= inset
+            case .bottom:
+                area.origin.y += inset
+                area.size.height -= inset
+            case .left:
+                area.origin.x += inset
+                area.size.width -= inset
             case .right: area.size.width -= inset
             }
         }
@@ -359,11 +391,13 @@ extension Ring {
     /// prints that will reach deep sit at the band's inner edge and the shallow ones at its outer
     /// edge, alternately. A cell's length follows the ring's `natural` thickness, so a sparse ring
     /// thinned to give the featured photos room still has print-sized cells.
-    private static func cells(_ prints: Int, in bands: [Side: CGRect],
-                              corner: (horizontal: Side, vertical: Side, outgoing: Side),
-                              card: CGRect, cardSide: Side, thickness: CGFloat, natural: CGFloat, deepFirst: Bool,
-                              gap: CGFloat,
-                              random: inout SeededRandom) -> (cells: [CGRect], horizontal: [Bool]) {
+    private static func cells(
+        _ prints: Int, in bands: [Side: CGRect],
+        corner: (horizontal: Side, vertical: Side, outgoing: Side),
+        card: CGRect, cardSide: Side, thickness: CGFloat, natural: CGFloat, deepFirst: Bool,
+        gap: CGFloat,
+        random: inout SeededRandom
+    ) -> (cells: [CGRect], horizontal: [Bool]) {
         let order = (0..<4).map { Side(rawValue: (corner.outgoing.rawValue + $0) % 4)! }.filter { bands[$0] != nil }
         let free = order.map { side -> (low: CGFloat, high: CGFloat) in
             let band = bands[side]!
@@ -371,8 +405,11 @@ extension Ring {
             if side == cardSide {
                 // The card sits at the band's low end (left, or bottom) or its high end.
                 let cardAtLow = (side.isHorizontal ? corner.vertical : corner.horizontal).isLow
-                if cardAtLow { low = (side.isHorizontal ? card.maxX : card.maxY) + gap }
-                else { high = (side.isHorizontal ? card.minX : card.minY) - gap }
+                if cardAtLow {
+                    low = (side.isHorizontal ? card.maxX : card.maxY) + gap
+                } else {
+                    high = (side.isHorizontal ? card.minX : card.minY) - gap
+                }
             }
             return (low, max(high, low))
         }
@@ -401,11 +438,14 @@ extension Ring {
                 // Deep prints at the inner edge: the top band's bottom, the right band's left, and so on.
                 let inner = cells.count.isMultiple(of: 2) == deepFirst
                 horizontal.append(side.isHorizontal)
-                cells.append(side.isHorizontal
-                    ? CGRect(x: middle - length / 2, y: (side == .top) == inner ? band.minY : band.maxY - depth,
-                             width: length, height: depth)
-                    : CGRect(x: (side == .right) == inner ? band.minX : band.maxX - depth, y: middle - length / 2,
-                             width: depth, height: length))
+                cells.append(
+                    side.isHorizontal
+                        ? CGRect(
+                            x: middle - length / 2, y: (side == .top) == inner ? band.minY : band.maxY - depth,
+                            width: length, height: depth)
+                        : CGRect(
+                            x: (side == .right) == inner ? band.minX : band.maxX - depth, y: middle - length / 2,
+                            width: depth, height: length))
             }
         }
         return (cells, horizontal)

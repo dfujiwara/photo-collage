@@ -66,8 +66,10 @@ public enum ComposeInvocation {
     public static let versionText = "compose-collage \(PhotoCollage.version)"
 
     /// Relative paths, on the command line and in an --inputs list, are resolved against `workingDirectory`.
-    public init(_ tokens: [String],
-                workingDirectory: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)) throws {
+    public init(
+        _ tokens: [String],
+        workingDirectory: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+    ) throws {
         switch tokens {
         case ["--help"], ["-h"]: self = .help
         case ["--version"]: self = .version
@@ -107,17 +109,21 @@ public struct ComposeRequest: Sendable {
     public var layoutFile: URL? { draft ? output.appendingPathExtension("layout.json") : nil }
 
     init(_ tokens: [String], workingDirectory: URL) throws {
-        let options = try Options(tokens, command: nil, tool: "compose-collage", flags: ["--draft"],
-                                  values: ["--output", "--plan", "--inputs", "--manifest", "--layout-from",
-                                           "--canvas", "--print-size", "--seed"],
-                                  acceptsArguments: true)
+        let options = try Options(
+            tokens, command: nil, tool: "compose-collage", flags: ["--draft"],
+            values: [
+                "--output", "--plan", "--inputs", "--manifest", "--layout-from",
+                "--canvas", "--print-size", "--seed",
+            ],
+            acceptsArguments: true)
         func resolve(_ path: String) -> URL { Options.file(path, in: workingDirectory) }
         func inputs() throws -> InputList? {
             try InputList(options, in: workingDirectory, printedBy: "photos export or photos thumbnails")
         }
         func printSize(_ plan: inout LayoutPlan) throws {
-            plan.printSize = try PrintSize.parse(options.values["--print-size"], default: plan.printSize,
-                                                for: "--print-size")
+            plan.printSize = try PrintSize.parse(
+                options.values["--print-size"], default: plan.printSize,
+                for: "--print-size")
         }
 
         guard let output = options.values["--output"] else {
@@ -135,15 +141,17 @@ public struct ComposeRequest: Sendable {
                 throw UsageError("--draft renders from a --plan and --inputs; it cannot re-render a --manifest.")
             }
             guard options.values["--layout-from"] == nil else {
-                throw UsageError("--draft renders from a --plan and --inputs; give --layout-from only for the final collage.")
+                throw UsageError(
+                    "--draft renders from a --plan and --inputs; give --layout-from only for the final collage.")
             }
             guard format == .jpeg else {
                 throw UsageError("A --draft is a JPEG; give an --output path ending in .jpg or .jpeg.")
             }
         }
         guard options.arguments.isEmpty else {
-            throw UsageError("compose-collage takes its photos from --plan and --inputs, not as arguments: "
-                             + "\(options.arguments[0]).")
+            throw UsageError(
+                "compose-collage takes its photos from --plan and --inputs, not as arguments: "
+                    + "\(options.arguments[0]).")
         }
 
         if let manifest = options.values["--manifest"] {
@@ -154,8 +162,9 @@ public struct ComposeRequest: Sendable {
             do {
                 read = try CollageManifest.read(from: resolve(manifest))
             } catch let error as CollageError {
-                throw UsageError(error.localizedDescription + " Make the collage again from its plan; manifests "
-                                 + "from older versions of compose-collage cannot be re-rendered.")
+                throw UsageError(
+                    error.localizedDescription + " Make the collage again from its plan; manifests "
+                        + "from older versions of compose-collage cannot be re-rendered.")
             }
             photos = read.photos
             plan = read.plan
@@ -167,15 +176,17 @@ public struct ComposeRequest: Sendable {
         if let layoutPath = options.values["--layout-from"] {
             let allowed: Set<String> = ["--output", "--layout-from", "--inputs", "--print-size"]
             guard options.values.keys.allSatisfy(allowed.contains) else {
-                throw UsageError("--layout-from records the plan and seed; give only --output, --inputs and "
-                                 + "optionally --print-size with it.")
+                throw UsageError(
+                    "--layout-from records the plan and seed; give only --output, --inputs and "
+                        + "optionally --print-size with it.")
             }
             let file = try LayoutFile.read(from: resolve(layoutPath), name: layoutPath)
             guard let inputs = try inputs() else {
                 throw UsageError("Give the --inputs list of files for the layout's photos.")
             }
-            let files = try inputs.exactly(file.layout.ids, items: "photos", document: "the layout file \(layoutPath)",
-                                           notIn: "the layout", advice: "Render the drafts again from the photos you have.")
+            let files = try inputs.exactly(
+                file.layout.ids, items: "photos", document: "the layout file \(layoutPath)",
+                notIn: "the layout", advice: "Render the drafts again from the photos you have.")
             plan = file.plan
             try printSize(&plan)
             seed = file.seed
@@ -185,8 +196,9 @@ public struct ComposeRequest: Sendable {
         }
 
         guard draft else {
-            throw UsageError("A final collage is drawn from a draft: render a --draft from the --plan, then the "
-                             + "final from the draft's layout file with --layout-from.")
+            throw UsageError(
+                "A final collage is drawn from a draft: render a --draft from the --plan, then the "
+                    + "final from the draft's layout file with --layout-from.")
         }
         if let text = options.values["--seed"] {
             guard let value = Int(text) else { throw UsageError("--seed must be a whole number, such as 1.") }
@@ -217,10 +229,13 @@ public struct ComposeRequest: Sendable {
     /// Swift's concurrency pool.
     @available(*, noasync, message: "Vision blocks its thread; run it outside Swift's concurrency pool.")
     public func run() throws -> ComposeResult {
-        let render = try recorded.map {
-            try Collage.render(photos, recorded: $0, plan: plan, seed: seed, format: format, draft: draft)
-        } ?? Collage.render(photos, plan: plan, seed: seed, format: format, draft: draft,
-                            detectSubjects: detectSubjects)
+        let render =
+            try recorded.map {
+                try Collage.render(photos, recorded: $0, plan: plan, seed: seed, format: format, draft: draft)
+            }
+            ?? Collage.render(
+                photos, plan: plan, seed: seed, format: format, draft: draft,
+                detectSubjects: detectSubjects)
         do {
             try render.data.write(to: output, options: .atomic)
         } catch {
@@ -229,10 +244,11 @@ public struct ComposeRequest: Sendable {
         if let manifest { try render.manifest.write(to: manifest) }
         if let layoutFile { try render.layoutFile.write(to: layoutFile) }
         let pixels = pixelSize
-        return ComposeResult(output: output, format: render.format, manifest: manifest, layout: layoutFile,
-                             width: pixels.width, height: pixels.height, used: render.used.count,
-                             skipped: render.skipped.map(\.file), notExported: notExported,
-                             featuredMissing: plan.featured.filter { !render.plan.featured.contains($0) })
+        return ComposeResult(
+            output: output, format: render.format, manifest: manifest, layout: layoutFile,
+            width: pixels.width, height: pixels.height, used: render.used.count,
+            skipped: render.skipped.map(\.file), notExported: notExported,
+            featuredMissing: plan.featured.filter { !render.plan.featured.contains($0) })
     }
 }
 
@@ -270,10 +286,12 @@ public struct ComposeResult: Equatable {
             let notExported: [String]
             let featuredMissing: [String]
         }
-        return try JSONOutput.string(Result(output: output.path, format: format, manifest: manifest?.path,
-                                            layout: layout?.path, width: width, height: height, used: used,
-                                            skipped: skipped, notExported: notExported,
-                                            featuredMissing: featuredMissing))
+        return try JSONOutput.string(
+            Result(
+                output: output.path, format: format, manifest: manifest?.path,
+                layout: layout?.path, width: width, height: height, used: used,
+                skipped: skipped, notExported: notExported,
+                featuredMissing: featuredMissing))
     }
 
     /// The failure to exit with when photos were left out, or nil when every photo was used.
@@ -281,7 +299,8 @@ public struct ComposeResult: Equatable {
         let missing = skipped.count + notExported.count
         guard missing > 0 else { return nil }
         let featured = featuredMissing.isEmpty ? "" : " \(featuredMissing.count) of them featured (featuredMissing)."
-        return .partial("\(missing) of \(used + missing) photos were left out of the collage; "
-                        + "see skipped and notExported in the JSON output." + featured)
+        return .partial(
+            "\(missing) of \(used + missing) photos were left out of the collage; "
+                + "see skipped and notExported in the JSON output." + featured)
     }
 }

@@ -61,7 +61,9 @@ extension Collage {
         }
         let paper = Double(canvas.width) * Double(paperLines)
         let emptyPaper = 1 - covered / paper
-        let offCentre = covered == 0 ? 0
+        let offCentre =
+            covered == 0
+            ? 0
             : hypot(momentX / covered / Double(canvas.width) - 0.5, momentY / covered / Double(canvas.height) - 0.5)
 
         // Each photo: the share left showing by the photos above it and the card.
@@ -77,11 +79,13 @@ extension Collage {
             !frames.indices.contains { other in
                 guard other != index else { return false }
                 let shared = frames[index].intersection(frames[other])
-                return !shared.isNull && shared.width * shared.height > leastShared * frames[index].width * frames[index].height
+                return !shared.isNull
+                    && shared.width * shared.height > leastShared * frames[index].width * frames[index].height
             }
         }.count
-        return LayoutScore(emptyPaper: emptyPaper, offCentre: offCentre, leastVisible: leastVisible, alone: alone,
-                           straightRuns: straightRuns(photos, canvas: canvas))
+        return LayoutScore(
+            emptyPaper: emptyPaper, offCentre: offCentre, leastVisible: leastVisible, alone: alone,
+            straightRuns: straightRuns(photos, canvas: canvas))
     }
 
     /// The least of its own area a photo must share with another not to count as alone: more than a
@@ -98,8 +102,10 @@ extension Collage {
         let frames = photos.sorted { $0.zIndex < $1.zIndex }.map(\.frame)
         // Clockwise from the top: 0 top, 1 right, 2 bottom, 3 left.
         let sides = frames.map { f in
-            let distances = [(canvas.height - f.midY) / canvas.height, (canvas.width - f.midX) / canvas.width,
-                             f.midY / canvas.height, f.midX / canvas.width]
+            let distances = [
+                (canvas.height - f.midY) / canvas.height, (canvas.width - f.midX) / canvas.width,
+                f.midY / canvas.height, f.midX / canvas.width,
+            ]
             return distances.indices.min { distances[$0] < distances[$1] }!
         }
         var (runs, start) = (0, 0)
@@ -107,7 +113,8 @@ extension Collage {
             var end = start
             while end + 1 < frames.count && sides[end + 1] == sides[start] { end += 1 }
             if end - start >= 2 {
-                let run = frames[start...end], alongX = sides[start].isMultiple(of: 2)
+                let run = frames[start...end]
+                let alongX = sides[start].isMultiple(of: 2)
                 let across = run.map { alongX ? $0.midY : $0.midX }
                 let depth = run.map { alongX ? $0.height : $0.width }.reduce(0, +) / CGFloat(run.count)
                 if across.max()! - across.min()! < leastStagger * depth { runs += 1 }

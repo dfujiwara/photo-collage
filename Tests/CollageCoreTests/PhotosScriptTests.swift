@@ -19,29 +19,32 @@ private func stubApp(_ body: String) throws -> URL {
     let macOS = app.appendingPathComponent("Contents/MacOS")
     try FileManager.default.createDirectory(at: macOS, withIntermediateDirectories: true)
     try """
-        <?xml version="1.0" encoding="UTF-8"?>
-        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-        <plist version="1.0"><dict>
-        <key>CFBundleExecutable</key><string>photos</string>
-        <key>CFBundleIdentifier</key><string>test.photo-collage.stub.\(UUID().uuidString)</string>
-        <key>CFBundlePackageType</key><string>APPL</string>
-        </dict></plist>
-        """.write(to: app.appendingPathComponent("Contents/Info.plist"), atomically: true, encoding: .utf8)
+    <?xml version="1.0" encoding="UTF-8"?>
+    <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+    <plist version="1.0"><dict>
+    <key>CFBundleExecutable</key><string>photos</string>
+    <key>CFBundleIdentifier</key><string>test.photo-collage.stub.\(UUID().uuidString)</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    </dict></plist>
+    """.write(to: app.appendingPathComponent("Contents/Info.plist"), atomically: true, encoding: .utf8)
     let executable = macOS.appendingPathComponent("photos")
     try "#!/bin/bash\n\(body)\n".write(to: executable, atomically: true, encoding: .utf8)
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
     return app
 }
 
-private func runScript(app: URL, _ arguments: [String] = ["albums"], script: URL = script,
-                       keepApp: Bool = false) throws -> Run {
+private func runScript(
+    app: URL, _ arguments: [String] = ["albums"], script: URL = script,
+    keepApp: Bool = false
+) throws -> Run {
     let process = Process()
     process.executableURL = script
     process.arguments = arguments
     var environment = ProcessInfo.processInfo.environment
     environment["PHOTO_COLLAGE_APP"] = app.path
     process.environment = environment
-    let out = Pipe(), err = Pipe()
+    let out = Pipe()
+    let err = Pipe()
     process.standardOutput = out
     process.standardError = err
     try process.run()
@@ -49,8 +52,9 @@ private func runScript(app: URL, _ arguments: [String] = ["albums"], script: URL
     let stderr = err.fileHandleForReading.readDataToEndOfFile()
     process.waitUntilExit()
     if !keepApp { try? FileManager.default.removeItem(at: app.deletingLastPathComponent()) }
-    return Run(status: process.terminationStatus, stdout: String(decoding: stdout, as: UTF8.self),
-               stderr: String(decoding: stderr, as: UTF8.self))
+    return Run(
+        status: process.terminationStatus, stdout: String(decoding: stdout, as: UTF8.self),
+        stderr: String(decoding: stderr, as: UTF8.self))
 }
 
 /// A stand-in that prints like the real tool and reports `status` the way it does.
@@ -65,10 +69,14 @@ private func reporting(_ status: Int32, stdout: String = "", stderr: String = ""
 
 @Suite(.serialized) struct PhotosScriptTests {
     @Test func saysHowToBuildWhenTheAppIsMissing() throws {
-        let missing = FileManager.default.temporaryDirectory.appendingPathComponent("missing-\(UUID().uuidString)/X.app")
+        let missing = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "missing-\(UUID().uuidString)/X.app")
         let run = try runScript(app: missing)
         #expect(run.status == 1)
-        #expect(run.stderr == "photos: Photo Collage is not built. Run ./scripts/build from the project on your Mac, then retry.\n")
+        #expect(
+            run.stderr
+                == "photos: Photo Collage is not built. Run ./scripts/build from the project on your Mac, then retry.\n"
+        )
     }
 
     @Test func passesOnASuccessfulResult() throws {
@@ -80,8 +88,11 @@ private func reporting(_ status: Int32, stdout: String = "", stderr: String = ""
 
     @Test(arguments: [Int32(1), 2, 3, 4])
     func keepsTheToolsExitStatusAndMessage(status: Int32) throws {
-        let run = try runScript(app: try stubApp(reporting(status, stdout: #"[{"id":"A","error":"x"}]"#,
-                                                           stderr: "photos: Something to fix.")))
+        let run = try runScript(
+            app: try stubApp(
+                reporting(
+                    status, stdout: #"[{"id":"A","error":"x"}]"#,
+                    stderr: "photos: Something to fix.")))
         #expect(run.status == status)
         #expect(run.stdout == #"[{"id":"A","error":"x"}]"# + "\n")
         #expect(run.stderr == "photos: Something to fix.\n")
@@ -90,8 +101,9 @@ private func reporting(_ status: Int32, stdout: String = "", stderr: String = ""
     @Test func reportsAToolThatStopsWithoutAResult() throws {
         let run = try runScript(app: try stubApp("kill -9 $$"))
         #expect(run.status == 1)
-        #expect(run.stderr == "photos: Photo Collage stopped without finishing. Run the command again; "
-            + "if it keeps happening, rebuild with ./scripts/build.\n")
+        #expect(
+            run.stderr == "photos: Photo Collage stopped without finishing. Run the command again; "
+                + "if it keeps happening, rebuild with ./scripts/build.\n")
     }
 }
 
@@ -113,8 +125,9 @@ private let fingerprint = #"{"albums":1,"assets":2,"digest":"ab","lastModified":
     @Test func checkNeedsASavedFingerprint() throws {
         let run = try runScript(app: try stubApp("exit 1"), ["check", "/nonexistent/before.json"], script: verify)
         #expect(run.status == 2)
-        #expect(run.stderr == "verify-library-unchanged: No saved fingerprint at /nonexistent/before.json. "
-            + "Run scripts/verify-library-unchanged save /nonexistent/before.json before the run.\n")
+        #expect(
+            run.stderr == "verify-library-unchanged: No saved fingerprint at /nonexistent/before.json. "
+                + "Run scripts/verify-library-unchanged save /nonexistent/before.json before the run.\n")
     }
 
     @Test func anUnchangedLibraryPasses() throws {
@@ -138,8 +151,9 @@ private let fingerprint = #"{"albums":1,"assets":2,"digest":"ab","lastModified":
     }
 
     @Test func passesOnAPhotosFailure() throws {
-        let run = try runScript(app: try stubApp(reporting(3, stderr: "photos: Photos access is not allowed.")),
-                                ["save", snapshot().path], script: verify)
+        let run = try runScript(
+            app: try stubApp(reporting(3, stderr: "photos: Photos access is not allowed.")),
+            ["save", snapshot().path], script: verify)
         #expect(run.status == 3)
         #expect(run.stderr == "photos: Photos access is not allowed.\n")
     }

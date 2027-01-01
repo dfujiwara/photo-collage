@@ -9,31 +9,41 @@ final class ReelWork: TemporaryFolder {
     init() throws { try super.init("compose-reel") }
 
     /// Writes a synthetic clip into the folder.
-    func clip(_ name: String, width: Int = 320, height: Int = 180, seconds: Double, bands: [RGB],
-              scenes: [(from: Double, bands: [RGB])] = [], top: RGB? = nil, rotation: Rotation = .none,
-              tone: Bool = true) async throws {
-        try await SyntheticClip.write(to: file(name), width: width, height: height, seconds: seconds,
-                                      bands: bands, scenes: scenes, top: top, rotation: rotation, tone: tone)
+    func clip(
+        _ name: String, width: Int = 320, height: Int = 180, seconds: Double, bands: [RGB],
+        scenes: [(from: Double, bands: [RGB])] = [], top: RGB? = nil, rotation: Rotation = .none,
+        tone: Bool = true
+    ) async throws {
+        try await SyntheticClip.write(
+            to: file(name), width: width, height: height, seconds: seconds,
+            bands: bands, scenes: scenes, top: top, rotation: rotation, tone: tone)
     }
 
     /// Writes a synthetic HDR clip into the folder, HLG unless another transfer function is given.
-    func hdrClip(_ name: String, transfer: HDRTransfer = .hlg, width: Int = 320, height: Int = 180,
-                 seconds: Double, bands: [RGB]) async throws {
-        try await SyntheticClip.writeHDR(to: file(name), transfer: transfer, width: width, height: height,
-                                         seconds: seconds, bands: bands)
+    func hdrClip(
+        _ name: String, transfer: HDRTransfer = .hlg, width: Int = 320, height: Int = 180,
+        seconds: Double, bands: [RGB]
+    ) async throws {
+        try await SyntheticClip.writeHDR(
+            to: file(name), transfer: transfer, width: width, height: height,
+            seconds: seconds, bands: bands)
     }
 
     /// An edit file of clips `(id, start, end)` in order, the clips in `labels` with those date labels.
     /// `version` is written when given.
     @discardableResult
-    func edit(_ clips: [(String, Double, Double)], labels: [String: String] = [:], canvas: String = "portrait",
-              quality: Int = 1080, version: Int? = nil, name: String = "edit.json") throws -> URL {
+    func edit(
+        _ clips: [(String, Double, Double)], labels: [String: String] = [:], canvas: String = "portrait",
+        quality: Int = 1080, version: Int? = nil, name: String = "edit.json"
+    ) throws -> URL {
         let entries = clips.map { clip in
             let label = labels[clip.0].map { #", "label": "\#($0)""# } ?? ""
             return #"{"id": "\#(clip.0)", "start": \#(clip.1), "end": \#(clip.2)\#(label)}"#
         }
         let versionField = version.map { #""version": \#($0), "# } ?? ""
-        return try write(name, """
+        return try write(
+            name,
+            """
             {\(versionField)"title": "Spring", "subtitle": "April 2026", "canvas": "\(canvas)", "quality": \(quality),
              "clips": [\(entries.joined(separator: ", "))]}
             """)
@@ -118,8 +128,8 @@ final class ReelWork: TemporaryFolder {
         // The tone is at half of full scale; 10 ms windows.
         let loudness = try await reel.loudness(window: 0.01)
         #expect(loudness.count >= 195)
-        #expect(loudness[0] < 0.1)                      // fading in at the start
-        #expect(loudness[50] > 0.35 && loudness[150] > 0.35) // full in the middle of each clip
+        #expect(loudness[0] < 0.1)  // fading in at the start
+        #expect(loudness[50] > 0.35 && loudness[150] > 0.35)  // full in the middle of each clip
         #expect(loudness[99] < 0.1 && loudness[100] < 0.1)  // down at the cut
         #expect(loudness[95] > 0.1 && loudness[105] > 0.1)  // but only briefly
     }
@@ -136,7 +146,8 @@ final class ReelWork: TemporaryFolder {
 
         try work.write("silent.json", #"[{"id":"A","path":"a.mov"}]"#)
         try work.edit([("A", 0, 1)], name: "silent-edit.json")
-        let silent = try await work.request("--output silent.mp4 --edit-from silent-edit.json --inputs silent.json").run()
+        let silent = try await work.request("--output silent.mp4 --edit-from silent-edit.json --inputs silent.json")
+            .run()
         #expect(silent.failure == nil)
         #expect(try await !ReelReader(silent.output).hasAudio())
         #expect(abs(try await ReelReader(silent.output).duration - 1) < 0.1)
@@ -193,8 +204,9 @@ final class ReelWork: TemporaryFolder {
         try await work.clip("b.mov", seconds: 2.5, bands: [.red])
         try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"}]"#)
         try work.edit([("A", 0, 2.5), ("B", 0, 2.5)])
-        let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
-            .run().output)
+        let reel = ReelReader(
+            try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
+                .run().output)
 
         // Light lettering over the first clip, in the lower part of the frame, clear of its centre.
         let early = try await reel.lettering(at: 0.5)
@@ -212,8 +224,9 @@ final class ReelWork: TemporaryFolder {
         try await work.clip("b.mov", seconds: 2.5, bands: [.red])
         try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"}]"#)
         try work.edit([("A", 0, 1), ("B", 0, 2.5)])
-        let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
-            .run().output)
+        let reel = ReelReader(
+            try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
+                .run().output)
 
         // Over the one-second opening clip, then never over the second.
         #expect(try await reel.lettering(at: 0.3).count > 2_000)
@@ -225,8 +238,9 @@ final class ReelWork: TemporaryFolder {
         try await work.clip("a.mov", seconds: 4, bands: [.blue])
         try work.write("clips.json", #"[{"id":"A","path":"a.mov"}]"#)
         try work.edit([("A", 0, 4)])
-        let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
-            .run().output)
+        let reel = ReelReader(
+            try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
+                .run().output)
         #expect(try await reel.lettering(at: 1.9).count > 2_000)
         #expect(try await reel.lettering(at: 2.8).count == 0)
     }
@@ -236,8 +250,9 @@ final class ReelWork: TemporaryFolder {
         try await work.clip("snow.mov", width: 180, height: 320, seconds: 4, bands: [.white])
         try work.write("clips.json", #"[{"id":"A","path":"snow.mov"}]"#)
         try work.edit([("A", 0, 4)])
-        let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
-            .run().output)
+        let reel = ReelReader(
+            try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
+                .run().output)
         // The first frame is the clip alone: no lettering, no band.
         for y in [0.5, 0.78, 0.95] {
             #expect(try await reel.color(at: 0, x: 0.03, y: y).matches(.white, tolerance: 6), "\(y)")
@@ -253,8 +268,9 @@ final class ReelWork: TemporaryFolder {
         try await work.clip("snow.mov", width: 180, height: 320, seconds: 4, bands: [.white])
         try work.write("clips.json", #"[{"id":"A","path":"snow.mov"}]"#)
         try work.edit([("A", 0, 4)])
-        let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
-            .run().output)
+        let reel = ReelReader(
+            try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
+                .run().output)
         let titleRows = 0.72...0.84
 
         // While the title shows, its lettering stands out: near-white strokes (above 215) over a
@@ -285,8 +301,9 @@ final class ReelWork: TemporaryFolder {
         try await work.clip("b.mov", seconds: 2.5, bands: [.red])
         try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"}]"#)
         try work.edit([("A", 0, 2.5), ("B", 0, 2.5)], labels: ["B": "Dec 24"], version: 2)
-        let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
-            .run().output)
+        let reel = ReelReader(
+            try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
+                .run().output)
         let corner = Self.labelCorner
 
         // Light lettering low in the left of the frame, a second into the labelled clip...
@@ -307,8 +324,9 @@ final class ReelWork: TemporaryFolder {
         try await work.clip("b.mov", seconds: 2.5, bands: [.blue])
         try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"}]"#)
         try work.edit([("A", 0, 1), ("B", 0, 2.5)], labels: ["B": "Dec 24"], version: 2)
-        let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
-            .run().output)
+        let reel = ReelReader(
+            try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
+                .run().output)
         let corner = Self.labelCorner
 
         // The subtitle's ink is 0.93 grey, about 237 of 255: the label's strokes are light...
@@ -326,8 +344,9 @@ final class ReelWork: TemporaryFolder {
         try await work.clip("b.mov", seconds: 2.5, bands: [.blue])
         try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"}]"#)
         try work.edit([("A", 0, 1), ("B", 0, 2.5)], labels: ["B": "Dec 24"], version: 2)
-        let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
-            .run().output)
+        let reel = ReelReader(
+            try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
+                .run().output)
         let corner = Self.labelCorner
 
         // "Dec 24" has no descenders, so its light strokes span the capitals' height: an 11.7 pt font,
@@ -342,10 +361,12 @@ final class ReelWork: TemporaryFolder {
         try await work.clip("a.mov", seconds: 1, bands: [.blue])
         try await work.clip("b.mov", seconds: 3, bands: [.red])
         try await work.clip("c.mov", seconds: 2, bands: [.green])
-        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"},{"id":"C","path":"c.mov"}]"#)
+        try work.write(
+            "clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"},{"id":"C","path":"c.mov"}]"#)
         try work.edit([("A", 0, 1), ("B", 0, 3), ("C", 0, 2)], labels: ["B": "Dec 24"], version: 2)
-        let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
-            .run().output)
+        let reel = ReelReader(
+            try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
+                .run().output)
         let corner = Self.labelCorner
         func label(at time: Double) async throws -> Int {
             try await reel.lettering(at: time, rows: corner.rows, columns: corner.columns).count
@@ -364,10 +385,12 @@ final class ReelWork: TemporaryFolder {
         try await work.clip("a.mov", seconds: 1, bands: [.blue])
         try await work.clip("b.mov", seconds: 1, bands: [.red])
         try await work.clip("c.mov", seconds: 2, bands: [.green])
-        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"},{"id":"C","path":"c.mov"}]"#)
+        try work.write(
+            "clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"},{"id":"C","path":"c.mov"}]"#)
         try work.edit([("A", 0, 1), ("B", 0, 0.8), ("C", 0, 2)], labels: ["B": "Dec 24"], version: 2)
-        let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
-            .run().output)
+        let reel = ReelReader(
+            try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
+                .run().output)
         let corner = Self.labelCorner
         func label(at time: Double) async throws -> Int {
             try await reel.lettering(at: time, rows: corner.rows, columns: corner.columns).count
@@ -384,8 +407,9 @@ final class ReelWork: TemporaryFolder {
         try await work.clip("snow.mov", width: 180, height: 320, seconds: 3, bands: [.white])
         try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"snow.mov"}]"#)
         try work.edit([("A", 0, 1), ("B", 0, 3)], labels: ["B": "Dec 24"], version: 2)
-        let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
-            .run().output)
+        let reel = ReelReader(
+            try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
+                .run().output)
         let corner = Self.labelCorner
 
         // The soft shadow sets the white strokes apart from the white clip, close around them...
@@ -428,10 +452,14 @@ final class ReelWork: TemporaryFolder {
         try work.write("clips.json", #"[{"id":"A","path":"a.mov"}]"#)
         try work.edit([("A", 0, 1)])
         try work.write("untitled.json", #"{"title": "Spring", "clips": [{"id": "A", "start": 0, "end": 1}]}"#)
-        let both = try await ReelReader(work.request("--output both.mp4 --edit-from edit.json --inputs clips.json")
-            .run().output).lettering(at: 0.5)
-        let alone = try await ReelReader(work.request("--output alone.mp4 --edit-from untitled.json --inputs clips.json")
-            .run().output).lettering(at: 0.5)
+        let both = try await ReelReader(
+            work.request("--output both.mp4 --edit-from edit.json --inputs clips.json")
+                .run().output
+        ).lettering(at: 0.5)
+        let alone = try await ReelReader(
+            work.request("--output alone.mp4 --edit-from untitled.json --inputs clips.json")
+                .run().output
+        ).lettering(at: 0.5)
 
         #expect(alone.count > 1_000)
         // One line of lettering instead of two: shorter, and fewer lit pixels.
@@ -445,8 +473,9 @@ final class ReelWork: TemporaryFolder {
         try await work.clip("b.mov", seconds: 3, bands: [.blue])
         try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"}]"#)
         try work.edit([("A", 0, 1), ("B", 0, 3)])
-        let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
-            .run().output)
+        let reel = ReelReader(
+            try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
+                .run().output)
 
         // The length is still what the segments add up to.
         let duration = try await reel.duration
@@ -470,8 +499,9 @@ final class ReelWork: TemporaryFolder {
         try await work.clip("b.mov", seconds: 3, bands: [.blue])
         try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"}]"#)
         try work.edit([("A", 0, 1), ("B", 0, 3)])
-        let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
-            .run().output)
+        let reel = ReelReader(
+            try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
+                .run().output)
 
         // The tone is at half of full scale; 10 ms windows. B plays from 1 s to 4 s, fading over 3 s to 4 s.
         let loudness = try await reel.loudness(window: 0.01)
@@ -516,8 +546,9 @@ final class ReelWork: TemporaryFolder {
         try await work.clip("b.mov", seconds: 2, bands: [.blue])
         try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"}]"#)
         try work.edit([("A", 0, 1), ("B", 0, 2)])
-        let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
-            .run().output)
+        let reel = ReelReader(
+            try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
+                .run().output)
 
         // B plays from 1 s to 3 s and fades over its final 0.67 s, from about 2.33 s.
         #expect(try await reel.color(at: 2.25).matches(.blue, tolerance: 20))
@@ -532,8 +563,9 @@ final class ReelWork: TemporaryFolder {
         try await work.clip("b.mov", seconds: 1, bands: [.blue])
         try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"}]"#)
         try work.edit([("A", 0, first), ("B", 0, 0.3)])
-        let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
-            .run().output)
+        let reel = ReelReader(
+            try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
+                .run().output)
 
         // B fades over its final 0.1 s, about three frames; whichever frame the reel ends on is black, whether
         // the reel's end falls on a frame (1.3 s) or between two (1.31 s).
@@ -547,11 +579,13 @@ final class ReelWork: TemporaryFolder {
         try await work.clip("a.mov", seconds: 2.75, bands: [.blue])
         try work.write("clips.json", #"[{"id":"A","path":"a.mov"}]"#)
         try work.edit([("A", 0, 2.75)])
-        let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
-            .run().output)
+        let reel = ReelReader(
+            try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
+                .run().output)
         /// How many pixels of the frame at `time` have every channel above `floor`.
         func pixels(at time: Double, above floor: UInt8) async throws -> Int {
-            try await reel.pixels(at: time, rows: 0...1, columns: 0...1) { $0 > floor && $1 > floor && $2 > floor }.count
+            try await reel.pixels(at: time, rows: 0...1, columns: 0...1) { $0 > floor && $1 > floor && $2 > floor }
+                .count
         }
 
         // In a 2.75 s one-clip reel the title holds, full, until 2 s, while the fade starts at 1.75 s:
@@ -606,14 +640,19 @@ final class ReelWork: TemporaryFolder {
         try await work.clip("b.mov", seconds: 1.75, bands: [.blue])
         try await work.clip("c.mov", seconds: 1, bands: [.blue])
         try work.write("two.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"}]"#)
-        try work.write("three.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"},{"id":"C","path":"c.mov"}]"#)
+        try work.write(
+            "three.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"b.mov"},{"id":"C","path":"c.mov"}]"#)
         try work.edit([("A", 0, 1), ("B", 0, 1.75)], labels: ["B": "Dec 24"], version: 2, name: "ends.json")
-        try work.edit([("A", 0, 1), ("B", 0, 1.75), ("C", 0, 1)], labels: ["B": "Dec 24"], version: 2,
-                      name: "continues.json")
-        let ends = ReelReader(try await work.request("--output ends.mp4 --edit-from ends.json --inputs two.json")
-            .run().output)
-        let continues = ReelReader(try await work.request(
-            "--output continues.mp4 --edit-from continues.json --inputs three.json").run().output)
+        try work.edit(
+            [("A", 0, 1), ("B", 0, 1.75), ("C", 0, 1)], labels: ["B": "Dec 24"], version: 2,
+            name: "continues.json")
+        let ends = ReelReader(
+            try await work.request("--output ends.mp4 --edit-from ends.json --inputs two.json")
+                .run().output)
+        let continues = ReelReader(
+            try await work.request(
+                "--output continues.mp4 --edit-from continues.json --inputs three.json"
+            ).run().output)
         let corner = Self.labelCorner
 
         // B's label holds, full, until 1.25 s into it, while B's end fade starts at 1.17 s. At 1.24 s into B
@@ -623,14 +662,16 @@ final class ReelWork: TemporaryFolder {
         // ...and dimmed with the frame where it does: still there, but mostly no longer near white.
         let dimmed = try await ends.lettering(at: 2.24, rows: corner.rows, columns: corner.columns).count
         #expect(dimmed < full / 3, "\(dimmed) of \(full)")
-        #expect(try await ends.pixels(at: 2.24, rows: corner.rows, columns: corner.columns) {
-            $0 > 120 && $1 > 120 && $2 > 120
-        }.count > 40)
+        #expect(
+            try await ends.pixels(at: 2.24, rows: corner.rows, columns: corner.columns) {
+                $0 > 120 && $1 > 120 && $2 > 120
+            }.count > 40)
         // At the reel's last frame the corner is as black as the rest.
         let last = try await ends.duration - 0.01
-        #expect(try await ends.pixels(at: last, rows: corner.rows, columns: corner.columns) {
-            $0 > 16 || $1 > 16 || $2 > 16
-        }.count == 0)
+        #expect(
+            try await ends.pixels(at: last, rows: corner.rows, columns: corner.columns) {
+                $0 > 16 || $1 > 16 || $2 > 16
+            }.count == 0)
     }
 
     @Test func aClipCloseToTheCanvasShapeIsCroppedToFillItAroundItsSubject() async throws {
@@ -641,7 +682,8 @@ final class ReelWork: TemporaryFolder {
         try work.edit([("A", 0, 1)])
         let line = "--output reel.mp4 --edit-from edit.json --inputs clips.json"
         func reel(subject: CGRect?) async throws -> ReelReader {
-            ReelReader(try await work.request(line, detectSubjects: { _ in SubjectBoxes(subject: subject) }).run().output)
+            ReelReader(
+                try await work.request(line, detectSubjects: { _ in SubjectBoxes(subject: subject) }).run().output)
         }
 
         // With nothing found, the crop keeps the centre: three quarters of the width, from 1/8 to 7/8.
@@ -669,10 +711,14 @@ final class ReelWork: TemporaryFolder {
         try work.edit([("A", 0, 1)])
         // A subject is never asked for: nothing is cropped.
         let line = "--output p.mp4 --edit-from edit.json --inputs clips.json"
-        let portrait = ReelReader(try await work.request(line, detectSubjects: { _ in
-            Issue.record("a clip drawn whole needs no subject")
-            return .none
-        }).run().output)
+        let portrait = ReelReader(
+            try await work.request(
+                line,
+                detectSubjects: { _ in
+                    Issue.record("a clip drawn whole needs no subject")
+                    return .none
+                }
+            ).run().output)
 
         // The whole clip across the middle of the portrait canvas...
         #expect(try await portrait.color(at: 0.5, x: 0.05, y: 0.5).matches(.red))
@@ -687,8 +733,10 @@ final class ReelWork: TemporaryFolder {
         try await work.clip("b.mov", width: 160, height: 480, seconds: 1, bands: [.red, .green, .blue])
         try work.write("tall.json", #"[{"id":"A","path":"b.mov"}]"#)
         try work.edit([("A", 0, 1)], canvas: "landscape", name: "landscape.json")
-        let landscape = ReelReader(try await work.request(
-            "--output l.mp4 --edit-from landscape.json --inputs tall.json").run().output)
+        let landscape = ReelReader(
+            try await work.request(
+                "--output l.mp4 --edit-from landscape.json --inputs tall.json"
+            ).run().output)
         #expect(try await landscape.color(at: 0.5, x: 0.45, y: 0.5).matches(.red))
         #expect(try await landscape.color(at: 0.5, x: 0.55, y: 0.5).matches(.blue))
         for (x, color) in [(0.05, RGB.red), (0.95, RGB.blue)] {
@@ -699,8 +747,9 @@ final class ReelWork: TemporaryFolder {
     /// A clip stored 320 by 240 pixels, green with a blue left quarter and a red top quarter, that plays
     /// upright by `rotation`.
     private func sideways(_ work: ReelWork, _ rotation: Rotation, name: String = "a.mov") async throws {
-        try await work.clip(name, width: 320, height: 240, seconds: 1, bands: [.blue, .green, .green, .green],
-                            top: .red, rotation: rotation)
+        try await work.clip(
+            name, width: 320, height: 240, seconds: 1, bands: [.blue, .green, .green, .green],
+            top: .red, rotation: rotation)
     }
 
     @Test func aClipShotSidewaysPlaysUprightAndIsCroppedByItsUprightShape() async throws {
@@ -710,8 +759,9 @@ final class ReelWork: TemporaryFolder {
         try await sideways(work, .quarter)
         try work.write("clips.json", #"[{"id":"A","path":"a.mov"}]"#)
         try work.edit([("A", 0, 1)])
-        let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
-            .run().output)
+        let reel = ReelReader(
+            try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
+                .run().output)
         #expect(try await reel.color(at: 0.5, x: 0.95, y: 0.5).matches(.red))
         #expect(try await reel.color(at: 0.5, x: 0.5, y: 0.05).matches(.blue))
         #expect(try await reel.color(at: 0.5, x: 0.05, y: 0.5).matches(.green))
@@ -726,8 +776,9 @@ final class ReelWork: TemporaryFolder {
         try await sideways(work, .half)
         try work.write("clips.json", #"[{"id":"A","path":"a.mov"}]"#)
         try work.edit([("A", 0, 1)], canvas: "landscape")
-        let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
-            .run().output)
+        let reel = ReelReader(
+            try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
+                .run().output)
         #expect(try await reel.color(at: 0.5, x: 0.5, y: 0.95).matches(.red))
         #expect(try await reel.color(at: 0.5, x: 0.95, y: 0.5).matches(.blue))
         #expect(try await reel.color(at: 0.5, x: 0.05, y: 0.5).matches(.green))
@@ -741,8 +792,9 @@ final class ReelWork: TemporaryFolder {
         try await sideways(work, .threeQuarters)
         try work.write("clips.json", #"[{"id":"A","path":"a.mov"}]"#)
         try work.edit([("A", 0, 1)])
-        let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
-            .run().output)
+        let reel = ReelReader(
+            try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
+                .run().output)
         #expect(try await reel.color(at: 0.5, x: 0.05, y: 0.5).matches(.red))
         #expect(try await reel.color(at: 0.5, x: 0.5, y: 0.95).matches(.blue))
         #expect(try await reel.color(at: 0.5, x: 0.95, y: 0.5).matches(.green))
@@ -753,15 +805,19 @@ final class ReelWork: TemporaryFolder {
         let work = try ReelWork()
         // Stored 240 by 320, close to the portrait canvas, but a quarter turn plays it 320 by 240: too
         // far from the canvas's shape to crop, so drawn whole across the middle and no subject is asked for.
-        try await work.clip("a.mov", width: 240, height: 320, seconds: 1, bands: [.blue, .green, .green, .green],
-                            top: .red, rotation: .quarter)
+        try await work.clip(
+            "a.mov", width: 240, height: 320, seconds: 1, bands: [.blue, .green, .green, .green],
+            top: .red, rotation: .quarter)
         try work.write("clips.json", #"[{"id":"A","path":"a.mov"}]"#)
         try work.edit([("A", 0, 1)])
-        let reel = ReelReader(try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json",
-                                                     detectSubjects: { _ in
-            Issue.record("a clip drawn whole needs no subject")
-            return .none
-        }).run().output)
+        let reel = ReelReader(
+            try await work.request(
+                "--output reel.mp4 --edit-from edit.json --inputs clips.json",
+                detectSubjects: { _ in
+                    Issue.record("a clip drawn whole needs no subject")
+                    return .none
+                }
+            ).run().output)
         // The whole upright clip, 1080 by 810, centred: red at its right, blue along its top.
         #expect(try await reel.color(at: 0.5, x: 0.95, y: 0.5).matches(.red))
         #expect(try await reel.color(at: 0.5, x: 0.05, y: 0.5).matches(.green))
@@ -776,11 +832,15 @@ final class ReelWork: TemporaryFolder {
         try work.edit([("A", 0, 1)])
         let line = "--output reel.mp4 --edit-from edit.json --inputs clips.json"
         func reel(subject: CGRect) async throws -> ReelReader {
-            ReelReader(try await work.request(line, detectSubjects: { frame in
-                // The detector is shown the upright frame: taller than wide.
-                #expect(frame.height > frame.width, "\(frame.width)x\(frame.height)")
-                return SubjectBoxes(subject: subject)
-            }).run().output)
+            ReelReader(
+                try await work.request(
+                    line,
+                    detectSubjects: { frame in
+                        // The detector is shown the upright frame: taller than wide.
+                        #expect(frame.height > frame.width, "\(frame.width)x\(frame.height)")
+                        return SubjectBoxes(subject: subject)
+                    }
+                ).run().output)
         }
         // Upright, red fills the right quarter. A subject at the left edge drops it from the crop...
         let left = try await reel(subject: CGRect(x: 0, y: 0.4, width: 0.2, height: 0.2))
@@ -808,7 +868,9 @@ final class ReelWork: TemporaryFolder {
         #expect(uhd.width == 2160 && uhd.height == 3840)
         try work.write("plain.json", #"{"title": "T", "clips": [{"id": "A", "start": 0, "end": 0.5}]}"#)
         let plain = try work.request("--output r.mp4 --edit-from plain.json --inputs clips.json")
-        #expect(plain.edit == ReelEdit(settings: ReelSettings(title: "T"), clips: [ReelEdit.Clip(id: "A", start: 0, end: 0.5)]))
+        #expect(
+            plain.edit
+                == ReelEdit(settings: ReelSettings(title: "T"), clips: [ReelEdit.Clip(id: "A", start: 0, end: 0.5)]))
         #expect(plain.pixelSize.width == 1080 && plain.pixelSize.height == 1920)
     }
 
@@ -816,37 +878,59 @@ final class ReelWork: TemporaryFolder {
         let work = try ReelWork()
         try work.edit([("A", 0, 1), ("B", 0, 1), ("C", 0, 1)])
         // B failed to export, C is not listed at all, and X is not in the edit file.
-        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","error":"timed_out","message":"..."},"#
-                       + #"{"id":"X","path":"x.mov"}]"#)
+        try work.write(
+            "clips.json",
+            #"[{"id":"A","path":"a.mov"},{"id":"B","error":"timed_out","message":"..."},"#
+                + #"{"id":"X","path":"x.mov"}]"#)
         let line = "--output reel.mp4 --edit-from edit.json --inputs clips.json"
-        #expect(message { _ = try work.parse(line) }
-            == "The --inputs clips do not match the edit file edit.json. Missing: B, C. Not in the edit file: X. "
-            + "Export exactly the edit file's clips, or take the missing ones out of the edit file.")
+        #expect(
+            message { _ = try work.parse(line) }
+                == "The --inputs clips do not match the edit file edit.json. Missing: B, C. Not in the edit file: X. "
+                + "Export exactly the edit file's clips, or take the missing ones out of the edit file.")
         #expect(throws: UsageError.self) { _ = try work.parse(line) }
     }
 
     @Test(arguments: [
-        ("[]", "The edit file must be a JSON object: {\"version\": 2, \"title\": \"...\", \"subtitle\": \"...\", \"canvas\": "
-            + "\"portrait\", \"quality\": 1080, \"clips\": [{\"id\": \"ID1\", \"start\": 0.0, \"end\": 3.0, "
-            + "\"label\": \"Dec 24\"}, ...]}"),
+        (
+            "[]",
+            "The edit file must be a JSON object: {\"version\": 2, \"title\": \"...\", \"subtitle\": \"...\", \"canvas\": "
+                + "\"portrait\", \"quality\": 1080, \"clips\": [{\"id\": \"ID1\", \"start\": 0.0, \"end\": 3.0, "
+                + "\"label\": \"Dec 24\"}, ...]}"
+        ),
         (#"{"clips": [{"id": "A", "start": 0, "end": 1}]}"#, "The edit file needs a title."),
-        (#"{"title": "T", "clips": []}"#,
-         "The edit file's clips must list at least one clip: {\"id\", \"start\", \"end\"}."),
+        (
+            #"{"title": "T", "clips": []}"#,
+            "The edit file's clips must list at least one clip: {\"id\", \"start\", \"end\"}."
+        ),
         (#"{"title": "T", "clips": [{"start": 0, "end": 1}]}"#, "Clip 1 in the edit file needs an id: its Photos ID."),
-        (#"{"title": "T", "clips": [{"id": "A", "start": 0}]}"#,
-         "Clip A in the edit file needs a start and an end, in seconds."),
-        (#"{"title": "T", "clips": [{"id": "A", "start": 2, "end": 1}]}"#,
-         "Clip A in the edit file must start at 0 s or later and end after it starts; it runs from 2.0 to 1.0."),
-        (#"{"title": "T", "clips": [{"id": "A", "start": 0, "end": 1}, {"id": "A", "start": 1, "end": 2}]}"#,
-         "The edit file lists clip A more than once; a reel plays each clip once."),
-        (#"{"title": "T", "canvas": "round", "clips": [{"id": "A", "start": 0, "end": 1}]}"#,
-         "canvas must be one of: landscape, portrait, square."),
-        (#"{"title": "T", "quality": 720, "clips": [{"id": "A", "start": 0, "end": 1}]}"#,
-         "quality must be one of: 1080, 2160."),
-        (#"{"version": 3, "title": "T", "clips": [{"id": "A", "start": 0, "end": 1}]}"#,
-         "The edit file is version 3; this compose-reel reads version 2. Draft the reel again."),
-        (#"{"version": 1, "title": "T", "clips": [{"id": "A", "start": 0, "end": 1}]}"#,
-         "The edit file is version 1; this compose-reel reads version 2. Draft the reel again."),
+        (
+            #"{"title": "T", "clips": [{"id": "A", "start": 0}]}"#,
+            "Clip A in the edit file needs a start and an end, in seconds."
+        ),
+        (
+            #"{"title": "T", "clips": [{"id": "A", "start": 2, "end": 1}]}"#,
+            "Clip A in the edit file must start at 0 s or later and end after it starts; it runs from 2.0 to 1.0."
+        ),
+        (
+            #"{"title": "T", "clips": [{"id": "A", "start": 0, "end": 1}, {"id": "A", "start": 1, "end": 2}]}"#,
+            "The edit file lists clip A more than once; a reel plays each clip once."
+        ),
+        (
+            #"{"title": "T", "canvas": "round", "clips": [{"id": "A", "start": 0, "end": 1}]}"#,
+            "canvas must be one of: landscape, portrait, square."
+        ),
+        (
+            #"{"title": "T", "quality": 720, "clips": [{"id": "A", "start": 0, "end": 1}]}"#,
+            "quality must be one of: 1080, 2160."
+        ),
+        (
+            #"{"version": 3, "title": "T", "clips": [{"id": "A", "start": 0, "end": 1}]}"#,
+            "The edit file is version 3; this compose-reel reads version 2. Draft the reel again."
+        ),
+        (
+            #"{"version": 1, "title": "T", "clips": [{"id": "A", "start": 0, "end": 1}]}"#,
+            "The edit file is version 1; this compose-reel reads version 2. Draft the reel again."
+        ),
     ])
     func invalidEditFilesAreUsageErrors(edit: String, expected: String) throws {
         let work = try ReelWork()
@@ -858,25 +942,50 @@ final class ReelWork: TemporaryFolder {
     }
 
     @Test(arguments: [
-        ("--output reel.mp4 --edit-from edit.json --inputs clips.json --music song.mp3",
-         "Unknown option --music for compose-reel. Run compose-reel --help for usage."),
+        (
+            "--output reel.mp4 --edit-from edit.json --inputs clips.json --music song.mp3",
+            "Unknown option --music for compose-reel. Run compose-reel --help for usage."
+        ),
         ("--edit-from edit.json --inputs clips.json", "Give an --output path ending in .mp4."),
         ("--output reel.mov --edit-from edit.json --inputs clips.json", "The --output path must end in .mp4."),
         ("--output reel.mp4 --edit-from", "Give a value after --edit-from."),
         ("--output reel.mp4 --output r.mp4", "Give --output only once."),
-        ("--output reel.mp4 a.mov", "compose-reel takes its clips from --edit-from and --inputs, not as arguments: a.mov."),
-        ("--output reel.mp4 --inputs clips.json", "Give an --edit-from file and the --inputs list of files for its clips."),
-        ("--output reel.mp4 --edit-from edit.json", "Give an --edit-from file and the --inputs list of files for its clips."),
-        ("--output reel.mp4 --edit-from missing.json --inputs clips.json", "Could not read the --edit-from file missing.json."),
-        ("--output reel.mp4 --edit-from edit.json --inputs missing.json", "Could not read the --inputs file missing.json."),
-        ("--output reel.mp4 --edit-from edit.json --inputs edit.json",
-         "Invalid --inputs file edit.json: it must be the JSON printed by photos export-clips, [{id, path} | {id, error, message}]."),
-        ("--output reel.mp4 --edit-from edit.json --inputs collage.json",
-         "Invalid --inputs file collage.json: it must be the JSON printed by photos export-clips, [{id, path} | {id, error, message}]."),
-        ("--output reel.mp4 --edit-from edit.json --inputs clips.json --canvas square",
-         "Unknown option --canvas for compose-reel. Run compose-reel --help for usage."),
-        ("--output reel.mp4 --edit-from edit.json --inputs clips.json --quality 2160",
-         "Unknown option --quality for compose-reel. Run compose-reel --help for usage."),
+        (
+            "--output reel.mp4 a.mov",
+            "compose-reel takes its clips from --edit-from and --inputs, not as arguments: a.mov."
+        ),
+        (
+            "--output reel.mp4 --inputs clips.json",
+            "Give an --edit-from file and the --inputs list of files for its clips."
+        ),
+        (
+            "--output reel.mp4 --edit-from edit.json",
+            "Give an --edit-from file and the --inputs list of files for its clips."
+        ),
+        (
+            "--output reel.mp4 --edit-from missing.json --inputs clips.json",
+            "Could not read the --edit-from file missing.json."
+        ),
+        (
+            "--output reel.mp4 --edit-from edit.json --inputs missing.json",
+            "Could not read the --inputs file missing.json."
+        ),
+        (
+            "--output reel.mp4 --edit-from edit.json --inputs edit.json",
+            "Invalid --inputs file edit.json: it must be the JSON printed by photos export-clips, [{id, path} | {id, error, message}]."
+        ),
+        (
+            "--output reel.mp4 --edit-from edit.json --inputs collage.json",
+            "Invalid --inputs file collage.json: it must be the JSON printed by photos export-clips, [{id, path} | {id, error, message}]."
+        ),
+        (
+            "--output reel.mp4 --edit-from edit.json --inputs clips.json --canvas square",
+            "Unknown option --canvas for compose-reel. Run compose-reel --help for usage."
+        ),
+        (
+            "--output reel.mp4 --edit-from edit.json --inputs clips.json --quality 2160",
+            "Unknown option --quality for compose-reel. Run compose-reel --help for usage."
+        ),
     ])
     func rejectsInvalidCommandLines(line: String, expected: String) throws {
         let work = try ReelWork()
@@ -890,13 +999,24 @@ final class ReelWork: TemporaryFolder {
 
     @Test func helpAndVersion() throws {
         let work = try ReelWork()
-        guard case .help = try work.parse("--help") else { Issue.record("expected help"); return }
-        guard case .help = try work.parse("-h") else { Issue.record("expected help"); return }
-        guard case .version = try work.parse("--version") else { Issue.record("expected version"); return }
+        guard case .help = try work.parse("--help") else {
+            Issue.record("expected help")
+            return
+        }
+        guard case .help = try work.parse("-h") else {
+            Issue.record("expected help")
+            return
+        }
+        guard case .version = try work.parse("--version") else {
+            Issue.record("expected version")
+            return
+        }
         #expect(ReelInvocation.versionText == "compose-reel \(PhotoCollage.version)")
-        for option in ["--output", "--edit-from <edit.json>", "--inputs <clips.json>", "quality   1080|2160",
-                       "Exit status", "date label", #""label": "Dec 24""#, "the only version read", "fades to black",
-                       "its sound fades out with it"] {
+        for option in [
+            "--output", "--edit-from <edit.json>", "--inputs <clips.json>", "quality   1080|2160",
+            "Exit status", "date label", #""label": "Dec 24""#, "the only version read", "fades to black",
+            "its sound fades out with it",
+        ] {
             #expect(ReelInvocation.usage.contains(option), "\(option)")
         }
     }
@@ -906,20 +1026,27 @@ final class ReelWork: TemporaryFolder {
         try await work.clip("a.mov", seconds: 1, bands: [.red])
         try await work.clip("c.mov", seconds: 1, bands: [.blue])
         try work.write("broken.mov", "not a video")
-        try work.write("clips.json", #"[{"id":"A","path":"a.mov"},{"id":"B","path":"broken.mov"},"#
-                       + #"{"id":"C","path":"c.mov"},{"id":"D","path":"gone.mov"}]"#)
+        try work.write(
+            "clips.json",
+            #"[{"id":"A","path":"a.mov"},{"id":"B","path":"broken.mov"},"#
+                + #"{"id":"C","path":"c.mov"},{"id":"D","path":"gone.mov"}]"#)
         try work.edit([("A", 0, 1), ("B", 0, 1), ("C", 0.5, 3), ("D", 0, 1)])
         let result = try await work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json").run()
 
         #expect(result.used == 1)
         #expect(result.notUsed.map(\.id) == ["B", "C", "D"])
         #expect(result.notUsed.map(\.reason) == ["unreadable", "segment_out_of_range", "unreadable"])
-        #expect(result.notUsed[1].message
-            == "The segment ends at 3.00 s but the clip is only 1.00 s long. Give an end within the clip.")
-        #expect(result.failure == PhotosFailure(
-            "3 of 4 clips were left out of the reel; see notUsed in the JSON output.", exitCode: 4))
-        #expect(try result.json().contains(#""notUsed":[{"id":"B","message":"The clip's file could not be read as a "#
-            + #"video. Export the clip again.","reason":"unreadable"}"#))
+        #expect(
+            result.notUsed[1].message
+                == "The segment ends at 3.00 s but the clip is only 1.00 s long. Give an end within the clip.")
+        #expect(
+            result.failure
+                == PhotosFailure(
+                    "3 of 4 clips were left out of the reel; see notUsed in the JSON output.", exitCode: 4))
+        #expect(
+            try result.json().contains(
+                #""notUsed":[{"id":"B","message":"The clip's file could not be read as a "#
+                    + #"video. Export the clip again.","reason":"unreadable"}"#))
         // The reel is still written, with what could be used.
         #expect(abs(try await ReelReader(result.output).duration - 1) < 0.1)
         #expect(try ReelEdit.readManifest(from: result.manifest).clips.map(\.id) == ["A"])
@@ -931,12 +1058,21 @@ final class ReelWork: TemporaryFolder {
         try work.write("clips.json", #"[{"id":"B","path":"broken.mov"}]"#)
         try work.edit([("B", 0, 1)])
         let request = try work.request("--output reel.mp4 --edit-from edit.json --inputs clips.json")
-        await #expect(throws: ReelError.noClipsUsable(.editFile, [.init(id: "B", reason: "unreadable",
-            message: "The clip's file could not be read as a video. Export the clip again.")])) {
+        await #expect(
+            throws: ReelError.noClipsUsable(
+                .editFile,
+                [
+                    .init(
+                        id: "B", reason: "unreadable",
+                        message: "The clip's file could not be read as a video. Export the clip again.")
+                ])
+        ) {
             _ = try await request.run()
         }
-        #expect(ReelError.noClipsUsable(.editFile, [.init(id: "B", reason: "unreadable", message: "")]).localizedDescription
-            == "None of the edit file's clips could be used: B (unreadable). Export the clips again or choose others.")
+        #expect(
+            ReelError.noClipsUsable(.editFile, [.init(id: "B", reason: "unreadable", message: "")]).localizedDescription
+                == "None of the edit file's clips could be used: B (unreadable). Export the clips again or choose others."
+        )
         #expect(!FileManager.default.fileExists(atPath: work.file("reel.mp4.manifest.json").path))
     }
 
@@ -946,6 +1082,8 @@ final class ReelWork: TemporaryFolder {
         try work.write("clips.json", #"[{"id":"A","path":"a.mov"}]"#)
         try work.edit([("A", 0, 0.5)])
         let request = try work.request("--output nowhere/reel.mp4 --edit-from edit.json --inputs clips.json")
-        await #expect(throws: CollageError.cannotWrite(work.file("nowhere/reel.mp4").path)) { _ = try await request.run() }
+        await #expect(throws: CollageError.cannotWrite(work.file("nowhere/reel.mp4").path)) {
+            _ = try await request.run()
+        }
     }
 }

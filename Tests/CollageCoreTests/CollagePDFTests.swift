@@ -10,11 +10,14 @@ private func fixturePhoto(in folder: TemporaryFolder, orientation: Int = 1) thro
     return CollagePhoto(file: url.path, photoID: url.lastPathComponent)
 }
 
-private func plan(_ photos: [CollagePhoto], canvas: CollageCanvas = .landscape, printSize: PrintSize = .size6x4,
-                  featured: Int = 1) -> LayoutPlan {
+private func plan(
+    _ photos: [CollagePhoto], canvas: CollageCanvas = .landscape, printSize: PrintSize = .size6x4,
+    featured: Int = 1
+) -> LayoutPlan {
     let ids = photos.map { $0.photoID }
-    return LayoutPlan(title: "T", canvas: canvas, printSize: printSize, order: ids,
-                      featured: Array(ids.prefix(featured)), titleCorner: .topLeft)
+    return LayoutPlan(
+        title: "T", canvas: canvas, printSize: printSize, order: ids,
+        featured: Array(ids.prefix(featured)), titleCorner: .topLeft)
 }
 
 private func onlyPage(of pdf: Data) throws -> CGPDFPage {
@@ -26,12 +29,14 @@ private func onlyPage(of pdf: Data) throws -> CGPDFPage {
 /// Draws a PDF page into an sRGB raster at 300 dpi; returns RGBA bytes top-down as viewed.
 private func rasterize(_ page: CGPDFPage) -> (width: Int, height: Int, bytes: [UInt8]) {
     let box = page.getBoxRect(.mediaBox)
-    let width = Int(box.width * 300 / 72), height = Int(box.height * 300 / 72)
+    let width = Int(box.width * 300 / 72)
+    let height = Int(box.height * 300 / 72)
     var bytes = [UInt8](repeating: 0, count: width * height * 4)
     bytes.withUnsafeMutableBytes { raw in
-        let context = CGContext(data: raw.baseAddress, width: width, height: height, bitsPerComponent: 8,
-                                bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        let context = CGContext(
+            data: raw.baseAddress, width: width, height: height, bitsPerComponent: 8,
+            bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
         context.scaleBy(x: 300 / 72, y: 300 / 72)
         context.drawPDFPage(page)
     }
@@ -43,9 +48,10 @@ private func raster(ofJPEG jpeg: Data) throws -> (width: Int, height: Int, bytes
     let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
     var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
     bytes.withUnsafeMutableBytes { raw in
-        let context = CGContext(data: raw.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8,
-                                bytesPerRow: image.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        let context = CGContext(
+            data: raw.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8,
+            bytesPerRow: image.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
         context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
     }
     return (image.width, image.height, bytes)
@@ -58,17 +64,23 @@ private func imageSizes(on page: CGPDFPage) -> [CGSize] {
     var resources: CGPDFDictionaryRef?
     var objects: CGPDFDictionaryRef?
     guard CGPDFDictionaryGetDictionary(pageDictionary, "Resources", &resources), let resources,
-          CGPDFDictionaryGetDictionary(resources, "XObject", &objects), let objects else { return sizes }
+        CGPDFDictionaryGetDictionary(resources, "XObject", &objects), let objects
+    else { return sizes }
     withUnsafeMutablePointer(to: &sizes) { pointer in
-        CGPDFDictionaryApplyFunction(objects, { _, object, info in
-            var stream: CGPDFStreamRef?
-            guard CGPDFObjectGetValue(object, .stream, &stream), let stream,
-                  let dictionary = CGPDFStreamGetDictionary(stream) else { return }
-            var width: CGPDFInteger = 0, height: CGPDFInteger = 0
-            guard CGPDFDictionaryGetInteger(dictionary, "Width", &width),
-                  CGPDFDictionaryGetInteger(dictionary, "Height", &height) else { return }
-            info!.assumingMemoryBound(to: [CGSize].self).pointee.append(CGSize(width: width, height: height))
-        }, pointer)
+        CGPDFDictionaryApplyFunction(
+            objects,
+            { _, object, info in
+                var stream: CGPDFStreamRef?
+                guard CGPDFObjectGetValue(object, .stream, &stream), let stream,
+                    let dictionary = CGPDFStreamGetDictionary(stream)
+                else { return }
+                var width: CGPDFInteger = 0
+                var height: CGPDFInteger = 0
+                guard CGPDFDictionaryGetInteger(dictionary, "Width", &width),
+                    CGPDFDictionaryGetInteger(dictionary, "Height", &height)
+                else { return }
+                info!.assumingMemoryBound(to: [CGSize].self).pointee.append(CGSize(width: width, height: height))
+            }, pointer)
     }
     return sizes
 }
@@ -83,7 +95,8 @@ private func imageSizes(on page: CGPDFPage) -> [CGSize] {
         let folder = try TemporaryFolder("collage-pdf")
         let photos = [try fixturePhoto(in: folder)]
 
-        let render = try Collage.render(photos, plan: plan(photos, canvas: canvas, printSize: printSize), format: .pdf, detectSubjects: noSubjects)
+        let render = try Collage.render(
+            photos, plan: plan(photos, canvas: canvas, printSize: printSize), format: .pdf, detectSubjects: noSubjects)
 
         #expect(render.format == .pdf)
         #expect(try onlyPage(of: render.data).getBoxRect(.mediaBox).size == points)
@@ -95,7 +108,8 @@ private func imageSizes(on page: CGPDFPage) -> [CGSize] {
         let plan = plan(photos, featured: 2)
 
         let jpeg = try raster(ofJPEG: Collage.render(photos, plan: plan, detectSubjects: noSubjects).data)
-        let pdf = rasterize(try onlyPage(of: Collage.render(photos, plan: plan, format: .pdf, detectSubjects: noSubjects).data))
+        let pdf = rasterize(
+            try onlyPage(of: Collage.render(photos, plan: plan, format: .pdf, detectSubjects: noSubjects).data))
 
         #expect(pdf.width == jpeg.width && pdf.height == jpeg.height)
         // Compare on a coarse lattice; every sample must agree within JPEG round-off.
@@ -111,8 +125,10 @@ private func imageSizes(on page: CGPDFPage) -> [CGSize] {
         #expect(mismatches == 0)
         // The first (featured) photo has orientation 6: upright, its red half is on top.
         let aspects: [CGFloat] = [0.5, 2, 2, 0.5, 2]
-        let tile = Collage.layout(aspects.enumerated().map { LayoutPhoto(aspectRatio: $1, featured: $0 < 2) },
-                                  canvas: CGSize(width: 1800, height: 1200), titleCorner: .topLeft).photos[0].frame
+        let tile = Collage.layout(
+            aspects.enumerated().map { LayoutPhoto(aspectRatio: $1, featured: $0 < 2) },
+            canvas: CGSize(width: 1800, height: 1200), titleCorner: .topLeft
+        ).photos[0].frame
         // Sampled in its upper half, inward of the edges the prints reach over.
         let top = ((jpeg.height - Int(tile.midY + tile.height * 0.2)) * jpeg.width + Int(tile.midX)) * 4
         #expect(pdf.bytes[top] > 200 && pdf.bytes[top + 2] < 60)
@@ -122,7 +138,9 @@ private func imageSizes(on page: CGPDFPage) -> [CGSize] {
         let folder = try TemporaryFolder("collage-pdf")
         let photos = [try fixturePhoto(in: folder)]
 
-        let pdf = try Collage.render(photos, plan: plan(photos, canvas: .portrait), format: .pdf, detectSubjects: noSubjects).data
+        let pdf = try Collage.render(
+            photos, plan: plan(photos, canvas: .portrait), format: .pdf, detectSubjects: noSubjects
+        ).data
 
         #expect(imageSizes(on: try onlyPage(of: pdf)) == [CGSize(width: 1200, height: 1800)])
     }

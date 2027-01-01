@@ -17,8 +17,9 @@ public struct UnitRect: Codable, Equatable, Sendable {
     }
 
     init(_ rect: CGRect, in size: CGSize = CGSize(width: 1, height: 1)) {
-        self.init(x: rect.minX / size.width, y: rect.minY / size.height,
-                  width: rect.width / size.width, height: rect.height / size.height)
+        self.init(
+            x: rect.minX / size.width, y: rect.minY / size.height,
+            width: rect.width / size.width, height: rect.height / size.height)
     }
 
     func rect(in size: CGSize = CGSize(width: 1, height: 1)) -> CGRect {
@@ -51,8 +52,9 @@ public struct RecordedLayout: Codable, Equatable, Sendable {
     init(_ layout: CollageLayout, ids: [String], canvas: CGSize) {
         let edge = min(canvas.width, canvas.height)
         photos = zip(ids, layout.photos).map { id, placement in
-            Photo(id: id, frame: UnitRect(placement.frame, in: canvas), rotation: Double(placement.rotation),
-                  crop: UnitRect(placement.crop), zIndex: placement.zIndex, border: Double(placement.border / edge))
+            Photo(
+                id: id, frame: UnitRect(placement.frame, in: canvas), rotation: Double(placement.rotation),
+                crop: UnitRect(placement.crop), zIndex: placement.zIndex, border: Double(placement.border / edge))
         }
         titleCard = UnitRect(layout.titleCard, in: canvas)
     }
@@ -60,10 +62,12 @@ public struct RecordedLayout: Codable, Equatable, Sendable {
     /// The placements on a canvas of this size.
     func layout(on canvas: CGSize) -> CollageLayout {
         let edge = min(canvas.width, canvas.height)
-        return CollageLayout(photos: photos.map { photo in
-            PhotoPlacement(frame: photo.frame.rect(in: canvas), rotation: CGFloat(photo.rotation),
-                           crop: photo.crop.rect(), zIndex: photo.zIndex, border: CGFloat(photo.border) * edge)
-        }, titleCard: titleCard.rect(in: canvas))
+        return CollageLayout(
+            photos: photos.map { photo in
+                PhotoPlacement(
+                    frame: photo.frame.rect(in: canvas), rotation: CGFloat(photo.rotation),
+                    crop: photo.crop.rect(), zIndex: photo.zIndex, border: CGFloat(photo.border) * edge)
+            }, titleCard: titleCard.rect(in: canvas))
     }
 
     /// The same layout with only the photos whose IDs are kept.
@@ -102,7 +106,8 @@ public struct LayoutFile: Codable, Equatable, Sendable {
             throw UsageError("Could not read the --layout-from file \(name ?? file.path).")
         }
         guard let layout = try? JSONDecoder().decode(LayoutFile.self, from: data),
-              layout.version == currentVersion, (try? layout.plan.validate()) != nil else {
+            layout.version == currentVersion, (try? layout.plan.validate()) != nil
+        else {
             throw UsageError("\(name ?? file.path) is not a layout file written by compose-collage --draft.")
         }
         return layout

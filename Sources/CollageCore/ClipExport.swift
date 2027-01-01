@@ -21,8 +21,9 @@ public struct ClipExportRequest {
     }
 
     init(_ tokens: [String], workingDirectory: URL) throws {
-        let options = try Options(tokens, command: "export-clips", flags: [],
-                                  values: ["--ids", "--quality", "--output"])
+        let options = try Options(
+            tokens, command: "export-clips", flags: [],
+            values: ["--ids", "--quality", "--output"])
         let ids = try options.ids(missing: "Give the clips to export with --ids ID1,ID2.")
         guard let output = options.values["--output"] else {
             throw UsageError("Give a folder to export into with --output DIR.")

@@ -58,7 +58,9 @@ private func onOwnThread(after delay: TimeInterval, _ work: @escaping @Sendable 
         // so it cancels on time however busy the shared concurrency pool is, but resuming this test
         // waits for that pool. Well after the timeout, but long before anything would call it hung.
         let waited = cancelledAt.value.map { $0 - started }
-        #expect(waited.map { $0 >= .milliseconds(200) && $0 < .seconds(2) } == true, "cancelled after \(String(describing: waited))")
+        #expect(
+            waited.map { $0 >= .milliseconds(200) && $0 < .seconds(2) } == true,
+            "cancelled after \(String(describing: waited))")
     }
 
     @Test func progressKeepsASlowRequestAlive() async {

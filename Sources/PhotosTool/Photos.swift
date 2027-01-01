@@ -26,20 +26,25 @@ struct PhotosSource {
     func fetch(in window: DateWindow, media: Set<MediaKind>) -> [Candidate] {
         let options = PHFetchOptions()
         options.includeHiddenAssets = false
-        options.predicate = NSPredicate(format: "creationDate >= %@ AND creationDate < %@",
-                                        window.start as NSDate, window.endExclusive as NSDate)
+        options.predicate = NSPredicate(
+            format: "creationDate >= %@ AND creationDate < %@",
+            window.start as NSDate, window.endExclusive as NSDate)
         // Photos alone are fetched as before --media existed.
-        let result = media == [.photo] ? PHAsset.fetchAssets(with: .image, options: options)
+        let result =
+            media == [.photo]
+            ? PHAsset.fetchAssets(with: .image, options: options)
             : PHAsset.fetchAssets(with: options)
         var candidates: [Candidate] = []
         result.enumerateObjects { asset, _, _ in
             guard let date = asset.creationDate else { return }
             for kind in Self.kinds(of: asset) where media.contains(kind) {
-                candidates.append(Candidate(id: asset.localIdentifier, date: date, favorite: asset.isFavorite,
-                                            width: asset.pixelWidth, height: asset.pixelHeight,
-                                            kind: kind,
-                                            length: ClipLength.withoutLoading(kind, reported: asset.duration),
-                                            screenRecording: asset.mediaSubtypes.contains(.videoScreenRecording)))
+                candidates.append(
+                    Candidate(
+                        id: asset.localIdentifier, date: date, favorite: asset.isFavorite,
+                        width: asset.pixelWidth, height: asset.pixelHeight,
+                        kind: kind,
+                        length: ClipLength.withoutLoading(kind, reported: asset.duration),
+                        screenRecording: asset.mediaSubtypes.contains(.videoScreenRecording)))
             }
         }
         return candidates
@@ -62,22 +67,27 @@ struct PhotosSource {
     /// The Live Photo's motion length in seconds, measured from the motion `photos export-clips`
     /// writes (downloaded from iCloud if needed), or nil when it can't be loaded. Read-only.
     func measuredMotionSeconds(of asset: PHAsset) async -> Double? {
-        guard let folder = try? FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
-                                                        appropriateFor: FileManager.default.temporaryDirectory,
-                                                        create: true) else { return nil }
+        guard
+            let folder = try? FileManager.default.url(
+                for: .itemReplacementDirectory, in: .userDomainMask,
+                appropriateFor: FileManager.default.temporaryDirectory,
+                create: true)
+        else { return nil }
         defer { try? FileManager.default.removeItem(at: folder) }
         let motion = folder.appendingPathComponent("motion.mov")
         guard case .finished(nil) = await liveMotion(of: asset, to: motion),
-              let length = try? await AVURLAsset(url: motion).load(.duration).seconds,
-              length.isFinite, length > 0 else { return nil }
+            let length = try? await AVURLAsset(url: motion).load(.duration).seconds,
+            length.isFinite, length > 0
+        else { return nil }
         return length
     }
 
     /// The user's albums (not smart albums), including those inside folders. Read-only.
     func albums() -> [Album] {
         Self.userAlbums { collection in
-            Album(id: collection.localIdentifier, title: collection.localizedTitle ?? "",
-                  photoCount: PHAsset.fetchAssets(in: collection, options: Self.searchable()).count)
+            Album(
+                id: collection.localIdentifier, title: collection.localizedTitle ?? "",
+                photoCount: PHAsset.fetchAssets(in: collection, options: Self.searchable()).count)
         }
     }
 
@@ -90,8 +100,10 @@ struct PhotosSource {
     /// The IDs of the items, other than hidden ones, in the album with this local identifier, or nil
     /// if there is no such album. Search narrows them to the kinds asked for.
     func members(ofAlbum id: String) -> Set<String>? {
-        guard let collection = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [id], options: nil)
-            .firstObject else { return nil }
+        guard
+            let collection = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [id], options: nil)
+                .firstObject
+        else { return nil }
         let options = PHFetchOptions()
         options.includeHiddenAssets = false
         var ids: Set<String> = []
@@ -105,9 +117,10 @@ struct PhotosSource {
     private static func searchable() -> PHFetchOptions {
         let options = PHFetchOptions()
         options.includeHiddenAssets = false
-        options.predicate = NSPredicate(format: "mediaType == %d AND (mediaSubtypes & %d) == 0",
-                                        PHAssetMediaType.image.rawValue,
-                                        PHAssetMediaSubtype.photoScreenshot.rawValue)
+        options.predicate = NSPredicate(
+            format: "mediaType == %d AND (mediaSubtypes & %d) == 0",
+            PHAssetMediaType.image.rawValue,
+            PHAssetMediaSubtype.photoScreenshot.rawValue)
         return options
     }
 
@@ -116,7 +129,8 @@ struct PhotosSource {
     /// length when the motion can be loaded and the estimate otherwise. Read-only.
     func metadata(id: String) async -> PhotoMetadata? {
         guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject,
-              let date = asset.creationDate else { return nil }
+            let date = asset.creationDate
+        else { return nil }
         let kind: MediaKind
         switch asset.mediaType {
         case .image: kind = asset.mediaSubtypes.contains(.photoLive) ? .live : .photo
@@ -128,10 +142,11 @@ struct PhotosSource {
             length = ClipLength(seconds: measured)
         }
         let coordinate = asset.location?.coordinate
-        return PhotoMetadata(id: asset.localIdentifier, date: date, width: asset.pixelWidth,
-                             height: asset.pixelHeight, favorite: asset.isFavorite,
-                             latitude: coordinate?.latitude, longitude: coordinate?.longitude,
-                             kind: kind, length: length)
+        return PhotoMetadata(
+            id: asset.localIdentifier, date: date, width: asset.pixelWidth,
+            height: asset.pixelHeight, favorite: asset.isFavorite,
+            latitude: coordinate?.latitude, longitude: coordinate?.longitude,
+            kind: kind, length: length)
     }
 
     /// The assets with these local identifiers, keyed by identifier; unknown IDs are absent. Read-only.
@@ -185,12 +200,15 @@ struct PhotosSource {
         options.includeAllBurstAssets = true
         var assets: [LibraryFingerprint.Asset] = []
         PHAsset.fetchAssets(with: options).enumerateObjects { asset, _, _ in
-            assets.append(LibraryFingerprint.Asset(id: asset.localIdentifier, modified: asset.modificationDate,
-                                                   favorite: asset.isFavorite, hidden: asset.isHidden))
+            assets.append(
+                LibraryFingerprint.Asset(
+                    id: asset.localIdentifier, modified: asset.modificationDate,
+                    favorite: asset.isFavorite, hidden: asset.isHidden))
         }
         let albums = Self.userAlbums { collection in
-            LibraryFingerprint.Album(id: collection.localIdentifier, title: collection.localizedTitle ?? "",
-                                     assetCount: PHAsset.fetchAssets(in: collection, options: options).count)
+            LibraryFingerprint.Album(
+                id: collection.localIdentifier, title: collection.localizedTitle ?? "",
+                assetCount: PHAsset.fetchAssets(in: collection, options: options).count)
         }
         return LibraryFingerprint(assets: assets, albums: albums)
     }
@@ -226,8 +244,9 @@ extension PhotosSource {
         }
         let staging: URL
         do {
-            staging = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
-                                                  appropriateFor: folder, create: true)
+            staging = try FileManager.default.url(
+                for: .itemReplacementDirectory, in: .userDomainMask,
+                appropriateFor: folder, create: true)
         } catch {
             return .failed(.outputFailed)
         }
@@ -247,12 +266,15 @@ extension PhotosSource {
     /// Moves `file` into `folder` under the name `name` picks, given which names are taken.
     /// Moving fails rather than replacing an existing file, so retry with the next free name
     /// if another file appears under the chosen one in the meantime.
-    private static func move(_ file: URL, into folder: URL,
-                             name: ((String) -> Bool) -> String) -> PhotoOutcome {
+    private static func move(
+        _ file: URL, into folder: URL,
+        name: ((String) -> Bool) -> String
+    ) -> PhotoOutcome {
         for _ in 0..<10 {
-            let destination = folder.appendingPathComponent(name {
-                FileManager.default.fileExists(atPath: folder.appendingPathComponent($0).path)
-            })
+            let destination = folder.appendingPathComponent(
+                name {
+                    FileManager.default.fileExists(atPath: folder.appendingPathComponent($0).path)
+                })
             do {
                 try FileManager.default.moveItem(at: file, to: destination)
                 return .saved(destination)
@@ -270,8 +292,10 @@ extension PhotosSource {
     /// what went wrong; times out when the download stalls. Read-only.
     func liveMotion(of asset: PHAsset, to file: URL) async -> Watchdog.Outcome<String?> {
         let resources = PHAssetResource.assetResources(for: asset)
-        guard let motion = resources.first(where: { $0.type == .fullSizePairedVideo })
-                ?? resources.first(where: { $0.type == .pairedVideo }) else {
+        guard
+            let motion = resources.first(where: { $0.type == .fullSizePairedVideo })
+                ?? resources.first(where: { $0.type == .pairedVideo })
+        else {
             return .finished("Photos has no motion file for this Live Photo")
         }
         return await Self.download(motion, to: file, as: .preview)
@@ -279,10 +303,13 @@ extension PhotosSource {
 
     /// Streams the resource's data into `file`, downloading from iCloud if needed. Finishes with
     /// nil on success or a description of what went wrong; times out when the download stalls.
-    private static func download(_ resource: PHAssetResource, to file: URL,
-                                 as kind: PhotoDownload = .original) async -> Watchdog.Outcome<String?> {
+    private static func download(
+        _ resource: PHAssetResource, to file: URL,
+        as kind: PhotoDownload = .original
+    ) async -> Watchdog.Outcome<String?> {
         guard FileManager.default.createFile(atPath: file.path, contents: nil),
-              let handle = try? FileHandle(forWritingTo: file) else {
+            let handle = try? FileHandle(forWritingTo: file)
+        else {
             return .finished("could not create a temporary file")
         }
         let writer = ChunkWriter(handle)
@@ -333,8 +360,9 @@ extension PhotosSource {
         guard asset.mediaType == .video || isLive else { return .failed(.notAClip) }
         let staging: URL
         do {
-            staging = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
-                                                  appropriateFor: folder, create: true)
+            staging = try FileManager.default.url(
+                for: .itemReplacementDirectory, in: .userDomainMask,
+                appropriateFor: folder, create: true)
         } catch {
             return .failed(.outputFailed)
         }
@@ -344,8 +372,10 @@ extension PhotosSource {
         let session: AVAssetExportSession
         if isLive {
             // The edited motion when the Live Photo was edited, otherwise the motion as captured.
-            guard let motion = resources.first(where: { $0.type == .fullSizePairedVideo })
-                    ?? resources.first(where: { $0.type == .pairedVideo }) else {
+            guard
+                let motion = resources.first(where: { $0.type == .fullSizePairedVideo })
+                    ?? resources.first(where: { $0.type == .pairedVideo })
+            else {
                 return .failed(.unavailable(detail: "Photos has no motion file for this Live Photo"))
             }
             original = resources.first(where: { $0.type == .pairedVideo })?.originalFilename ?? motion.originalFilename
@@ -355,7 +385,8 @@ extension PhotosSource {
             case .finished(let error?): return .failed(.unavailable(detail: error))
             case .finished(nil): break
             }
-            guard let resizing = AVAssetExportSession(asset: AVURLAsset(url: download), presetName: quality.exportPreset)
+            guard
+                let resizing = AVAssetExportSession(asset: AVURLAsset(url: download), presetName: quality.exportPreset)
             else { return .failed(.unavailable(detail: "the motion could not be resized")) }
             session = resizing
         } else {
@@ -372,7 +403,8 @@ extension PhotosSource {
 
     /// An export session for the video as the user edited it in Photos, at `preset`, downloading
     /// from iCloud if needed; a description of what went wrong when Photos gives none.
-    private func editedVideo(_ asset: PHAsset, preset: String) async -> Watchdog.Outcome<Result<SessionBox, ClipError>> {
+    private func editedVideo(_ asset: PHAsset, preset: String) async -> Watchdog.Outcome<Result<SessionBox, ClipError>>
+    {
         let manager = manager
         return await Watchdog.run(idleTimeout: PhotoDownload.clip.idleTimeout) { request in
             let options = PHVideoRequestOptions()
@@ -380,7 +412,8 @@ extension PhotosSource {
             options.version = .current
             options.deliveryMode = .highQualityFormat
             options.progressHandler = { _, _, _, _ in request.progress() }
-            let id = manager.requestExportSession(forVideo: asset, options: options, exportPreset: preset) { session, info in
+            let id = manager.requestExportSession(forVideo: asset, options: options, exportPreset: preset) {
+                session, info in
                 if let session {
                     request.finish(.success(SessionBox(session: session)))
                 } else {
@@ -438,7 +471,9 @@ private final class ChunkWriter: @unchecked Sendable {
     func write(_ chunk: Data) {
         lock.withLock {
             guard !closed, error == nil else { return }
-            do { try handle.write(contentsOf: chunk) } catch { self.error = "could not write the file: \(error.localizedDescription)" }
+            do { try handle.write(contentsOf: chunk) } catch {
+                self.error = "could not write the file: \(error.localizedDescription)"
+            }
         }
     }
 

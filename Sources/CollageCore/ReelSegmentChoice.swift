@@ -48,7 +48,9 @@ enum ReelSegmentChoice {
         let ranked = candidates.enumerated().filter { bestScore[$0.element.id] != nil }
             .sorted { (bestScore[$0.element.id]!, -$0.offset) > (bestScore[$1.element.id]!, -$1.offset) }
             .map(\.element)
-        var kept: Set<String> = [], needed = 0.0, full = false
+        var kept: Set<String> = []
+        var needed = 0.0
+        var full = false
         for candidate in ranked {
             let floor = min(candidate.length, shortestShare)
             full = full || needed + floor > room + 1e-9
@@ -73,8 +75,10 @@ enum ReelSegmentChoice {
             let seconds = shares[index]
             index += 1
             let start = bestStretch(of: candidate, seconds: seconds).start
-            clips.append(ReelEdit.Clip(id: candidate.id, start: start.toMilliseconds,
-                                       end: (start + seconds).toMilliseconds))
+            clips.append(
+                ReelEdit.Clip(
+                    id: candidate.id, start: start.toMilliseconds,
+                    end: (start + seconds).toMilliseconds))
         }
         return Choice(clips: clips, notUsed: notUsed)
     }
@@ -90,7 +94,8 @@ enum ReelSegmentChoice {
                 min(max(scale * clip.weight, min(clip.length, shortestShare)), min(clip.length, longestShare))
             }
         }
-        var low = 0.0, high = longestShare / clips.map(\.weight).min()!
+        var low = 0.0
+        var high = longestShare / clips.map(\.weight).min()!
         guard shares(high).reduce(0, +) > total else { return shares(high) }
         for _ in 0..<60 {
             let middle = (low + high) / 2
@@ -109,7 +114,8 @@ enum ReelSegmentChoice {
             let inside = candidate.scores.filter { $0.time >= start - 1e-9 && $0.time <= start + seconds + 1e-9 }
             let score = inside.isEmpty ? 0 : inside.reduce(0) { $0 + $1.score } / Double(inside.count)
             if score > best.score + 1e-9
-                || (abs(score - best.score) <= 1e-9 && abs(start - middle) < abs(best.start - middle)) {
+                || (abs(score - best.score) <= 1e-9 && abs(start - middle) < abs(best.start - middle))
+            {
                 best = (start, score)
             }
         }

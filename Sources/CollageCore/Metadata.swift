@@ -15,8 +15,10 @@ public struct PhotoMetadata {
     /// measured.
     public let length: ClipLength?
 
-    public init(id: String, date: Date, width: Int, height: Int, favorite: Bool,
-                latitude: Double? = nil, longitude: Double? = nil, kind: MediaKind = .photo, length: ClipLength? = nil) {
+    public init(
+        id: String, date: Date, width: Int, height: Int, favorite: Bool,
+        latitude: Double? = nil, longitude: Double? = nil, kind: MediaKind = .photo, length: ClipLength? = nil
+    ) {
         self.id = id
         self.date = date
         self.width = width
@@ -35,11 +37,13 @@ public struct PhotoMetadata {
     public func json(timeZone: TimeZone = .current) throws -> String {
         let formatter = ISO8601DateFormatter()
         formatter.timeZone = timeZone
-        return try JSONOutput.string(Result(id: id, date: formatter.string(from: date), width: width,
-                                            height: height, favorite: favorite,
-                                            latitude: latitude, longitude: longitude,
-                                            kind: kind.isClip ? kind : nil, duration: length?.seconds,
-                                            durationEstimated: length?.estimatedFlag(for: kind)))
+        return try JSONOutput.string(
+            Result(
+                id: id, date: formatter.string(from: date), width: width,
+                height: height, favorite: favorite,
+                latitude: latitude, longitude: longitude,
+                kind: kind.isClip ? kind : nil, duration: length?.seconds,
+                durationEstimated: length?.estimatedFlag(for: kind)))
     }
 
     private struct Result: Encodable {

@@ -51,14 +51,19 @@ public struct ThumbnailsRequest: Equatable {
     /// Only pixels are written: no source metadata is copied.
     public func preview(of data: Data, orientation: CGImagePropertyOrientation) throws -> Data {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let scaled = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceThumbnailMaxPixelSize: size,
-              ] as CFDictionary) else { throw PreviewError.undecodable }
+            let scaled = CGImageSourceCreateThumbnailAtIndex(
+                source, 0,
+                [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceThumbnailMaxPixelSize: size,
+                ] as CFDictionary)
+        else { throw PreviewError.undecodable }
         guard orientation != .up else { return try JPEG.encode(scaled) }
         let upright = CIImage(cgImage: scaled).oriented(orientation)
-        guard let raster = CIContext(options: [.cacheIntermediates: false])
-            .createCGImage(upright, from: upright.extent) else { throw PreviewError.undecodable }
+        guard
+            let raster = CIContext(options: [.cacheIntermediates: false])
+                .createCGImage(upright, from: upright.extent)
+        else { throw PreviewError.undecodable }
         return try JPEG.encode(raster)
     }
 
@@ -80,8 +85,9 @@ public struct ThumbnailsRequest: Equatable {
     public static let sizes = 16...2048
 
     init(_ tokens: [String], workingDirectory: URL) throws {
-        let options = try Options(tokens, command: "thumbnails", flags: [],
-                                  values: ["--ids", "--size", "--output", "--media"])
+        let options = try Options(
+            tokens, command: "thumbnails", flags: [],
+            values: ["--ids", "--size", "--output", "--media"])
         let ids = try options.ids(missing: "Give photo IDs with --ids ID1,ID2.")
         guard let output = options.values["--output"] else { throw UsageError("Give a folder with --output DIR.") }
         guard let size = Int(options.values["--size"] ?? "512"), Self.sizes.contains(size) else {

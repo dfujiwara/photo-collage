@@ -14,8 +14,10 @@ public struct LayoutPhoto: Equatable, Sendable {
     /// The box the crop is aimed at, in the same coordinates; nil centres the crop.
     public var subject: CGRect?
 
-    public init(aspectRatio: CGFloat, featured: Bool, faces: [CGRect] = [], animals: [CGRect] = [],
-                subject: CGRect? = nil) {
+    public init(
+        aspectRatio: CGFloat, featured: Bool, faces: [CGRect] = [], animals: [CGRect] = [],
+        subject: CGRect? = nil
+    ) {
         self.aspectRatio = aspectRatio
         self.featured = featured
         self.faces = faces
@@ -103,8 +105,10 @@ extension Collage {
     /// where the cluster sits, which corners the featured photos tuck at, which prints reach deep) and
     /// its candidates (`layoutCandidates`); the layout is the best-scoring candidate (`score`, which
     /// counts a print left alone or a strip of prints against it), the first of those scoring equally. The same photos and seed always give the same placements.
-    public static func layout(_ photos: [LayoutPhoto], canvas: CGSize, titleCorner: TitleCorner,
-                              seed: Int = defaultSeed) -> CollageLayout {
+    public static func layout(
+        _ photos: [LayoutPhoto], canvas: CGSize, titleCorner: TitleCorner,
+        seed: Int = defaultSeed
+    ) -> CollageLayout {
         var best: (layout: CollageLayout, value: Double)?
         for candidate in layoutCandidates(photos, canvas: canvas, titleCorner: titleCorner, seed: seed) {
             let value = score(candidate, canvas: canvas).value
@@ -117,8 +121,10 @@ extension Collage {
     /// in everything its sub-seeds draw: how the featured photos tilt, where the title card is nudged,
     /// how the ring is spaced, and each print's tilt, reach, size and offset. The first candidate's
     /// sub-seed is the seed itself.
-    public static func layoutCandidates(_ photos: [LayoutPhoto], canvas: CGSize, titleCorner: TitleCorner,
-                                        seed: Int = defaultSeed) -> [CollageLayout] {
+    public static func layoutCandidates(
+        _ photos: [LayoutPhoto], canvas: CGSize, titleCorner: TitleCorner,
+        seed: Int = defaultSeed
+    ) -> [CollageLayout] {
         let featured = featuredIndices(photos)
         let small = photos.indices.filter { !featured.contains($0) }
         // The margin and gaps scale with the canvas: 28 units on a 1600-unit short edge.
@@ -129,22 +135,27 @@ extension Collage {
         let featuredCluster = FeaturedCluster(featured.map { photos[$0] }, border: unit * 12)
         let canvasArea = canvas.width * canvas.height
         let share = Tuning.clusterShare(photoCount: photos.count)
-        let structure = Ring.structure(prints: small.count, in: bounds, gap: gap, corner: titleCorner, seed: seed,
-                                       cluster: Ring.Cluster(area: share.lowerBound * canvasArea...share.upperBound * canvasArea,
-                                                             printFloor: Tuning.printFloor * min(canvas.width, canvas.height),
-                                                             shapes: { featuredCluster.shapes(in: $0) },
-                                                             filledArea: { featuredCluster.filledArea(in: $0) }))
+        let structure = Ring.structure(
+            prints: small.count, in: bounds, gap: gap, corner: titleCorner, seed: seed,
+            cluster: Ring.Cluster(
+                area: share.lowerBound * canvasArea...share.upperBound * canvasArea,
+                printFloor: Tuning.printFloor * min(canvas.width, canvas.height),
+                shapes: { featuredCluster.shapes(in: $0) },
+                filledArea: { featuredCluster.filledArea(in: $0) }))
         var subSeeds = SeededRandom(seed: seed)
         return (0..<Tuning.candidates).map { k in
             let stream = k == 0 ? seed : Int(truncatingIfNeeded: subSeeds.next())
-            return arrange(photos, canvas: canvas, featured: featured, cluster: featuredCluster, structure: structure,
-                           stream: stream)
+            return arrange(
+                photos, canvas: canvas, featured: featured, cluster: featuredCluster, structure: structure,
+                stream: stream)
         }
     }
 
     /// One candidate: the seed's structure, every seeded amount drawn from `stream`.
-    private static func arrange(_ photos: [LayoutPhoto], canvas: CGSize, featured: [Int], cluster featuredCluster: FeaturedCluster,
-                                structure: Ring.Structure, stream: Int) -> CollageLayout {
+    private static func arrange(
+        _ photos: [LayoutPhoto], canvas: CGSize, featured: [Int], cluster featuredCluster: FeaturedCluster,
+        structure: Ring.Structure, stream: Int
+    ) -> CollageLayout {
         let small = photos.indices.filter { !featured.contains($0) }
         let unit = min(canvas.width, canvas.height) / 1600
         let gap = unit * 28
@@ -157,11 +168,13 @@ extension Collage {
         func placement(_ index: Int, frame: CGRect, rotation: CGFloat) -> PhotoPlacement {
             let edge = featured.contains(index) ? featuredBorder : printBorder
             let photo = photos[index]
-            return PhotoPlacement(frame: frame, rotation: rotation,
-                                  crop: fillCrop(aspectRatio: photo.aspectRatio,
-                                                 frame: frame.insetBy(dx: edge, dy: edge).size,
-                                                 subject: photo.subject, protected: photo.protected),
-                                  zIndex: 0, border: edge)
+            return PhotoPlacement(
+                frame: frame, rotation: rotation,
+                crop: fillCrop(
+                    aspectRatio: photo.aspectRatio,
+                    frame: frame.insetBy(dx: edge, dy: edge).size,
+                    subject: photo.subject, protected: photo.protected),
+                zIndex: 0, border: edge)
         }
 
         // The featured cluster: the first arrangement in which no featured photo covers a face of
@@ -169,24 +182,34 @@ extension Collage {
         // canvas and off the title card.
         let tilts = featured.map { _ in featuredTilt(random: &random) }
         var placements = photos.indices.map { placement($0, frame: .zero, rotation: 0) }
-        let arrangements = featuredCluster.arrangements(in: ring.room, gap: gap, firstCorner: ring.tuckCorner, open: ring.open)
+        let arrangements = featuredCluster.arrangements(
+            in: ring.room, gap: gap, firstCorner: ring.tuckCorner, open: ring.open)
         for centred in arrangements {
             // The arrangement moved from the middle of its room to the seed's spot in the cluster area.
             let box = centred.reduce(CGRect.null) { $0.union($1) }
-            let free = CGRect(x: ring.cluster.minX, y: ring.cluster.minY,
-                              width: max(0, ring.cluster.width - box.width), height: max(0, ring.cluster.height - box.height))
-            let shift = box.isNull ? .zero : CGVector(dx: free.minX + free.width * ring.spot.dx - box.minX,
-                                                       dy: free.minY + free.height * ring.spot.dy - box.minY)
+            let free = CGRect(
+                x: ring.cluster.minX, y: ring.cluster.minY,
+                width: max(0, ring.cluster.width - box.width), height: max(0, ring.cluster.height - box.height))
+            let shift =
+                box.isNull
+                ? .zero
+                : CGVector(
+                    dx: free.minX + free.width * ring.spot.dx - box.minX,
+                    dy: free.minY + free.height * ring.spot.dy - box.minY)
             let arrangement = centred.map { $0.offsetBy(dx: shift.dx, dy: shift.dy) }
             let cluster = zip(featured, zip(arrangement, tilts)).map { index, frameAndTilt in
-                placement(index, frame: frameAndTilt.0.shrunk(toHoldTilt: frameAndTilt.1, slack: gap / 2,
-                                                              border: featuredBorder),
-                          rotation: frameAndTilt.1)
+                placement(
+                    index,
+                    frame: frameAndTilt.0.shrunk(
+                        toHoldTilt: frameAndTilt.1, slack: gap / 2,
+                        border: featuredBorder),
+                    rotation: frameAndTilt.1)
             }
             let clear = cluster.indices.allSatisfy { later in
                 let outline = Self.outline(of: cluster[later])
                 return (0..<later).allSatisfy { earlier in
-                    !protectedBoxes(photos[featured[earlier]].protected, in: cluster[earlier]).contains(where: outline.intersects)
+                    !protectedBoxes(photos[featured[earlier]].protected, in: cluster[earlier]).contains(
+                        where: outline.intersects)
                 }
             }
             for (index, featuredPlacement) in zip(featured, cluster) { placements[index] = featuredPlacement }
@@ -216,9 +239,10 @@ extension Collage {
         for (later, index) in featured.enumerated() {
             for earlier in 0..<later { showing[earlier].cover(TurnedFrame(placements[index])) }
         }
-        let scatter = Scatter(canvas: CGRect(origin: .zero, size: canvas), clearance: gap / 2, titleCard: ring.titleCard,
-                              featured: anchors, overlap: overlap(forPrints: small.count),
-                              largestArea: largestPrintShare * smallestFeatured, border: printBorder, floor: floor)
+        let scatter = Scatter(
+            canvas: CGRect(origin: .zero, size: canvas), clearance: gap / 2, titleCard: ring.titleCard,
+            featured: anchors, overlap: overlap(forPrints: small.count),
+            largestArea: largestPrintShare * smallestFeatured, border: printBorder, floor: floor)
         var prints: [PhotoPlacement] = []
         for (position, (index, cell)) in zip(small, cells).enumerated() {
             let tilt = printTilt(at: position, random: &random)
@@ -231,25 +255,33 @@ extension Collage {
                 let outline = turned.outline
                 return !covered.contains(where: outline.intersects) && !showing.contains { $0.buried(by: turned) }
             }
-            placements[index] = scatter.place(cell, deep: position.isMultiple(of: 2) == ring.deepFirst,
-                                              alongX: ring.inHorizontalBand[position],
-                                              tilt: tilt, neighbours: prints,
-                                              random: &random) { frame, rotation in
-                // The checks that need only the frame first: they refuse most spots.
-                guard clear(frame, rotation: rotation) else { return nil }
-                let candidate = placement(index, frame: frame, rotation: rotation)
-                let boxes = protectedBoxes(photos[index].protected, in: candidate)
-                return boxes.contains(where: { box in laterCells.contains(where: box.intersects) }) ? nil : candidate
-            } ?? {
-                // Its own cell, tilted inside it and grown to the floor; smaller only where a print at
-                // the floor, in a band thinner than it, would cover a face or an animal or bury a photo,
-                // and then shrunk only as far as it must be.
-                let inCell = cell.shrunk(toHoldTilt: tilt, slack: gap / 4, border: printBorder)
-                let frames = [inCell.grown(toShortSide: floor, border: printBorder)]
-                    + (0..<fallbackShrinks).map { inCell.scaled(by: pow(fallbackShrink, CGFloat($0)), border: printBorder) }
-                let tries = frames.map { placement(index, frame: $0, rotation: tilt) }
-                return tries.first { clear($0.frame, rotation: $0.rotation) } ?? tries.last!
-            }()
+            placements[index] =
+                scatter.place(
+                    cell, deep: position.isMultiple(of: 2) == ring.deepFirst,
+                    alongX: ring.inHorizontalBand[position],
+                    tilt: tilt, neighbours: prints,
+                    random: &random
+                ) { frame, rotation in
+                    // The checks that need only the frame first: they refuse most spots.
+                    guard clear(frame, rotation: rotation) else { return nil }
+                    let candidate = placement(index, frame: frame, rotation: rotation)
+                    let boxes = protectedBoxes(photos[index].protected, in: candidate)
+                    return boxes.contains(where: { box in laterCells.contains(where: box.intersects) })
+                        ? nil : candidate
+                }
+                ?? {
+                    // Its own cell, tilted inside it and grown to the floor; smaller only where a print at
+                    // the floor, in a band thinner than it, would cover a face or an animal or bury a photo,
+                    // and then shrunk only as far as it must be.
+                    let inCell = cell.shrunk(toHoldTilt: tilt, slack: gap / 4, border: printBorder)
+                    let frames =
+                        [inCell.grown(toShortSide: floor, border: printBorder)]
+                        + (0..<fallbackShrinks).map {
+                            inCell.scaled(by: pow(fallbackShrink, CGFloat($0)), border: printBorder)
+                        }
+                    let tries = frames.map { placement(index, frame: $0, rotation: tilt) }
+                    return tries.first { clear($0.frame, rotation: $0.rotation) } ?? tries.last!
+                }()
             covered += protectedBoxes(photos[index].protected, in: placements[index])
             let turned = TurnedFrame(placements[index])
             for below in showing.indices { showing[below].cover(turned) }
@@ -266,7 +298,8 @@ extension Collage {
     /// neighbours so the page doesn't lean.
     private static func printTilt(at position: Int, random: inout SeededRandom) -> CGFloat {
         let degree = CGFloat.pi / 180
-        let minTilt = 3 * degree, maxTilt = 8 * degree
+        let minTilt = 3 * degree
+        let maxTilt = 8 * degree
         return (minTilt + (maxTilt - minTilt) * random.unit()) * (position.isMultiple(of: 2) ? 1 : -1)
     }
 
@@ -292,13 +325,19 @@ extension Collage {
     /// the upright photo), turned with it. Each is the whole box, even where the crop leaves part of it
     /// out, so a face crossing the crop's edge never counts as clear.
     static func protectedBoxes(_ boxes: [CGRect], in placement: PhotoPlacement) -> [CGRect] {
-        let crop = placement.crop, image = placement.imageFrame, turned = TurnedFrame(placement)
+        let crop = placement.crop
+        let image = placement.imageFrame
+        let turned = TurnedFrame(placement)
         return boxes.map { face in
-            turned.outline(of: [CGPoint(x: face.minX, y: face.minY), CGPoint(x: face.maxX, y: face.maxY),
-                                CGPoint(x: face.minX, y: face.maxY), CGPoint(x: face.maxX, y: face.minY)].map { point in
-                CGPoint(x: image.minX + (point.x - crop.minX) / crop.width * image.width,
+            turned.outline(
+                of: [
+                    CGPoint(x: face.minX, y: face.minY), CGPoint(x: face.maxX, y: face.maxY),
+                    CGPoint(x: face.minX, y: face.maxY), CGPoint(x: face.maxX, y: face.minY),
+                ].map { point in
+                    CGPoint(
+                        x: image.minX + (point.x - crop.minX) / crop.width * image.width,
                         y: image.minY + (point.y - crop.minY) / crop.height * image.height)
-            })
+                })
         }
     }
 
@@ -316,8 +355,10 @@ extension Collage {
     /// letterboxing: centred on the subject box as far as the photo's edges allow, or on the photo's
     /// centre when there is no subject, then moved as little as needed to hold every protected box (a
     /// face or an animal) whole. When they don't fit the frame's shape, the crop is centred on them.
-    public static func fillCrop(aspectRatio: CGFloat, frame: CGSize, subject: CGRect? = nil,
-                                protected: [CGRect] = []) -> CGRect {
+    public static func fillCrop(
+        aspectRatio: CGFloat, frame: CGSize, subject: CGRect? = nil,
+        protected: [CGRect] = []
+    ) -> CGRect {
         let frameRatio = frame.width / frame.height
         let centre = subject.map { CGPoint(x: $0.midX, y: $0.midY) } ?? CGPoint(x: 0.5, y: 0.5)
         let keep = union(protected)
@@ -330,7 +371,8 @@ extension Collage {
         }
         if aspectRatio > frameRatio {
             let width = frameRatio / aspectRatio
-            return CGRect(x: start(width, around: centre.x, keeping: keep.minX, keep.maxX), y: 0, width: width, height: 1)
+            return CGRect(
+                x: start(width, around: centre.x, keeping: keep.minX, keep.maxX), y: 0, width: width, height: 1)
         }
         let height = aspectRatio / frameRatio
         return CGRect(x: 0, y: start(height, around: centre.y, keeping: keep.minY, keep.maxY), width: 1, height: height)
@@ -340,7 +382,9 @@ extension Collage {
     /// and holding every face whole.
     private static func printShapes(_ photo: LayoutPhoto) -> ClosedRange<CGFloat> {
         let safe = protectedSafeRatios(photo)
-        return max(safe.lowerBound, photo.aspectRatio / largestStretch)...min(safe.upperBound, photo.aspectRatio * largestStretch)
+        return max(
+            safe.lowerBound, photo.aspectRatio / largestStretch)...min(
+                safe.upperBound, photo.aspectRatio * largestStretch)
     }
 
     /// The frame shapes (width over height, inside the border) whose fill-crop holds every protected

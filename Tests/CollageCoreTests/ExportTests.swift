@@ -32,7 +32,10 @@ private func export(_ line: String, in directory: String = "/Users/me/work") thr
         ("export --ids A,,B --output out", "Separate photo IDs in --ids with single commas."),
         ("export --ids A, --output out", "Separate photo IDs in --ids with single commas."),
         ("export --ids A --output", "Give a value after --output."),
-        ("export --ids A --output out --size 512", "Unknown option --size for photos export. Run photos --help for usage."),
+        (
+            "export --ids A --output out --size 512",
+            "Unknown option --size for photos export. Run photos --help for usage."
+        ),
     ])
     func rejectsInvalidArguments(line: String, expected: String) {
         #expect(message { _ = try export(line) } == expected)
@@ -72,23 +75,26 @@ private func export(_ line: String, in directory: String = "/Users/me/work") thr
             PhotoResult(id: "A/L0/001", outcome: .failed(.timedOut(.original))),
             PhotoResult(id: "C/L0/001", outcome: .failed(.unavailable(detail: "The network is offline."))),
         ])
-        #expect(try report.json() == """
-            [{"id":"B/L0/001","path":"/tmp/out/IMG_0001.HEIC"},\
-            {"error":"timed_out","id":"A/L0/001","message":"The download from iCloud made no progress for 60 seconds, \
-            so it was stopped. Check the network and iCloud Photos, then try again or choose another photo."},\
-            {"error":"unavailable","id":"C/L0/001","message":"The photo could not be loaded (The network is offline.). \
-            Check iCloud Photos and the network connection, then try again."}]
-            """)
+        #expect(
+            try report.json() == """
+                [{"id":"B/L0/001","path":"/tmp/out/IMG_0001.HEIC"},\
+                {"error":"timed_out","id":"A/L0/001","message":"The download from iCloud made no progress for 60 seconds, \
+                so it was stopped. Check the network and iCloud Photos, then try again or choose another photo."},\
+                {"error":"unavailable","id":"C/L0/001","message":"The photo could not be loaded (The network is offline.). \
+                Check iCloud Photos and the network connection, then try again."}]
+                """)
     }
 
     @Test func failureMessageCountsFailedPhotos() {
         let ok = PhotoResult(id: "A", outcome: .saved(URL(fileURLWithPath: "/tmp/a.jpg")))
         let bad = PhotoResult(id: "B", outcome: .failed(.noOriginal))
         #expect(PhotoReport.export([ok, ok]).failureMessage == nil)
-        #expect(PhotoReport.export([ok, bad, bad]).failureMessage
-            == "2 of 3 photos could not be exported; see the error for each in the JSON output.")
-        #expect(PhotoReport.export([bad]).failureMessage
-            == "1 of 1 photos could not be exported; see the error for each in the JSON output.")
+        #expect(
+            PhotoReport.export([ok, bad, bad]).failureMessage
+                == "2 of 3 photos could not be exported; see the error for each in the JSON output.")
+        #expect(
+            PhotoReport.export([bad]).failureMessage
+                == "1 of 1 photos could not be exported; see the error for each in the JSON output.")
         #expect(PhotoReport.export([ok, bad]).failure?.exitCode == 4)
     }
 }

@@ -11,9 +11,11 @@ struct PhotosCommand {
         do {
             // scripts/photos launches the app with `open`, which starts it in /, so it passes the
             // caller's working directory for resolving relative paths.
-            let cwd = ProcessInfo.processInfo.environment["PHOTO_COLLAGE_CWD"] ?? FileManager.default.currentDirectoryPath
-            invocation = try PhotosInvocation(Array(CommandLine.arguments.dropFirst()),
-                                              workingDirectory: URL(fileURLWithPath: cwd, isDirectory: true))
+            let cwd =
+                ProcessInfo.processInfo.environment["PHOTO_COLLAGE_CWD"] ?? FileManager.default.currentDirectoryPath
+            invocation = try PhotosInvocation(
+                Array(CommandLine.arguments.dropFirst()),
+                workingDirectory: URL(fileURLWithPath: cwd, isDirectory: true))
         } catch let usage as UsageError {
             fail(PhotosFailure(usage))
         } catch {
@@ -89,8 +91,9 @@ struct PhotosCommand {
             guard let members = photos.members(ofAlbum: album) else { fail(Album.unknown(album).message) }
             albumMembers = members
         }
-        let results = request.results(photos.fetch(in: request.window, media: request.media),
-                                      albumMembers: albumMembers)
+        let results = request.results(
+            photos.fetch(in: request.window, media: request.media),
+            albumMembers: albumMembers)
         printJSON("search results") { try SearchRequest.json(results, media: request.media) }
     }
 
@@ -104,8 +107,12 @@ struct PhotosCommand {
             let photos = PhotosSource()
             let assets = photos.assets(withIds: request.ids)
             for id in request.ids {
-                results.append(PhotoResult(id: id, outcome: await thumbnail(of: assets[id], to: request.file(for: id),
-                                                                            request, photos)))
+                results.append(
+                    PhotoResult(
+                        id: id,
+                        outcome: await thumbnail(
+                            of: assets[id], to: request.file(for: id),
+                            request, photos)))
             }
         } catch {
             results = request.ids.map { PhotoResult(id: $0, outcome: .failed(.outputFailed)) }
@@ -113,20 +120,26 @@ struct PhotosCommand {
         finish(.thumbnails(results), as: "thumbnail results")
     }
 
-    private static func thumbnail(of asset: PHAsset?, to file: URL, _ request: ThumbnailsRequest,
-                                  _ photos: PhotosSource) async -> PhotoOutcome {
+    private static func thumbnail(
+        of asset: PHAsset?, to file: URL, _ request: ThumbnailsRequest,
+        _ photos: PhotosSource
+    ) async -> PhotoOutcome {
         guard let asset else { return .failed(.notFound) }
         let preview: Data
         let isLivePhoto = asset.mediaType == .image && asset.mediaSubtypes.contains(.photoLive)
         switch request.source(isVideo: asset.mediaType == .video, isLivePhoto: isLivePhoto) {
         case .clipMiddleFrame:
-            guard case .finished(let loaded) = await photos.video(for: asset) else { return .failed(.timedOut(.preview)) }
+            guard case .finished(let loaded) = await photos.video(for: asset) else {
+                return .failed(.timedOut(.preview))
+            }
             guard let video = loaded, let frame = try? await request.middleFrame(of: video.asset)
             else { return .failed(.unavailable()) }
             preview = frame
         case .motionMiddleFrame:
-            guard let staging = try? FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
-                                                             appropriateFor: request.output, create: true)
+            guard
+                let staging = try? FileManager.default.url(
+                    for: .itemReplacementDirectory, in: .userDomainMask,
+                    appropriateFor: request.output, create: true)
             else { return .failed(.outputFailed) }
             defer { try? FileManager.default.removeItem(at: staging) }
             let motion = staging.appendingPathComponent("motion.mov")
@@ -162,15 +175,18 @@ struct PhotosCommand {
 
     private static func export(_ request: ExportRequest) async {
         await createFolder(request.output)
-        finish(.export(await PhotosSource().exportOriginals(ids: request.ids, to: request.output)),
-               as: "export results")
+        finish(
+            .export(await PhotosSource().exportOriginals(ids: request.ids, to: request.output)),
+            as: "export results")
     }
 
     private static func exportClips(_ request: ClipExportRequest) async {
         await createFolder(request.output)
-        finish(.export(await PhotosSource().exportClips(ids: request.ids, quality: request.quality, to: request.output),
-                       items: "clips"),
-               as: "export results")
+        finish(
+            .export(
+                await PhotosSource().exportClips(ids: request.ids, quality: request.quality, to: request.output),
+                items: "clips"),
+            as: "export results")
     }
 
     /// Checks access, then creates the folder an export writes to. Exported files and any newly

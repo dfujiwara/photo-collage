@@ -15,8 +15,9 @@ extension CGRect {
     func shrunk(toHoldTilt angle: CGFloat, slack: CGFloat, border: CGFloat) -> CGRect {
         let (c, s) = (abs(cos(angle)), abs(sin(angle)))
         let image = insetBy(dx: border, dy: border)
-        let k = Swift.min(1, (width + 2 * slack - 2 * border * (c + s)) / (image.width * c + image.height * s),
-                          (height + 2 * slack - 2 * border * (c + s)) / (image.width * s + image.height * c))
+        let k = Swift.min(
+            1, (width + 2 * slack - 2 * border * (c + s)) / (image.width * c + image.height * s),
+            (height + 2 * slack - 2 * border * (c + s)) / (image.width * s + image.height * c))
         return scaled(by: k, border: border)
     }
 
@@ -47,8 +48,10 @@ extension CGRect {
 
     /// This frame reshaped about its centre, keeping the area inside its border, so that area's
     /// shape (width over height) lies in `ratios`; then shrunk and moved as needed to lie within `limit`.
-    func reshaped(toImageRatioIn ratios: ClosedRange<CGFloat>, border: CGFloat,
-                              within limit: CGRect) -> CGRect {
+    func reshaped(
+        toImageRatioIn ratios: ClosedRange<CGFloat>, border: CGFloat,
+        within limit: CGRect
+    ) -> CGRect {
         let image = insetBy(dx: border, dy: border)
         let ratio = image.width / image.height
         let target = Swift.min(Swift.max(ratio, ratios.lowerBound), ratios.upperBound)
@@ -71,7 +74,8 @@ extension CGRect {
         let dx = midX < area.midX ? area.minX - maxX : area.maxX - minX
         let dy = midY < area.midY ? area.minY - maxY : area.maxY - minY
         let moved = abs(dx) < abs(dy) ? offsetBy(dx: dx, dy: 0) : offsetBy(dx: 0, dy: dy)
-        return moved.offsetBy(dx: Swift.max(limit.minX - moved.minX, Swift.min(0, limit.maxX - moved.maxX)),
-                              dy: Swift.max(limit.minY - moved.minY, Swift.min(0, limit.maxY - moved.maxY)))
+        return moved.offsetBy(
+            dx: Swift.max(limit.minX - moved.minX, Swift.min(0, limit.maxX - moved.maxX)),
+            dy: Swift.max(limit.minY - moved.minY, Swift.min(0, limit.maxY - moved.maxY)))
     }
 }

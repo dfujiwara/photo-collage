@@ -17,9 +17,10 @@ private struct Pixels {
         height = image.height
         var buffer = [UInt8](repeating: 0, count: width * height * 4)
         buffer.withUnsafeMutableBytes { raw in
-            let context = CGContext(data: raw.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8,
-                                    bytesPerRow: image.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                    bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+            let context = CGContext(
+                data: raw.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8,
+                bytesPerRow: image.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
             context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
         }
         bytes = buffer
@@ -41,14 +42,16 @@ private struct Pixels {
     }
 }
 
-private let portrait6x4 = LayoutPlan(title: "T", canvas: .portrait, printSize: .size6x4, order: ["A"], featured: ["A"],
-                                     titleCorner: .bottomLeft)
+private let portrait6x4 = LayoutPlan(
+    title: "T", canvas: .portrait, printSize: .size6x4, order: ["A"], featured: ["A"],
+    titleCorner: .bottomLeft)
 
 /// The layout `render` uses for photos of the given upright aspect ratios, on a plan's canvas.
 private func layout(_ aspects: [CGFloat], featured: Int, plan: LayoutPlan) -> CollageLayout {
     let pixels = plan.settings.pixelSize
-    return Collage.layout(aspects.enumerated().map { LayoutPhoto(aspectRatio: $1, featured: $0 < featured) },
-                          canvas: CGSize(width: pixels.width, height: pixels.height), titleCorner: plan.titleCorner)
+    return Collage.layout(
+        aspects.enumerated().map { LayoutPhoto(aspectRatio: $1, featured: $0 < featured) },
+        canvas: CGSize(width: pixels.width, height: pixels.height), titleCorner: plan.titleCorner)
 }
 
 /// The bounding box (Core Graphics coordinates) of every ink pixel in the image, or in `area` of
@@ -67,13 +70,16 @@ private func inkBounds(_ pixels: Pixels, in area: CGRect? = nil) -> CGRect? {
 }
 
 /// Five 2:1 and 1:2 photos, the first two featured, on a plan with the given title card text.
-private func titled(_ title: String, subtitle: String, printSize: PrintSize = .size6x4,
-                    in fixtures: TemporaryFolder) throws -> (photos: [CollagePhoto], plan: LayoutPlan) {
+private func titled(
+    _ title: String, subtitle: String, printSize: PrintSize = .size6x4,
+    in fixtures: TemporaryFolder
+) throws -> (photos: [CollagePhoto], plan: LayoutPlan) {
     let photos = try (0..<5).map {
         CollagePhoto(file: try fixtures.photo("t\($0).jpg", orientation: $0 % 2 == 0 ? 1 : 6).path, photoID: "P\($0)")
     }
-    let plan = LayoutPlan(title: title, subtitle: subtitle, canvas: .landscape, printSize: printSize,
-                          order: photos.map { $0.photoID }, featured: ["P0", "P1"], titleCorner: .topRight)
+    let plan = LayoutPlan(
+        title: title, subtitle: subtitle, canvas: .landscape, printSize: printSize,
+        order: photos.map { $0.photoID }, featured: ["P0", "P1"], titleCorner: .topRight)
     return (photos, plan)
 }
 
@@ -93,8 +99,9 @@ private func samples(_ rect: CGRect, in pixels: Pixels, inset: CGFloat = 6, step
 /// on the canvas.
 private func onCanvas(_ local: CGPoint, of placement: PhotoPlacement) -> CGPoint {
     let (c, s) = (cos(placement.rotation), sin(placement.rotation))
-    return CGPoint(x: placement.frame.midX + local.x * c - local.y * s,
-                   y: placement.frame.midY + local.x * s + local.y * c)
+    return CGPoint(
+        x: placement.frame.midX + local.x * c - local.y * s,
+        y: placement.frame.midY + local.x * s + local.y * c)
 }
 
 /// Whether a canvas point lies inside a placement's rotated frame, grown by `margin`.
@@ -108,8 +115,10 @@ private func covers(_ placement: PhotoPlacement, _ point: CGPoint, margin: CGFlo
 /// Samples, on a lattice, the points of one placement's rotated frame that `include` accepts (in
 /// frame-local coordinates, origin at the centre) and that no photo drawn above it, nor the title
 /// card, covers.
-private func visibleSamples(of index: Int, in layout: CollageLayout, pixels: Pixels, step: CGFloat = 4,
-                            include: (CGPoint) -> Bool) -> [Pixels.Color] {
+private func visibleSamples(
+    of index: Int, in layout: CollageLayout, pixels: Pixels, step: CGFloat = 4,
+    include: (CGPoint) -> Bool
+) -> [Pixels.Color] {
     let placement = layout.photos[index]
     let above = layout.photos.filter { $0.zIndex > placement.zIndex }
     let (w, h) = (placement.frame.width / 2, placement.frame.height / 2)
@@ -118,7 +127,10 @@ private func visibleSamples(of index: Int, in layout: CollageLayout, pixels: Pix
         for x in stride(from: -w, through: w, by: step) where include(CGPoint(x: x, y: y)) {
             let point = onCanvas(CGPoint(x: x, y: y), of: placement)
             if above.contains(where: { covers($0, point, margin: 6) })
-                || layout.titleCard.insetBy(dx: -6, dy: -6).contains(point) { continue }
+                || layout.titleCard.insetBy(dx: -6, dy: -6).contains(point)
+            {
+                continue
+            }
             colors.append(pixels.color(x: Int(point.x), y: pixels.height - 1 - Int(point.y)))
         }
     }
@@ -136,7 +148,8 @@ private func visibleSamples(of index: Int, in layout: CollageLayout, pixels: Pix
 
         #expect(pixels.width == 1200 && pixels.height == 1800)
         let frame = layout([0.5], featured: 1, plan: portrait6x4).photos[0].frame
-        let top = pixels.height - Int(frame.maxY) + 20, bottom = pixels.height - Int(frame.minY) - 20
+        let top = pixels.height - Int(frame.maxY) + 20
+        let bottom = pixels.height - Int(frame.minY) - 20
         #expect(pixels.color(x: Int(frame.midX), y: top) == .red)
         #expect(pixels.color(x: Int(frame.midX), y: bottom) == .blue)
     }
@@ -145,10 +158,12 @@ private func visibleSamples(of index: Int, in layout: CollageLayout, pixels: Pix
         let fixtures = try TemporaryFolder("collage-fixtures")
         // Wide 2:1 photos and tall 1:2 ones (orientation 6), featured and not.
         let photos = try (0..<5).map {
-            CollagePhoto(file: try fixtures.photo("p\($0).jpg", orientation: $0 % 2 == 0 ? 1 : 6).path, photoID: "P\($0)")
+            CollagePhoto(
+                file: try fixtures.photo("p\($0).jpg", orientation: $0 % 2 == 0 ? 1 : 6).path, photoID: "P\($0)")
         }
-        let plan = LayoutPlan(title: "T", canvas: .landscape, printSize: .size6x4, order: photos.map { $0.photoID },
-                              featured: ["P0", "P1"], titleCorner: .topRight)
+        let plan = LayoutPlan(
+            title: "T", canvas: .landscape, printSize: .size6x4, order: photos.map { $0.photoID },
+            featured: ["P0", "P1"], titleCorner: .topRight)
 
         // Nothing detected, so every crop is centred and shows both halves.
         let pixels = try Pixels(jpeg: Collage.render(photos, plan: plan, detectSubjects: noSubjects).data)
@@ -170,7 +185,8 @@ private func visibleSamples(of index: Int, in layout: CollageLayout, pixels: Pix
             #expect(index >= 2 || arrangement.photos.dropFirst(2).allSatisfy { placement.border < $0.border })
             // The middle of the border band, all the way round.
             let (w, h) = (placement.frame.width / 2, placement.frame.height / 2)
-            let mid = placement.border / 2, band = CGFloat(3)
+            let mid = placement.border / 2
+            let band = CGFloat(3)
             let ring = visibleSamples(of: index, in: arrangement, pixels: pixels, step: 2) {
                 let edge = min(w - abs($0.x), h - abs($0.y))
                 return abs(edge - mid) <= band / 2
@@ -198,12 +214,14 @@ private func visibleSamples(of index: Int, in layout: CollageLayout, pixels: Pix
         // shape but a little narrower, so the crop leaves out a strip of its width on the side away
         // from the subject, and more of the subject's colour shows.
         let photo = CollagePhoto(file: try fixtures.photo("wide.jpg").path, photoID: "A")
-        let plan = LayoutPlan(title: "", canvas: .portrait, printSize: .size6x4, order: ["A"], featured: ["A"],
-                              titleCorner: .bottomLeft)
+        let plan = LayoutPlan(
+            title: "", canvas: .portrait, printSize: .size6x4, order: ["A"], featured: ["A"],
+            titleCorner: .bottomLeft)
 
-        let pixels = try Pixels(jpeg: Collage.render([photo], plan: plan) { _ in
-            SubjectBoxes(faces: [], subject: subject)
-        }.data)
+        let pixels = try Pixels(
+            jpeg: Collage.render([photo], plan: plan) { _ in
+                SubjectBoxes(faces: [], subject: subject)
+            }.data)
 
         let frame = layout([2], featured: 1, plan: plan).photos[0].imageFrame
         #expect(frame.width / frame.height < 1.9, "the frame must be narrower than the photo for this test")
@@ -217,8 +235,9 @@ private func visibleSamples(of index: Int, in layout: CollageLayout, pixels: Pix
         // A dog at the left end of a 2:1 photo, alone on a portrait page, whose frame is a little
         // narrower than the photo: the crop keeps the dog, as it would a face there.
         let photo = CollagePhoto(file: try fixtures.photo("wide.jpg").path, photoID: "A")
-        let plan = LayoutPlan(title: "", canvas: .portrait, printSize: .size6x4, order: ["A"], featured: ["A"],
-                              titleCorner: .bottomLeft)
+        let plan = LayoutPlan(
+            title: "", canvas: .portrait, printSize: .size6x4, order: ["A"], featured: ["A"],
+            titleCorner: .bottomLeft)
         let dog = CGRect(x: 0, y: 0.3, width: 0.1, height: 0.3)
 
         let withDog = try Collage.render([photo], plan: plan, draft: true) { _ in SubjectBoxes(animals: [dog]) }
@@ -226,14 +245,16 @@ private func visibleSamples(of index: Int, in layout: CollageLayout, pixels: Pix
 
         let crop = withDog.layout.photos[0].crop
         #expect(crop.x < 1e-9 && crop.width < 1, "crop \(crop) leaves out the dog")
-        let centred = try Collage.render([photo], plan: plan, draft: true, detectSubjects: noSubjects).layout.photos[0].crop
+        let centred = try Collage.render([photo], plan: plan, draft: true, detectSubjects: noSubjects).layout.photos[0]
+            .crop
         #expect(centred.x > 0, "the frame must crop the photo's width for this test")
         #expect(withDog.layout == withFace.layout)
     }
 
     @Test func titleAndSubtitleAreDrawnInsideTheTitleCard() throws {
         let fixtures = try TemporaryFolder("collage-fixtures")
-        let (photos, plan) = try titled("Paint, Pumpkins & Christmas", subtitle: "October – December 2026", in: fixtures)
+        let (photos, plan) = try titled(
+            "Paint, Pumpkins & Christmas", subtitle: "October – December 2026", in: fixtures)
 
         let pixels = try Pixels(jpeg: Collage.render(photos, plan: plan, detectSubjects: noSubjects).data)
 
@@ -248,17 +269,21 @@ private func visibleSamples(of index: Int, in layout: CollageLayout, pixels: Pix
         let fixtures = try TemporaryFolder("collage-fixtures")
         // The text's position and size as fractions of the card, at each print size.
         let relative = try [PrintSize.size6x4, .size12x8, .size18x12].map { size in
-            let (photos, plan) = try titled("Paint, Pumpkins & Christmas", subtitle: "October – December 2026",
-                                            printSize: size, in: fixtures)
+            let (photos, plan) = try titled(
+                "Paint, Pumpkins & Christmas", subtitle: "October – December 2026",
+                printSize: size, in: fixtures)
             let pixels = try Pixels(jpeg: Collage.render(photos, plan: plan, detectSubjects: noSubjects).data)
             let card = layout([2, 0.5, 2, 0.5, 2], featured: 2, plan: plan).titleCard
             let ink = try #require(inkBounds(pixels, in: card.insetBy(dx: -20, dy: -20)))
-            return CGRect(x: (ink.minX - card.minX) / card.width, y: (ink.minY - card.minY) / card.height,
-                          width: ink.width / card.width, height: ink.height / card.height)
+            return CGRect(
+                x: (ink.minX - card.minX) / card.width, y: (ink.minY - card.minY) / card.height,
+                width: ink.width / card.width, height: ink.height / card.height)
         }
         for other in relative.dropFirst() {
-            for (a, b) in [(other.minX, relative[0].minX), (other.minY, relative[0].minY),
-                           (other.width, relative[0].width), (other.height, relative[0].height)] {
+            for (a, b) in [
+                (other.minX, relative[0].minX), (other.minY, relative[0].minY),
+                (other.width, relative[0].width), (other.height, relative[0].height),
+            ] {
                 #expect(abs(a - b) < 0.02, "text at \(other) differs from 6x4's \(relative[0])")
             }
         }
@@ -321,14 +346,17 @@ private func visibleSamples(of index: Int, in layout: CollageLayout, pixels: Pix
 
     @Test func readsHEICAndSkipsUnreadableFiles() throws {
         let fixtures = try TemporaryFolder("collage-fixtures")
-        let heic = CollagePhoto(file: try fixtures.photo("a.heic", orientation: 6, type: .heic).path, photoID: "A/L0/001")
+        let heic = CollagePhoto(
+            file: try fixtures.photo("a.heic", orientation: 6, type: .heic).path, photoID: "A/L0/001")
         let broken = fixtures.folder.appendingPathComponent("broken.jpg")
         try Data("not an image".utf8).write(to: broken)
-        let missing = CollagePhoto(file: fixtures.folder.appendingPathComponent("missing.jpg").path, photoID: "C/L0/001")
+        let missing = CollagePhoto(
+            file: fixtures.folder.appendingPathComponent("missing.jpg").path, photoID: "C/L0/001")
         let unreadable = CollagePhoto(file: broken.path, photoID: "B/L0/001")
 
-        let plan = LayoutPlan(title: "T", canvas: .portrait, printSize: .size6x4, order: ["B/L0/001", "A/L0/001"],
-                              featured: ["A/L0/001"], titleCorner: .bottomLeft)
+        let plan = LayoutPlan(
+            title: "T", canvas: .portrait, printSize: .size6x4, order: ["B/L0/001", "A/L0/001"],
+            featured: ["A/L0/001"], titleCorner: .bottomLeft)
         let result = try Collage.render([unreadable, heic, missing], plan: plan, detectSubjects: noSubjects)
 
         #expect(result.used == [heic])
@@ -342,15 +370,18 @@ private func visibleSamples(of index: Int, in layout: CollageLayout, pixels: Pix
 
     @Test func failsWhenNoPhotoCanBeRead() throws {
         let fixtures = try TemporaryFolder("collage-fixtures")
-        let missing = CollagePhoto(file: fixtures.folder.appendingPathComponent("missing.jpg").path, photoID: "C/L0/001")
-        #expect(message { _ = try Collage.render([missing], plan: portrait6x4, detectSubjects: noSubjects) }
-            == "None of the input photos could be read as an image. Check that the files still exist and are "
-            + "HEIC or JPEG, or export the photos again.")
+        let missing = CollagePhoto(
+            file: fixtures.folder.appendingPathComponent("missing.jpg").path, photoID: "C/L0/001")
+        #expect(
+            message { _ = try Collage.render([missing], plan: portrait6x4, detectSubjects: noSubjects) }
+                == "None of the input photos could be read as an image. Check that the files still exist and are "
+                + "HEIC or JPEG, or export the photos again.")
     }
 
     @Test(arguments: [RenderError.cannotDraw, .cannotEncode])
     func renderFailuresSayWhatToTry(error: RenderError) {
-        #expect(error.localizedDescription.hasSuffix(
-            "Close other apps or choose a smaller --print-size, then try again."))
+        #expect(
+            error.localizedDescription.hasSuffix(
+                "Close other apps or choose a smaller --print-size, then try again."))
     }
 }
